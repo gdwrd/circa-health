@@ -1,0 +1,18 @@
+# T2d/T2e before the wear, 2026-12-19 13:27:58: clock set (BCD local, estimated +18 s for the scan), temperature logging on, read back
+2026-12-19 13:27:58 ring 30:36:43:34:F4:07
+connected 13:28:05
+   0.00 -> 01261219132816
+   0.00    written
+   0.03 <- 2ff40000000000000000000000000023
+   0.03 <- 01010000020000000001002000003055
+   2.01 -> 3a030201
+   2.01    written
+   2.22 <- 3a030201000000000000000000000040
+   4.00 -> 3a0301
+   4.01    written
+   4.20 <- 3a03010100000000000000000000003f
+   6.01 ->V2 bc2501003e8102
+   6.13 <-V2 bc25020081b8001e
+   6.13    written
+  12.01 end, link up
+  12.01 DISCONNECTED
