@@ -36,6 +36,7 @@ import com.nsheremet.circa.ColmiProtocol.StressSample
 import com.nsheremet.circa.Prefs.apiToken
 import com.nsheremet.circa.Prefs.autoReadings
 import com.nsheremet.circa.Prefs.lastAutoReadingMs
+import com.nsheremet.circa.Prefs.ringFirmware
 import com.nsheremet.circa.Prefs.lastMotionSeq
 import com.nsheremet.circa.ui.runLiveHr
 import kotlinx.coroutines.coroutineScope
@@ -82,8 +83,9 @@ private const val NOTIF_CHANNEL = "ring_sync"
 private const val NOTIF_ID = 1
 
 /** Why no automatic reading runs now; null = take one, "" = not due (switch off or under 30 min since the last start; not logged). */
-internal fun autoReadingSkip(on: Boolean, lastMs: Long, nowMs: Long, battery: BatteryStatus?, worn: Boolean?, live: Boolean): String? = when {
+internal fun autoReadingSkip(on: Boolean, lastMs: Long, nowMs: Long, battery: BatteryStatus?, worn: Boolean?, live: Boolean, ry02: Boolean): String? = when {
     !on || nowMs - lastMs < 30 * 60_000L -> ""
+    !ry02 -> "not an RY02 firmware"
     live -> "Measure or Breathe is running"
     battery == null -> "no battery reading"
     battery.charging -> "charging"
@@ -162,12 +164,15 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             log(if (clock != null) "Ring: clock set" else "Ring: clock set, no reply")
 
             // ── Hardware / firmware version ───────────────────────────────
-            // Tells the ring variants apart (R02_V3.0, RY02_V3.0, RT02R_V3.1 ...); logged once per app start.
-            if (!ringVersionLogged) {
+            // Tells the ring variants apart (R02_V3.0, RY02_V3.0, RT02R_V3.1 ...); logged once per ring per app start.
+            // Read every sync: the A1 commands exist only in our RY02 firmware; an unread string counts as not RY02.
+            val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV)
+            val ry02 = fw?.startsWith("RY02") == true
+            if (applicationContext.ringAddress == address) applicationContext.ringFirmware = fw
+            if (ringVersionLogged != address) {
                 val hw = conn.readString(ColmiProtocol.CHAR_HARDWARE_REV)
-                val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV)
                 if (hw != null || fw != null) {
-                    ringVersionLogged = true
+                    ringVersionLogged = address
                     log("Ring: hardware ${hw ?: "unknown"}, firmware ${fw ?: "unknown"}")
                 }
             }
@@ -256,28 +261,30 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val sleepSessions = collectSleep(conn)
 
             // ── Wear state (patched firmware; older firmware answers A1 FF, no answer is the same) ──
-            conn.writePacket(ColmiProtocol.wearRequest())
-            val wear = withTimeoutOrNull(3_000) {
+            if (ry02) conn.writePacket(ColmiProtocol.wearRequest())
+            val wear = if (!ry02) null else withTimeoutOrNull(3_000) {
                 var p: ByteArray
                 do p = conn.notifyV1.receive() while (p.size < 2 || p[0] != ColmiProtocol.CMD_RAW_STREAM || (p[1] != 0x0F.toByte() && p[1] != 0xFF.toByte()))
                 ColmiProtocol.parseWearPacket(p)
             }
             log(when {
+                !ry02 -> "Ring: no wear state (not an RY02 firmware)"
                 wear == null -> "Ring: no wear state (firmware without it)"
                 wear.worn == null -> "Ring: wear state unknown (no measurement since the ring started)"
                 else -> "Ring: ${if (wear.worn) "worn" else "not worn"} since ${wear.sinceMs?.let { java.util.Date(it) } ?: "unknown time"}"
             })
 
             // ── Motion log (patched firmware ca0008; older firmware answers A1 FF, no answer is the same) ──
-            conn.writePacket(ColmiProtocol.motionInfoRequest())
-            val motionInfo = withTimeoutOrNull(3_000) {
+            if (ry02) conn.writePacket(ColmiProtocol.motionInfoRequest())
+            val motionInfo = if (!ry02) null else withTimeoutOrNull(3_000) {
                 var p: ByteArray
                 do p = conn.notifyV1.receive() while (p.size < 2 || p[0] != ColmiProtocol.CMD_RAW_STREAM || (p[1] != 0x0E.toByte() && p[1] != 0xFF.toByte()))
                 ColmiProtocol.parseMotionInfo(p)
             }
             val motion = mutableListOf<Pair<Long, Int>>()   // (minute ms, record)
             var motionSeq: Long? = null                      // the new watermark, saved after the push
-            if (motionInfo == null) log("Ring: no motion log (firmware without it)")
+            if (!ry02) log("Ring: no motion log (not an RY02 firmware)")
+            else if (motionInfo == null) log("Ring: no motion log (firmware without it)")
             else {
                 suspend fun nextMotion(): ByteArray? = withTimeoutOrNull(3_000) {
                     var p: ByteArray
@@ -351,7 +358,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 log("Server: pushed $sent samples to $vmUrl (${pusher.lastResult})")
             }
             // ── Automatic pulse reading (ST3): after the push, so a failed reading never costs the sync's data ──
-            when (val skip = autoReadingSkip(ctx.autoReadings, ctx.lastAutoReadingMs, System.currentTimeMillis(), battery, wear?.worn, liveHrActive)) {
+            when (val skip = autoReadingSkip(ctx.autoReadings, ctx.lastAutoReadingMs, System.currentTimeMillis(), battery, wear?.worn, liveHrActive, ry02)) {
                 null -> autoReading(conn, address)
                 "" -> {}
                 else -> log("Stress reading: skipped, $skip")
@@ -760,7 +767,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     companion object {
         /** True while runLiveHr (Measure now, Breathe) holds the ring; a sync then skips its turn. */
         @Volatile internal var liveHrActive = false
-        @Volatile private var ringVersionLogged = false
+        @Volatile private var ringVersionLogged: String? = null   // the ring address the version line was logged for
 
         // Kick off the first sync immediately; each run re-schedules the next one.
         // PeriodicWorkRequest has a hard 15-min OS floor, so we use self-chaining

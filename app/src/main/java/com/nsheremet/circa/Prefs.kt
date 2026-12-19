@@ -45,6 +45,7 @@ object Prefs {
     private const val KEY_AUTO_READINGS   = "auto_readings"
     private const val KEY_LAST_AUTO_MS    = "last_auto_reading_ms"
     private const val KEY_LAST_MOTION_SEQ = "last_motion_seq"
+    private const val KEY_RING_FIRMWARE   = "ring_firmware"
     private const val KEY_REPORT_PROVIDER = "report_provider"
     private const val KEY_CLOUD_MODEL     = "cloud_model_"
     /** API keys live here; backup_rules.xml and data_extraction_rules.xml keep this file out of backups. */
@@ -55,7 +56,13 @@ object Prefs {
 
     var Context.ringAddress: String?
         get() = prefs(this).getString(KEY_RING_ADDRESS, null)
-        set(v) = prefs(this).edit().putString(KEY_RING_ADDRESS, v).apply()
+        // another ring: its firmware is unknown until a sync reads it, so a stale RY02 string never reaches it
+        set(v) { if (v != ringAddress) prefs(this).edit().putString(KEY_RING_ADDRESS, v).remove(KEY_RING_FIRMWARE).apply() }
+
+    /** Firmware revision string the last sync read from [ringAddress]; null = not read yet. */
+    var Context.ringFirmware: String?
+        get() = prefs(this).getString(KEY_RING_FIRMWARE, null)
+        set(v) = prefs(this).edit().putString(KEY_RING_FIRMWARE, v).apply()
 
     var Context.vmUrl: String
         get() = prefs(this).getString(KEY_VM_URL, "") ?: ""

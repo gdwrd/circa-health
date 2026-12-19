@@ -144,6 +144,7 @@ import com.nsheremet.circa.Prefs.lastSyncMs
 import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.widget.MarkWidget
 import com.nsheremet.circa.Prefs.ringAddress
+import com.nsheremet.circa.Prefs.ringFirmware
 import com.nsheremet.circa.Prefs.sleepNeedHours
 import com.nsheremet.circa.Prefs.usageAccess
 import com.nsheremet.circa.Prefs.holdPlace
@@ -1466,6 +1467,8 @@ internal suspend fun runLiveHr(
     shared: ColmiConnection? = null, // the sync's open connection (ST3): not connected, disconnected or flagged here
     onProgress: (String) -> Unit,
 ): String {
+    // the light copy (A1 0A / 0B) exists only in our RY02 firmware; any other ring gets plain live HR
+    val onLight = onLight.takeIf { ctx.ringFirmware?.startsWith("RY02") == true }
     val conn = shared ?: ColmiConnection(ctx, address)
     var measurementStarted = false
     var packets = 0; var valid = 0; var restarts = 0
