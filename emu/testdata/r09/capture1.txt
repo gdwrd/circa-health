@@ -1,0 +1,56 @@
+# T2c capture 1, 2026-12-19 12:02:59, R09 30:36:43:34:F4:07, off the charger, never worn
+## info
+connected 12:03:20
+name R09_F407
+firmware revision RT09_3.10.22_260420
+hardware revision RT09_V3.1
+service 00001801-0000-1000-8000-00805f9b34fb  Generic Attribute Profile
+  00002a05-0000-1000-8000-00805f9b34fb  indicate
+service 00001800-0000-1000-8000-00805f9b34fb  Generic Access Profile
+  00002a00-0000-1000-8000-00805f9b34fb  read
+  00002a01-0000-1000-8000-00805f9b34fb  read
+  00002a04-0000-1000-8000-00805f9b34fb  read
+  00002aa6-0000-1000-8000-00805f9b34fb  read
+service 6e40fff0-b5a3-f393-e0a9-e50e24dcca9e  Unknown
+  6e400002-b5a3-f393-e0a9-e50e24dcca9e  write-without-response,write
+  6e400003-b5a3-f393-e0a9-e50e24dcca9e  notify
+service de5bf728-d711-4e47-af26-65e3012a5dc7  Unknown
+  de5bf72a-d711-4e47-af26-65e3012a5dc7  write-without-response,write
+  de5bf729-d711-4e47-af26-65e3012a5dc7  notify
+service 0000180a-0000-1000-8000-00805f9b34fb  Device Information
+  00002a25-0000-1000-8000-00805f9b34fb  read
+  00002a27-0000-1000-8000-00805f9b34fb  read
+  00002a26-0000-1000-8000-00805f9b34fb  read
+  00002a23-0000-1000-8000-00805f9b34fb  read
+service 0000fee7-0000-1000-8000-00805f9b34fb  Tencent Holdings Limited
+  0000fea1-0000-1000-8000-00805f9b34fb  notify,read
+  0000fec9-0000-1000-8000-00805f9b34fb  read
+  0000fea2-0000-1000-8000-00805f9b34fb  indicate,write,read
+   0.06 DISCONNECTED
+## plan
+2026-12-19 12:03:24 ring 30:36:43:34:F4:07
+connected 12:03:40
+   0.00 -> 03
+   0.00    written
+   0.03 <- 0329000000000000000000000000002c
+   2.01 -> 1601
+   2.01    written
+   2.20 <- 16010105050000000000000000000022
+   4.01 -> 2c01
+   4.01    written
+   4.10 <- 2c01001e00000000000000000000004b
+   6.01 -> 3601
+   6.01    written
+   6.26 <- 36010000000000000000000000000037
+   8.00 -> 3801
+   8.01    written
+   8.06 <- 38010000000000000000000000000039
+  10.00 -> 3a0301
+  10.00    written
+  10.17 <- 3a03010000000000000000000000003e
+  12.00 ->V2 bc2501003e8102
+  12.06 <-V2 bc25020081b8001e
+  12.06    written
+  17.70 <- 730c28000000000000000000000000a7
+  20.00 end, link up
+  20.00 DISCONNECTED
