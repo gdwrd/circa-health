@@ -38,6 +38,7 @@ import com.nsheremet.circa.Prefs.autoReadings
 import com.nsheremet.circa.Prefs.lastAutoReadingMs
 import com.nsheremet.circa.Prefs.ringFirmware
 import com.nsheremet.circa.Prefs.lastMotionSeq
+import com.nsheremet.circa.Prefs.lastTempMs
 import com.nsheremet.circa.ui.runLiveHr
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -168,6 +169,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             // Read every sync: the A1 commands exist only in our RY02 firmware; an unread string counts as not RY02.
             val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV)
             val ry02 = fw?.startsWith("RY02") == true
+            val r09 = fw?.take(4)?.endsWith("09") == true   // RT09, RY09: the skin-temperature ring
             if (applicationContext.ringAddress == address) applicationContext.ringFirmware = fw
             if (ringVersionLogged != address) {
                 val hw = conn.readString(ColmiProtocol.CHAR_HARDWARE_REV)
@@ -188,6 +190,39 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             if (hrLog != null && (hrLog[2].toInt() != 1 || hrLog[3].toInt() != 5)) {
                 conn.writePacket(ColmiProtocol.hrLogEvery5MinRequest())
                 log("Ring: heart rate log set to every 5 min (was ${if (hrLog[2].toInt() == 1) "every ${hrLog[3].toInt() and 0xff} min" else "off"})")
+            }
+
+            // ── Automatic logging 2C / 36 / 38 (SpO2 / stress / HRV, which is which unverified) ──
+            // The R09 shipped with all three off; the R02 reports them on (no write).
+            val noReply = mutableListOf<String>()
+            for (op in listOf<Byte>(0x2C, 0x36, 0x38)) {
+                conn.writePacket(ColmiProtocol.autoLogRequest(op))
+                val r = withTimeoutOrNull(5_000) {
+                    var p: ByteArray
+                    do p = conn.notifyV1.receive() while (p.size < 3 || p[0] != op || p[1].toInt() != 1)
+                    p
+                }
+                if (r == null) noReply += "%02X".format(op)
+                else if (r[2].toInt() != 1) {
+                    conn.writePacket(ColmiProtocol.autoLogOnRequest(op))
+                    log("Ring: automatic logging %02X switched on (was %d)".format(op, r[2].toInt() and 0xff))
+                }
+            }
+            if (noReply.isNotEmpty()) log("Ring: no reply to logging setting ${noReply.joinToString("/")}")
+
+            // ── Skin temperature logging (R09) ────────────────────────────
+            if (r09) {
+                conn.writePacket(ColmiProtocol.tempLogRequest())
+                val t = withTimeoutOrNull(5_000) {
+                    var p: ByteArray
+                    do p = conn.notifyV1.receive() while (p.size < 4 || p[0] != 0x3A.toByte() || p[1].toInt() != 3 || p[2].toInt() != 1)
+                    p
+                }
+                if (t == null) log("Ring: no reply to temperature setting")
+                else if (t[3].toInt() != 1) {
+                    conn.writePacket(ColmiProtocol.tempLogOnRequest())
+                    log("Ring: temperature logging switched on (was ${t[3].toInt() and 0xff})")
+                }
             }
 
             // ── Heart rate — today + yesterday (deep: 7 days) ─────────────
@@ -314,16 +349,30 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     if (motionInfo.state == 1) ", logging stopped (foreign data in its area)" else "")
             }
 
+            // ── Skin temperature (R09), last of the history reads ─────────
+            val tempSamples = if (!r09) emptyList() else {
+                conn.writeCommand(ColmiProtocol.temperatureRequest())
+                val raw = collectBigData(conn, ColmiProtocol.BIG_DATA_TYPE_TEMP, "temperature")
+                raw?.let { ColmiProtocol.parseTemperaturePacket(it, today) } ?: run {
+                    if (raw != null) log("Ring: temperature layout not understood, payload " + raw.drop(6).take(16).joinToString(" ") { "%02x".format(it) })
+                    emptyList()
+                }
+            }
+            // Finished slots newer than the watermark: a slot pushed once is never re-sent.
+            val lastTemp = applicationContext.lastTempMs
+            val temps = tempSamples.filter { it.timestampMs > lastTemp && it.timestampMs + 1_800_000 <= System.currentTimeMillis() }
+
             log(
                 "Ring: read ${hrSamples.size} HR, ${hrvSamples.size} HRV, ${activitySamples.size} activity, " +
                     "${stressSamples.size} stress, ${spo2Samples.size} SpO2, ${sleepSessions.size} sleep sessions" +
+                    (if (r09) ", ${tempSamples.size} temp" else "") +
                     (battery?.let { ", battery ${it.level}%" } ?: "")
             )
 
             // ── Compute + push metrics ────────────────────────────────────
             val metrics = buildMetrics(
                 battery, hrSamples, hrvSamples,
-                activitySamples, stressSamples, spo2Samples, sleepSessions, wear, motion
+                activitySamples, stressSamples, spo2Samples, sleepSessions, wear, motion, temps
             )
 
             // Everything read is kept on the phone; every unsent row goes out, so a failed push is retried with no age limit.
@@ -351,6 +400,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 sent += chunk.size
             }
             motionSeq?.let { ctx.lastMotionSeq = it }
+            temps.maxOfOrNull { it.timestampMs }?.let { ctx.lastTempMs = it }
             if (sent == 0) {
                 Log.i(TAG, "No new metrics to push")
                 log("Server: nothing new to push")
@@ -557,7 +607,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         spo2Samples: List<Spo2Sample>,
         sessions: List<SleepSession>,
         wear: ColmiProtocol.WearState?,
-        motion: List<Pair<Long, Int>>
+        motion: List<Pair<Long, Int>>,
+        temps: List<ColmiProtocol.TempSample>
     ): List<Metric> {
         val metrics = mutableListOf<Metric>()
         val labels  = mapOf("device" to "colmi_r02")
@@ -615,6 +666,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             if (s.timestampMs + 3_600_000 > nowMs) continue
             metrics += Metric("biometric_spo2_pct", labels, s.pct.toDouble(), s.timestampMs)
             metrics += Metric("biometric_spo2_min_pct", labels, s.min.toDouble(), s.timestampMs)
+        }
+
+        // ── Skin temperature: 30-min slots (R09), already past the watermark ──
+        for (s in temps) {
+            metrics += Metric("biometric_skin_temp_c", labels, s.celsius, s.timestampMs)
         }
 
         // ── Sleep: total + stage breakdown for every session the ring holds ──

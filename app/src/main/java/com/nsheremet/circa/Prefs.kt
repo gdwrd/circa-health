@@ -45,6 +45,7 @@ object Prefs {
     private const val KEY_AUTO_READINGS   = "auto_readings"
     private const val KEY_LAST_AUTO_MS    = "last_auto_reading_ms"
     private const val KEY_LAST_MOTION_SEQ = "last_motion_seq"
+    private const val KEY_LAST_TEMP_MS    = "last_temp_ms"
     private const val KEY_RING_FIRMWARE   = "ring_firmware"
     private const val KEY_REPORT_PROVIDER = "report_provider"
     private const val KEY_CLOUD_MODEL     = "cloud_model_"
@@ -171,6 +172,11 @@ object Prefs {
     var Context.lastMotionSeq: Long
         get() = prefs(this).getLong(KEY_LAST_MOTION_SEQ, 0L)
         set(v) = prefs(this).edit().putLong(KEY_LAST_MOTION_SEQ, v).apply()
+
+    /** Newest skin-temperature slot pushed (R09); advanced after the push that carried it. */
+    var Context.lastTempMs: Long
+        get() = prefs(this).getLong(KEY_LAST_TEMP_MS, 0L)
+        set(v) = prefs(this).edit().putLong(KEY_LAST_TEMP_MS, v).apply()
 
     /** Settings › Right now tiles: the "I just had" tile kinds left off Today. */
     var Context.hiddenTiles: Set<String>

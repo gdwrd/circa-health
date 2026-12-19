@@ -36,6 +36,7 @@ object ColmiProtocol {
 
     const val BIG_DATA_TYPE_SLEEP: Byte = 0x27
     const val BIG_DATA_TYPE_SPO2: Byte  = 0x2a
+    const val BIG_DATA_TYPE_TEMP: Byte  = 0x25
 
     // ── Sleep stage values ────────────────────────────────────────────────
     const val SLEEP_LIGHT: Byte = 0x02
@@ -73,6 +74,14 @@ object ColmiProtocol {
     // HR log settings. The read answers [0x16, 0x01, enabled (1 on, 2 off), interval minutes]; the write is the Gadgetbridge / tahnok form.
     fun hrLogSettingsRequest(): ByteArray = buildPacket(byteArrayOf(CMD_HR_LOG_SETTINGS, 0x01))
     fun hrLogEvery5MinRequest(): ByteArray = buildPacket(byteArrayOf(CMD_HR_LOG_SETTINGS, 0x02, 0x01, 0x05))
+
+    // Automatic logging settings 2C / 36 / 38 (believed SpO2 / stress / HRV, unverified). Read answers [op, 0x01, enabled (1 on)].
+    fun autoLogRequest(op: Byte): ByteArray = buildPacket(byteArrayOf(op, 0x01))
+    fun autoLogOnRequest(op: Byte): ByteArray = buildPacket(byteArrayOf(op, 0x02, 0x01))
+
+    // Skin temperature logging (R09). Read answers [0x3A, 0x03, 0x01, on (1)].
+    fun tempLogRequest(): ByteArray = buildPacket(byteArrayOf(0x3A, 0x03, 0x01))
+    fun tempLogOnRequest(): ByteArray = buildPacket(byteArrayOf(0x3A, 0x03, 0x02, 0x01))
 
     // HR history for a given calendar day.
     // Ring treats its internal clock as local-time-as-UTC, so we adjust.
@@ -120,6 +129,11 @@ object ColmiProtocol {
         CMD_BIG_DATA_V2, BIG_DATA_TYPE_SPO2, 0x01, 0x00, 0xff.toByte(), 0x00, 0xff.toByte()
     )
 
+    // Skin temperature history (R09) — sent to the V2 command characteristic (Gadgetbridge bytes).
+    fun temperatureRequest(): ByteArray = byteArrayOf(
+        CMD_BIG_DATA_V2, BIG_DATA_TYPE_TEMP, 0x01, 0x00, 0x3e, 0x81.toByte(), 0x02
+    )
+
     // ── Data classes ──────────────────────────────────────────────────────
 
     data class HrSample(val timestampMs: Long, val bpm: Int)
@@ -152,6 +166,9 @@ object ColmiProtocol {
 
     // SpO2: hourly average derived from ring min+max (%), and that hour's minimum.
     data class Spo2Sample(val timestampMs: Long, val pct: Int, val min: Int)
+
+    // Skin temperature: one reading per 30-min slot.
+    data class TempSample(val timestampMs: Long, val celsius: Double)
 
     // Live HR: on-demand reading streamed by the ring.
     // error: 0 = OK, 1 = ring not worn correctly, 2 = temporary error, other = unknown.
@@ -307,6 +324,32 @@ object ColmiProtocol {
                     samples += Spo2Sample(dayCal.timeInMillis, (min + max) / 2, min)
                 }
             }
+        }
+        return samples
+    }
+
+    // BIG_DATA_V2 temperature (Gadgetbridge layout, unverified on a ring): records of [days ago, 0x1E, 48 half-hour bytes],
+    // slot i = local i*30 min of (today - days ago), °C = byte / 10 + 20, 0 = no reading. Under one record = no data.
+    // null = a record without the 0x1E marker: the layout differs, nothing is trusted.
+    fun parseTemperaturePacket(value: ByteArray, today: Calendar): List<TempSample>? {
+        if (value.size < 6 || value[0] != CMD_BIG_DATA_V2 || value[1] != BIG_DATA_TYPE_TEMP) return emptyList()
+        val end = minOf(value.size, 6 + leUint16(value, 2))
+        val samples = mutableListOf<TempSample>()
+        var idx = 6
+        while (idx + 50 <= end) {
+            if (value[idx + 1] != 0x1E.toByte()) return null
+            val daysAgo = value[idx].toInt() and 0xff
+            for (slot in 0 until 48) {
+                val v = value[idx + 2 + slot].toInt() and 0xff
+                if (v == 0) continue
+                val c = (today.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_MONTH, -daysAgo)
+                    set(Calendar.HOUR_OF_DAY, slot / 2); set(Calendar.MINUTE, slot % 2 * 30)
+                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                }
+                samples += TempSample(c.timeInMillis, v / 10.0 + 20.0)
+            }
+            idx += 50
         }
         return samples
     }
