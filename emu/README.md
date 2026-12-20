@@ -18,6 +18,7 @@ Tools for the Colmi RY02 ring's firmware (Realtek RTL8762E, image `RY02_3.00.33_
 pip install -r requirements.txt
 python ringemu.py --ms 34000 --quiet-mem --cmd 3000:6901
 python ringemu.py --quiet-mem --ms 6000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 3000:03 --cmd 4000:v2:bc2501003e8102   # the R09's image
+python ringemu.py --quiet-mem --ms 50000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --skin 36.5 --cmd 3000:3a030201 --cmd 3500:01261220132930 --cmd 48000:v2:bc2501003e8102   # R09: the 13:30 temperature slot
 python patch_fw.py
 python -m pytest -q -p no:faulthandler test_ringemu.py
 python sweep.py --stack real --runs 20         # restart scenario through the ring's own upper stack
@@ -29,8 +30,15 @@ python ringprobe.py crash                      # ring near the PC, phone Bluetoo
 The Colmi R09's stock image (`RT09_3.10.22_260420`, same chip; research in `R09.md`) runs with `--image` alone: the load
 address comes from the image header (`0x826000`; RY02 `0x824000`) and the fake battery reading follows the wrapper's
 hardware string (`03` answers 41 %). `--cmd MS:v2:HEX` writes raw bytes to the second service (`de5bf72a`, "big data");
-the answers are logged as `BLE V2 notify` and kept in `Emu.notified_v2`. Its optical chip (I2C `0x33`) is not modelled
-yet, and the update path, `cmdmap.py`, `sweep.py` and `rombootprobe.py` are still RY02 only.
+the answers are logged as `BLE V2 notify` and kept in `Emu.notified_v2`. The update path, `cmdmap.py`, `sweep.py` and
+`rombootprobe.py` are still RY02 only.
+
+Its optical chip (Vcare VC30Fx at I2C `0x33`, `R09-optical.md`) is modelled for heart rate and skin temperature. What it
+sees: `--bpm N` the pulse (`ringemu.PULSE_BPM`), `--skin C` the temperature at its NTC (`Emu.skin_c`, default 33.0),
+`--off-finger` no finger at its proximity channel (`Emu.on_finger`). The image's own minute tick (the RTC comparator
+interrupt) starts the half-hour temperature measurement once the clock is set and `3A 03 02 01` was sent; the byte it
+stores is not the NTC reading (33.0 C is stored as 36.6 C; table in `test_r09_temperature_adjustment`). The factory
+calibration record (FTL offset 0) and the proximity values are made up: no R09 flash dump exists.
 
 What is real and what is not: the firmware code is real and unmodified unless you pass `--image`. Two kernels, chosen
 with `RINGEMU_KERNEL` (or `Emu(kernel=...)`):

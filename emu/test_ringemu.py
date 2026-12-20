@@ -1247,3 +1247,49 @@ def test_r09_answers_the_phone_as_the_real_ring_did():
     assert e.notified_v2 == [real["bc2501003e8102"]] == [bytes.fromhex("bc25020081b8001e")]
     # Not the capture's 16 01 01 05 05: this is the image's default on empty settings storage; the ring's was written by an app.
     assert reply("1601")[:5] == bytes.fromhex("1601021e05")
+
+
+def test_r09_real_time_heart_rate_tracks_fake_pulse():
+    # Stage 3 of emu/R09.md: the image's own driver and pulse algorithm on the modelled Vcare chip (I2C 0x33, R09-optical.md).
+    ringemu.PULSE_BPM = 60
+    e = r09(["6901"], 40000)
+    assert all(n[2] == 0 for n in e.notified if n[:2] == b"\x69\x01")              # no "not worn" / "not calibrated" error
+    readings = [n[3] for n in e.notified if n[:2] == b"\x69\x01" and n[3]]
+    assert readings and all(abs(r - 60) <= 2 for r in readings), readings
+
+
+def r09_half_hour(skin_c, ms=60000, setup=lambda e: None):
+    """Temperature logging on, clock set to 13:29:30 at 3.5 s.  Nothing is started by hand: the image's minute tick (RTC
+    comparator interrupt) starts the 13:30 measurement at 33.5 s.  Returns the V2 answer to a BC 25 read 2 s before the end."""
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel="model")
+    e.skin_c = skin_c
+    e.command(3000, bytes.fromhex("3a030201"))
+    e.command(3500, bytes.fromhex("01261220132930"))
+    e.command(ms - 2000, bytes.fromhex("bc2501003e8102"), v2=True)
+    setup(e)
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(ms)
+    return e, b"".join(e.notified_v2)
+
+
+def test_r09_logs_a_half_hour_temperature_only_when_worn():
+    # Stage 4.  Worn at 13:30, taken off at 13:45: the 14:00 measurement stops when the driver reports no finger.
+    off = lambda e: e.hw.update(off={"at": 900_000, "interval": None, "fire": lambda: setattr(e, "on_finger", False)})
+    e, day = r09_half_hour(33.0, 33_500 + 1_800_000 + 20_000, off)
+    assert [n[:3].hex() for n in e.notified if n[0] == 0x73 and n[1] == 0x27] == ["7327a6"]
+    # testdata/r09/capture2.txt layout: bc 25, length 50, crc16, then <days ago> 1e and one byte per half hour
+    assert day[:6] == struct.pack("<BBHH", 0xBC, 0x25, 50, ringemu.crc16(day[6:])) and day[6:8] == bytes([0, 0x1E])
+    assert day[8:] == bytes(27) + b"\xa6" + bytes(20)                               # 13:30 = slot 27; 14:00 stays 0
+    assert 0xA6 / 10 + 20 == 36.6                                                   # what the app shows for a 33.0 C NTC
+
+
+# What the image stores for a temperature at the chip's NTC: its own conversion and adjustment code (R09-optical.md
+# section 2), observed here, not computed.  Below 36.0 C the reading is squeezed toward 36, from 36.0 C it gets +1.0.
+@pytest.mark.parametrize("ntc_c, stored", [(26.0, 0x9E), (30.0, 0xA2), (32.8, 0xA6), (33.0, 0xA6), (33.5, 0xA6), (35.9, 0xA9),
+                                           (36.0, 0xAA), (36.5, 0xAF), (37.5, 0xB9), (39.0, 0xC8)])
+def test_r09_temperature_adjustment(ntc_c, stored):
+    e, day = r09_half_hour(ntc_c)
+    assert struct.unpack("<h", e.uc.mem_read(0x208580, 2))[0] == round(ntc_c * 10)   # the driver's NTC reading, tenths of a degree
+    assert len(day) == 56 and day[8 + 27] == stored, day.hex()
+    assert bytes([0x73, 0x27, stored]) in [n[:3] for n in e.notified]

@@ -106,6 +106,9 @@ PPG, PPG_DC, PULSE_BPM = 0x44, 200_000, 75  # optical heart-rate sensor: fake li
 # found by trial: with queue entries this far apart the firmware reports the pulse rate that was fed in.
 # The sensor's real queue format is not known, so this is a calibration, not a fact about the chip.
 PPG_STEP_MS = 17.24
+# The R09's optical chip (Vcare VC30Fx, R09-optical.md): a 16-byte frame every 200 ms, interrupt on GPIO 29.  Its
+# proximity byte is made up to fit the made-up factory span in Emu.__init__: 24 on a finger, 4 in the air.
+VC30, VC30_PIN, VC30_PROX = 0x33, 29, {True: 0x1800, False: 0x0400}
 ACCEL, ACCEL_HZ = 0x19, 25                   # LIS3DH-style accelerometer; the firmware sets 25 Hz (reg 0x20 = 0x37)
 GPIO_GROUP_VEC = {0: 46, 1: 45, 2: 43, 3: 42}                         # pin % 4 -> GPIO_GroupN slot
 ADC_RAW = 0xA00     # arbitrary mid-scale reading; the battery voltage this maps to is not calibrated
@@ -213,6 +216,11 @@ class Emu:
         self.sizes, self.handles = {}, 0x30000000
         self.queues, self.sems, self.timers = {}, {}, {}
         self.ftl, self.aon = {}, {}
+        if self.rt09:   # factory calibration record (FTL 0, byte 0 = 4): without its spans every 69 answers 02 and the
+            rec = bytearray(0xE4)   # ring never reads as taken off.  Values made up: proximity 4 in the air, 24 worn.
+            struct.pack_into("<B61x3H4x3I", rec, 0, 4, 0, 50, 50, 4, 24, 20)
+            self.ftl.update(enumerate(rec))
+        self.skin_c, self.on_finger, self.vc30_k, self.vc30_fifo = 33.0, True, 0, bytearray(0x80)   # the R09 chip's inputs and queue
         self.hw = {}                # hardware event sources: name -> {at, interval or None, fire}
         self.accel_drained = self.accel_k = 0
         self.still = False          # True: the fake accelerometer lies flat and motionless
@@ -454,6 +462,11 @@ class Emu:
                 reg, data = self.r32(0x400001F4), self.r32(0x400001F0)
                 self.w32(0x40000100 + reg, data)
                 self.ev(f"RTC {RTC_REGS.get(reg, hex(reg))} = {data:#x}")
+                # shortcut: R09 image only.  The RY02 tests, sweep.py and cmdmap.py raise this interrupt by hand on a fixed
+                # 60 s grid (cmdmap.minute_tick, hw["rtc"]); model it for both images when those are moved over.
+                if self.rt09:
+                    if reg == 0x04: self.w32(0x40000108, self.r32(0x40000108) & ~data)      # INT_CLR
+                    self.rtc_arm()
             return
         if addr == 0x40000130:                          # RTC counter, 32768 Hz divided by the prescaler
             uc.mem_write(addr, struct.pack("<I", self.now * 32768 // 1000 // (self.r32(0x4000010C) + 1) & 0xFFFFFFFF))
@@ -469,6 +482,18 @@ class Emu:
         if not self.quiet_mem:
             val = value & 0xFFFFFFFF if w else int.from_bytes(uc.mem_read(addr, size), "little")
             self.ev(f"{'W' if w else 'R'} {name}+{addr - base:#05x} {'=' if w else '->'} {val:#x}  pc={self.r(UC_ARM_REG_PC):#x}", "mmio", periph=name)
+
+    def rtc_arm(self):
+        """RTC comparator 0 (CR0 bit 0 = run, bit 16 = its interrupt; status bit 8; RTC_IRQn 13 = vector slot 29): the
+        interrupt when the counter read at 0x40000130 reaches COMP0.  The R09 image's clock tick: it sets COMP0 to the
+        next full minute, and nothing periodic (heart rate, the half-hour temperature) runs without it."""
+        self.hw.pop("comp0", None)
+        div = self.r32(0x4000010C) + 1
+        if self.r32(0x40000100) & 0x10001 != 0x10001 or self.r32(0x40000108) & 0x100: return
+        cnt = self.now * 32768 // 1000 // div
+        target = cnt + (self.r32(0x40000110) - cnt & 0xFFFFFFFF)
+        fire = lambda: (self.w32(0x40000108, self.r32(0x40000108) | 0x100), self.irq("RTC", 29))
+        self.hw["comp0"] = {"at": -(-target * div * 1000 // 32768), "interval": None, "fire": fire}
 
     def on_rom_ram(self, uc, access, addr, size, value, _):
         if access == UC_MEM_WRITE: self.app_ram.update(range(addr, addr + size))
@@ -502,10 +527,13 @@ class Emu:
                 v = regs.get(st["ptr"], 0) | ID_BITS.get((st["tar"], st["ptr"]), 0)
                 if st["tar"] == ACCEL: v = self.accel_read(st, v)
                 if st["tar"] == PPG: v = self.ppg_read(st, v)
+                if st["tar"] == VC30 and self.rt09: v = self.vc30_read(st, v)
                 st["rx"].append(v); st["got"].append(v); st["ptr"] += 1
             else:
                 b = value & 0xFF
-                if st["tx"]: regs[st["ptr"]] = b; st["ptr"] += 1
+                if st["tx"]:
+                    if st["tar"] == VC30 and st["ptr"] == 0x7B and self.rt09: self.vc30_work(regs, b)
+                    regs[st["ptr"]] = b; st["ptr"] += 1
                 else: st["ptr"] = b                     # first byte of a transfer selects the register
                 st["tx"].append(b)
             if value & 0x200: self.flush()              # stop condition
@@ -581,6 +609,33 @@ class Emu:
         for first, last in ((0x02, 0x0D), (0xBC, 0xCA)):
             if first <= reg <= last: return wave(self.now) >> 8 * ((reg - first) % 3) & 0xFF
         return v
+
+    def vc30_read(self, st, v):
+        reg = st["ptr"]
+        if reg < 2: return (0x25, 0x10)[reg]            # the IDs of the variant whose result block has the NTC fields
+        if reg >= 0xFF: return self.vc30_fifo[(st["devs"][VC30].get(0xFE, 0) + reg - 0xFF) % 0x80]    # from the read index
+        return v
+
+    def vc30_work(self, regs, b):
+        """Register 7B: a5 then 5a starts the measurement, a5 then 00 stops it and empties the queue."""
+        if b == 0xA5: return
+        self.hw.pop("vc30", None)
+        self.vc30_k = 0
+        if b == 0x5A: self.hw["vc30"] = {"at": self.now + 200, "interval": 200, "fire": lambda: self.vc30_frame(regs)}
+
+    def vc30_frame(self, regs):
+        """One frame into the queue: 5 light samples (25 Hz, a pulse at PULSE_BPM), two extra channels, proximity.  Then
+        the registers the driver reads on the interrupt: status 04, queue write index, the two oscillator counters
+        (20 kHz, which the driver measures against an RTC it takes as 32000 Hz: 20428.8 counts a second here) and the
+        17-byte result block: proximity byte at 6, the NTC's resistance over 10 kOhm (B = 3380) at 13..16."""
+        k, prox = self.vc30_k, VC30_PROX[self.on_finger]
+        light = [int(20000 + 600 * math.sin(2 * math.pi * PULSE_BPM / 60 * (5 * k + i) / 25)) for i in range(5)]
+        self.vc30_fifo[k % 8 * 16:k % 8 * 16 + 16] = struct.pack(">8H", *light, 1000, 1000, prox)
+        self.vc30_k = k + 1
+        osc = int(self.now * 20.4288) & 0xFFFF
+        ntc = round(10000 * math.exp(3380 * (1 / (self.skin_c + 273.2) - 1 / 298.15)))     # + 0.05: the firmware cuts to a tenth
+        regs.update(enumerate(struct.pack(">BxB2H6xB6x2H", 4, (k + 1) % 8 * 16, osc, osc, prox >> 8, ntc, 10000), 2))
+        self.raise_pin(VC30_PIN)
 
     def spi(self, name, off, w, value):
         st = self.busstate(name)
@@ -1474,11 +1529,14 @@ def main():
     ap.add_argument("--image", default=IMAGE, help="update file to boot instead of the stock firmware")
     ap.add_argument("--trace", metavar="FILE", help="write the run as a .js file for viewer.html, e.g. trace.js")
     ap.add_argument("--bpm", type=int, default=PULSE_BPM, help="pulse rate of the fake heart-rate signal")
+    ap.add_argument("--skin", type=float, default=33.0, metavar="C", help="R09 image: what the optical chip's NTC reads, in degrees C")
+    ap.add_argument("--off-finger", action="store_true", help="R09 image: the optical chip's proximity channel sees no finger")
     ap.add_argument("--ota", metavar="MS:FILE", help="have the phone install an update file over Bluetooth")
     ap.add_argument("--cmd", action="append", default=[], metavar="MS:HEX", help="send a Colmi command, e.g. 2000:03 (padded and checksummed to 16 bytes); 2000:v2:bc2501003e8102 sends raw bytes to the second service")
     a = ap.parse_args()
     globals()["PULSE_BPM"] = a.bpm
     e = Emu(a.quiet_mem, trace=bool(a.trace), image=a.image)
+    e.skin_c, e.on_finger = a.skin, not a.off_finger
     for i, spec in enumerate(a.pin):
         ms, pin = map(int, spec.split(":"))
         e.hw[f"pin{i}"] = {"at": ms, "interval": None, "fire": lambda pin=pin: e.raise_pin(pin)}
