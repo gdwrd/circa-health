@@ -1208,3 +1208,42 @@ def test_ringprobe_plan_steps_parse():
     import ringprobe
     assert ringprobe.parse_steps(["0:03", "2:v2:bc2501003e8102", "1:a10f"]) == [
         (0.0, False, bytes([3])), (1.0, False, bytes([0xA1, 0x0F])), (2.0, True, bytes.fromhex("bc2501003e8102"))]
+
+
+R09 = ringemu.HERE / "firmware" / "RT09_3.10.22_260420" / "RT09_3.10.22_260420.bin"     # the Colmi R09's stock image
+
+
+def r09(cmds, ms):
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel="model")
+    for i, c in enumerate(cmds):
+        e.command(3000 + 500 * i, bytes.fromhex(c.removeprefix("v2:")), v2=c.startswith("v2:"))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(ms)
+    return e
+
+
+def test_r09_image_boots_to_idle():
+    # Same chip and wrapper as the RY02, loaded at the header's image_base 0x826000 (emu/R09.md).
+    e = r09([], 10000)
+    assert e.app_base == 0x826000 and e.sched_started and e.resets == 0
+    assert {t.name for t in e.tasks} >= {"app", "qc_app", "hub"}
+    assert [s["uuid"][:8] for s in e.services[:2]] == ["6e40fff0", "de5bf728"]
+
+
+def test_r09_answers_the_phone_as_the_real_ring_did():
+    # testdata/r09/capture1.txt: what the user's R09 answered (ringprobe plan).  The clock is set before the V2 read:
+    # with no clock the image first sends an empty 50-byte day record, which the real ring (clock set) did not.
+    real, ask = {}, None
+    for w in map(str.split, (ringemu.HERE / "testdata" / "r09" / "capture1.txt").read_text().split("## plan")[1].splitlines()):
+        if w[1:2] in (["->"], ["->V2"]): ask = w[2]
+        if w[1:2] in (["<-"], ["<-V2"]): real.setdefault(ask, bytes.fromhex(w[2]))      # later lines are unasked packets
+    e = r09(["03", "1601", "2c01", "3601", "3801", "3a0301", "01261220132800", "v2:bc2501003e8102"], 8000)
+    reply = lambda c: next(n for n in e.notified if n.startswith(bytes.fromhex(c)))
+    for c in ("2c01", "3601", "3801", "3a0301"): assert reply(c) == real[c], c
+    assert reply("2c01")[:4] == bytes.fromhex("2c01001e")
+    assert 1 <= reply("03")[1] <= 100                                           # ADC_RAW_RT09; the real ring said 41
+    assert reply("0101")
+    assert e.notified_v2 == [real["bc2501003e8102"]] == [bytes.fromhex("bc25020081b8001e")]
+    # Not the capture's 16 01 01 05 05: this is the image's default on empty settings storage; the ring's was written by an app.
+    assert reply("1601")[:5] == bytes.fromhex("1601021e05")

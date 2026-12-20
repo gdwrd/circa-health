@@ -16,6 +16,8 @@ Every peripheral register access is logged.  Sensors, the phone and interrupts a
   python ringemu.py --ms 16000 --ota 3000:firmware/RY02_3.00.33_fullaccel.bin --pin 11000:22 --cmd 11500:a104
                                                    phone installs the patched firmware, then streams motion
   python ringemu.py --image FILE ...               boot another update file directly
+  python ringemu.py --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 3000:03 --cmd 3500:v2:bc2501003e8102
+                                                   the R09's image (load address from its header); a V2 "big data" read
 Add --quiet-mem to hide raw register lines, --trace trace.js to record the run for viewer.html.
 """
 import argparse, bisect, collections, hashlib, json, math, os, re, struct, sys
@@ -107,6 +109,7 @@ PPG_STEP_MS = 17.24
 ACCEL, ACCEL_HZ = 0x19, 25                   # LIS3DH-style accelerometer; the firmware sets 25 Hz (reg 0x20 = 0x37)
 GPIO_GROUP_VEC = {0: 46, 1: 45, 2: 43, 3: 42}                         # pin % 4 -> GPIO_GroupN slot
 ADC_RAW = 0xA00     # arbitrary mid-scale reading; the battery voltage this maps to is not calibrated
+ADC_RAW_RT09 = 0xC9E   # found by trial: the RT09 image answers 03 with 41 %, as the real ring did (testdata/r09/capture1.txt)
 REGS = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5,
         UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
         UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC]
@@ -176,7 +179,10 @@ class Emu:
         uc.mem_map(BUF_RAM, 0x10000)
         uc.mem_map(0x800000, 0x80000)
         uc.mem_write(0x800000, b"\xff" * 0x80000)
-        uc.mem_write(APP_BASE, Path(image).read_bytes()[OTA_HDR:])
+        app = Path(image).read_bytes()
+        self.rt09, app = app[0x30:0x34] == b"RT09", app[OTA_HDR:]     # the wrapper's hardware string: RY02_V3.0 or RT09_V3.1
+        self.app_base = struct.unpack_from("<I", app, 0x28)[0]     # the header's image_base: RY02 0x824000, RT09 0x826000
+        uc.mem_write(self.app_base, app)
         if self.upper:      # only the image table and the upper stack image are taken from the dump (no logs, no FTL)
             flash = FLASH_FILE.read_bytes()
             for a, n in STACK_SPANS: uc.mem_write(a, flash[a - 0x800000:a - 0x800000 + n])
@@ -214,6 +220,7 @@ class Emu:
         self.click_src, self.last_tap = 0, None     # fake accelerometer's tap detector, see tap()
         self.ppg_drained = self.ppg_bytes = 0
         self.services, self.connected, self.subscribed, self.notified = [], False, set(), []
+        self.notified_v2 = []       # every notification of the second service (de5bf729): update answers, V2 "big data"
         self.ota, self.ota_writes, self.ota_chunk = None, 0, 200     # phone-side state of a firmware update in progress
         self.gpio_int = 0           # latched GPIO interrupt bits
         self.tim_int = set()        # timers with an interrupt waiting (status register 0x10)
@@ -296,8 +303,8 @@ class Emu:
         """
         ic, _, flags, image_id, _, length = struct.unpack("<BBHHHI", self.uc.mem_read(OTA_TMP, 12))
         if image_id == 0x2793 and not flags & 0x80 and flags & 0x100:      # app image, ready, not yet used
-            self.uc.mem_write(APP_BASE, bytes(self.uc.mem_read(OTA_TMP, HDR_SIZE + length)))
-            self.uc.ctl_remove_cache(APP_BASE, APP_BASE + HDR_SIZE + length)    # drop the emulator's translations of the old code
+            self.uc.mem_write(self.app_base, bytes(self.uc.mem_read(OTA_TMP, HDR_SIZE + length)))
+            self.uc.ctl_remove_cache(self.app_base, self.app_base + HDR_SIZE + length)    # drop the emulator's translations of the old code
             self.uc.mem_write(OTA_TMP + 2, struct.pack("<H", flags & ~0x100))
             self.ev(f"ROM boot (modelled): installed new app image, {HDR_SIZE + length} bytes", "reset")
 
@@ -311,7 +318,7 @@ class Emu:
         ptr = lambda name: self.r32(self.sym(name))
         if self.real:       # one CPU on the ROM's stack (MSP), thread mode; app_main starts the scheduler and never returns
             self.bt_task()
-            self.boot_chain = [lambda: APP_BASE + 0x400 | 1, lambda: ptr("app_pre_main"), lambda: ptr("app_main")]
+            self.boot_chain = [lambda: self.app_base + 0x400 | 1, lambda: ptr("app_pre_main"), lambda: ptr("app_main")]
             if self.upper:  # ROM 0x55F6: upperstack_entry (set by SystemInit from the image table) before app_main
                 self.boot_chain.insert(2, lambda: ptr("upperstack_entry"))
                 self.hci = {"cb": 0, "conn": None, "bufs": {}}
@@ -319,14 +326,17 @@ class Emu:
             self.uc.reg_write(UC_ARM_REG_LR, BOOT_NEXT | 1)
             self.uc.reg_write(UC_ARM_REG_PC, BOOT_NEXT)
             return
-        self.spawn("boot", APP_BASE + 0x400 | 1, on_exit=lambda: self.spawn(
+        self.spawn("boot", self.app_base + 0x400 | 1, on_exit=lambda: self.spawn(
             "boot", ptr("app_pre_main"), on_exit=lambda: self.spawn("boot", ptr("app_main"))))
 
-    def command(self, ms, payload):
-        """Schedule a Colmi command from the phone; pads to 15 bytes and appends the checksum."""
+    def command(self, ms, payload, v2=False):
+        """Schedule a Colmi command from the phone; pads to 15 bytes and appends the checksum.
+        v2: the bytes as they are, to the second service (de5bf72a, "big data"); the answers land in notified_v2."""
         pkt = payload.ljust(15, bytes(1))
         pkt += bytes([sum(pkt) & 0xFF])
-        self.hw[f"cmd{len(self.hw)}"] = {"at": ms, "interval": None, "fire": lambda: self.ble_write(pkt)}
+        fire = lambda: self.ble_write(pkt)
+        if v2: fire = lambda: (self.ev(f"BLE V2 write from phone: {payload.hex(' ')}", "ble_rx", data=payload.hex()), self.ble_write(payload, OTA_UUID))
+        self.hw[f"cmd{len(self.hw)}"] = {"at": ms, "interval": None, "fire": fire}
 
     # ---- small helpers
     def sym(self, name): return next(a for a, n in self.syms.items() if n == name)
@@ -595,8 +605,9 @@ class Emu:
         if w: return None
         if off == 0x0C: return self.r32(0x4001000C) | 0x1F0000     # every "conversion done" flag is always set
         if 0x30 <= off < 0x50:
-            self.ev(f"ADC sample read -> {ADC_RAW:#x}", "adc")
-            return ADC_RAW
+            raw = ADC_RAW_RT09 if self.rt09 else ADC_RAW
+            self.ev(f"ADC sample read -> {raw:#x}", "adc")
+            return raw
         return None
 
     def irq(self, name, slot):
@@ -1153,7 +1164,7 @@ class Emu:
 
     def rom_flash_get_bank_addr(self): return FLASH_BANKS.get(self.arg(0), (0, 0))[0]
     def rom_flash_get_bank_size(self): return FLASH_BANKS.get(self.arg(0), (0, 0))[1]
-    def rom_get_header_addr_by_img_id(self): return {0x2793: APP_BASE, 0x279A: 0x80E000 * self.upper}.get(self.arg(0), 0)
+    def rom_get_header_addr_by_img_id(self): return {0x2793: self.app_base, 0x279A: 0x80E000 * self.upper}.get(self.arg(0), 0)
     def rom_get_active_ota_bank_addr(self): return FLASH_BANKS[1][0]
     def rom_get_temp_ota_bank_addr_by_img_id(self): return OTA_TMP
     def rom_get_temp_ota_bank_size_by_img_id(self): return OTA_TMP_SIZE
@@ -1427,8 +1438,9 @@ class Emu:
         self.hw["ota"] = {"at": ms, "interval": None, "fire": begin}
 
     def ota_ack(self, msg):
-        o, kind = self.ota, msg[1]
-        self.ev(f"UPDATE ring answers type {kind}: {msg.hex(' ')}", "ble_tx", data=msg.hex())
+        o, kind = self.ota, msg[1] if len(msg) > 1 else 0     # a V2 answer's last piece can be one byte
+        self.notified_v2.append(msg)
+        self.ev((f"UPDATE ring answers type {kind}" if o else "BLE V2 notify to phone") + f": {msg.hex(' ')}", "ble_tx", data=msg.hex())
         if not o or kind != o["state"]: return
         img = o["image"]
         if kind == 1:
@@ -1463,7 +1475,7 @@ def main():
     ap.add_argument("--trace", metavar="FILE", help="write the run as a .js file for viewer.html, e.g. trace.js")
     ap.add_argument("--bpm", type=int, default=PULSE_BPM, help="pulse rate of the fake heart-rate signal")
     ap.add_argument("--ota", metavar="MS:FILE", help="have the phone install an update file over Bluetooth")
-    ap.add_argument("--cmd", action="append", default=[], metavar="MS:HEX", help="send a Colmi command, e.g. 2000:03 (padded and checksummed to 16 bytes)")
+    ap.add_argument("--cmd", action="append", default=[], metavar="MS:HEX", help="send a Colmi command, e.g. 2000:03 (padded and checksummed to 16 bytes); 2000:v2:bc2501003e8102 sends raw bytes to the second service")
     a = ap.parse_args()
     globals()["PULSE_BPM"] = a.bpm
     e = Emu(a.quiet_mem, trace=bool(a.trace), image=a.image)
@@ -1471,8 +1483,8 @@ def main():
         ms, pin = map(int, spec.split(":"))
         e.hw[f"pin{i}"] = {"at": ms, "interval": None, "fire": lambda pin=pin: e.raise_pin(pin)}
     for spec in a.cmd:
-        ms, hx = spec.split(":")
-        e.command(int(ms), bytes.fromhex(hx))
+        ms, *v2, hx = spec.split(":")
+        e.command(int(ms), bytes.fromhex(hx), v2=bool(v2))
     if a.ota:
         ms, _, path = a.ota.partition(":")
         e.ota_start(int(ms), Path(path).read_bytes())
