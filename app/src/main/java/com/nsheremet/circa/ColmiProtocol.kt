@@ -77,7 +77,8 @@ object ColmiProtocol {
 
     // Automatic logging settings 2C / 36 / 38 (believed SpO2 / stress / HRV, unverified). Read answers [op, 0x01, enabled (1 on)].
     fun autoLogRequest(op: Byte): ByteArray = buildPacket(byteArrayOf(op, 0x01))
-    fun autoLogOnRequest(op: Byte): ByteArray = buildPacket(byteArrayOf(op, 0x02, 0x01))
+    // [keep]: the read reply's byte 3 (2C holds 1E there); the stock R09 firmware stores whatever the write carries, so a 0 would erase it.
+    fun autoLogOnRequest(op: Byte, keep: Byte): ByteArray = buildPacket(byteArrayOf(op, 0x02, 0x01, keep))
 
     // Skin temperature logging (R09). Read answers [0x3A, 0x03, 0x01, on (1)].
     fun tempLogRequest(): ByteArray = buildPacket(byteArrayOf(0x3A, 0x03, 0x01))

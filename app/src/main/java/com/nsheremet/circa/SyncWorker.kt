@@ -206,7 +206,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 }
                 if (r == null) noReply += "%02X".format(op)
                 else if (r[2].toInt() != 1) {
-                    conn.writePacket(ColmiProtocol.autoLogOnRequest(op))
+                    conn.writePacket(ColmiProtocol.autoLogOnRequest(op, r.getOrElse(3) { 0 }))
                     log("Ring: automatic logging %02X switched on (was %d)".format(op, r[2].toInt() and 0xff))
                 }
             }

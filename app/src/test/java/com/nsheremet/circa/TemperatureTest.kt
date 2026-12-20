@@ -60,7 +60,7 @@ class TemperatureTest {
 
     @Test fun requests() {
         assertEquals(listOf(0xBC, 0x25, 0x01, 0x00, 0x3E, 0x81, 0x02), ColmiProtocol.temperatureRequest().map { it.toInt() and 0xff })
-        assertEquals(listOf(0x2C, 0x02, 0x01), ColmiProtocol.autoLogOnRequest(0x2C).take(3).map { it.toInt() and 0xff })
+        assertEquals(listOf(0x2C, 0x02, 0x01, 0x1E), ColmiProtocol.autoLogOnRequest(0x2C, 0x1E).take(4).map { it.toInt() and 0xff })
         assertEquals(listOf(0x3A, 0x03, 0x02, 0x01), ColmiProtocol.tempLogOnRequest().take(4).map { it.toInt() and 0xff })
     }
 }
