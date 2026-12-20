@@ -417,6 +417,7 @@ internal val METRIC = mapOf(
     "awake_min" to ("Awake" to "time awake"), "bed_start" to ("Bedtime" to "bedtime"), "strain" to ("Strain" to "strain index"),
     "day_hr" to ("Daytime HR" to "daytime heart rate"), "wind_down" to ("Settling" to "settling time"),
     "felt" to ("Felt" to "how recovered you felt"), "stress_load" to ("Stress" to "stress load"), "steps" to ("Steps" to "steps"),
+    "temp" to ("Skin temperature" to "skin temperature"),
 )
 
 
@@ -433,6 +434,7 @@ internal fun metricValue(metric: String, v: Double): String = when (metric) {
     "sleep_score", "felt" -> v.roundToInt().toString()
     "hrv" -> "${v.roundToInt()} ms"
     "rhr", "day_hr" -> "${v.roundToInt()} bpm"
+    "temp" -> "%.1f °C".format(v)
     else -> "${v.roundToInt()} min"
 }
 

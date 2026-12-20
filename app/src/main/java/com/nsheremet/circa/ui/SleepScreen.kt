@@ -272,7 +272,7 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
                 }
             }
             if (d.containsKey("sleep_extra")) item { BloodOxygen(d["sleep_extra"].obj()?.get("spo2").obj(), date != LocalDate.now()) }
-            d["sleep_extra"].obj()?.get("temp").obj()?.let { t -> item { SkinTemp(t) } }
+            d["sleep_extra"].obj()?.get("temp").obj()?.let { t -> item { SkinTemp(t, d["temp"] as? JsonArray) } }
         }
         // A group label over Bedtime, Regularity and Last 7 nights: smaller than their titles so the two do not stack as equals.
         item { Text("Your pattern", style = AppType.headline, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.xs)) }
@@ -663,14 +663,36 @@ private fun BloodOxygen(sp: JsonObject?, past: Boolean) {
     }
 }
 
+/** The line under a night's skin temperature: the difference from usual, or how far learning has got; null with neither (older days). */
+internal fun tempCaption(t: JsonObject): String? {
+    val median = t["median"].num() ?: return null
+    if ((t["status"] as? JsonPrimitive)?.contentOrNull == "learning")
+        return "Learning your usual: ${t["nights"].num()?.roundToInt() ?: 0} of ${t["need"].num()?.roundToInt() ?: 7} nights"
+    return t["usual"].num()?.let { "%.1f".format(kotlin.math.abs(median - it)).let { s -> if (s.trimStart('0', '.', ',').isEmpty()) "same as your usual" else "${if (median < it) "−" else "+"}$s °C from your usual" } }
+}
+
+/** [pts]: `/sleep`'s half-hour `temp` points; the curve draws from 2 of them, with your usual as the band. */
 @Composable
-private fun SkinTemp(t: JsonObject) {
+private fun SkinTemp(t: JsonObject, pts: JsonArray?) {
     val median = t["median"].num() ?: return
-    val diff = t["usual"].num()?.let { "%.1f".format(kotlin.math.abs(median - it)).let { s -> if (s.trimStart('0', '.', ',').isEmpty()) "same as your usual" else "${if (median < it) "−" else "+"}$s °C from your usual" } }
+    val c = AppTheme.colors
+    val xy = pts?.mapNotNull { p -> p.obj()?.let { o -> o["t"].num()?.let { s -> o["c"].num()?.let { s to it } } } }.orEmpty()
     Section("Skin temperature") {
         Column(Modifier.padding(AppSpace.l)) {
             Text("${"%.1f".format(median)} °C", style = AppType.headline)
-            if (diff != null) Text(diff, style = AppType.subhead, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs))
+            tempCaption(t)?.let { Text(it, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs)) }
+        }
+        if (xy.size >= 2) {
+            val t0 = xy.first().first
+            // x = half hours since the first point, snapped: Vico rejects x finer than 4 decimals.
+            val byX = xy.associate { ((it.first - t0) / 1800).roundToInt().toDouble() to it.second }
+            val line = byX.toList()
+            val end = maxOf(line.last().first, 1.0)
+            val usual = t["usual"].num()
+            Chart(
+                listOfNotNull(line, usual?.let { listOf(0.0 to it, end to it) }), c.zoneEngaged, true, 4, 0, x = 0.0..end,
+                marker = { x -> "${byX[x]?.let { "%.1f".format(it) } ?: "—"} °C · ${clock(t0 + x * 1800)}" },
+            ) { x -> clock(t0 + x * 1800).replace(":00 ", " ") }
         }
     }
 }

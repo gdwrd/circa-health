@@ -90,6 +90,7 @@ private val METRICS = listOf(
     Metric("activity", "Activity score", "Activity", "", { it.activity }),
     Metric("rhr", "Resting heart rate", "Resting HR", "bpm", { it.heart }),
     Metric("hrv", "Heart rate variability", "HRV", "ms", { it.hrv }),
+    Metric("temp", "Skin temperature", "Skin temp", "°C", { it.zoneEngaged }),
     Metric("steps", "Steps", "Steps", "steps", { it.activity }, true),
     Metric("sleep_min", "Time asleep", "Time asleep", "h", { it.sleep }, true, 60.0),
     Metric("cardio_load", "Cardio load", "Load", "", { it.activity }, columns = true, note = "Heart-rate zone minutes, weighted by zone."),
@@ -111,7 +112,7 @@ private fun parse(json: JsonElement?, div: Double): Pts? {
 
 private fun Metric.format(v: Double) = when (key) {
     "steps" -> "%,d".format(v.roundToInt())
-    "sleep_min" -> "%.1f".format(v)
+    "sleep_min", "temp" -> "%.1f".format(v)
     else -> v.roundToInt().toString()
 }
 
@@ -131,6 +132,9 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
     var month by remember { mutableStateOf<JsonObject?>(null) }
     LaunchedEffect(ym) { month = runCatching { Api.month(ctx, ym).obj() }.getOrNull() }
     var m by remember { mutableStateOf(METRICS[0]) }
+    // The temperature chip only once a ring has sent a night of it.
+    var hasTemp by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { hasTemp = runCatching { parse(Api.trends(ctx, "temp", 365), 1.0)?.v?.isNotEmpty() == true }.getOrDefault(false) }
     var days by remember { mutableIntStateOf(30) }
     var data by remember { mutableStateOf<Pts?>(null) }
     var loaded by remember { mutableStateOf(false) }
@@ -167,7 +171,7 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
                 val ranges = listOf(30, 90, 365)
                 Segmented(listOf("30 D", "90 D", "1 Y"), ranges.indexOf(days)) { days = ranges[it] }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                    METRICS.forEach { x ->
+                    METRICS.filter { it.key != "temp" || hasTemp }.forEach { x ->
                         val sel = x == m
                         Text(
                             x.chip, style = AppType.subhead.copy(fontWeight = FontWeight.Medium),

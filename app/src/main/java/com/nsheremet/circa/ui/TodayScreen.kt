@@ -392,6 +392,15 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         item {
             InsetCard { SmallRings(d, open?.takeIf { it == "sleep" || it == "activity" }, { open = it }, medStarted) }
         }
+        // Last night's skin temperature; `/today` sends null without a temperature ring, so nothing draws.
+        d["temp"].obj()?.let { t -> t["median"].num()?.let { m ->
+            item {
+                Text(
+                    "Skin temperature last night ${"%.1f".format(m)} °C" + (tempCaption(t)?.let { " · $it" } ?: ""),
+                    style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.xs),
+                )
+            }
+        } }
         // The "next" slot: the first two that have something to say, in this order; the rest do not draw.
         val next = mutableListOf<@Composable () -> Unit>()
         val signals = d["signals"].obj()?.takeIf { it["status"].str() != "learning" && listOf("elevated", "high").contains(it["level"].str()) }
