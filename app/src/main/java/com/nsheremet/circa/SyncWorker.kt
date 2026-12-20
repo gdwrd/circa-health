@@ -2,6 +2,7 @@ package com.nsheremet.circa
 
 import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.bluetooth.BluetoothManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.Manifest
@@ -36,7 +37,7 @@ import com.nsheremet.circa.ColmiProtocol.StressSample
 import com.nsheremet.circa.Prefs.apiToken
 import com.nsheremet.circa.Prefs.autoReadings
 import com.nsheremet.circa.Prefs.lastAutoReadingMs
-import com.nsheremet.circa.Prefs.ringFirmware
+import com.nsheremet.circa.Prefs.rememberRing
 import com.nsheremet.circa.Prefs.lastMotionSeq
 import com.nsheremet.circa.Prefs.lastTempMs
 import com.nsheremet.circa.ui.runLiveHr
@@ -170,7 +171,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV)
             val ry02 = fw?.startsWith("RY02") == true
             val r09 = fw?.take(4)?.endsWith("09") == true   // RT09, RY09: the skin-temperature ring
-            if (applicationContext.ringAddress == address) applicationContext.ringFirmware = fw
+            val bleName = runCatching { applicationContext.getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice(address.uppercase()).name }.getOrNull()
+            applicationContext.rememberRing(address, bleName, fw)
             if (ringVersionLogged != address) {
                 val hw = conn.readString(ColmiProtocol.CHAR_HARDWARE_REV)
                 if (hw != null || fw != null) {
@@ -352,9 +354,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             // ── Skin temperature (R09), last of the history reads ─────────
             val tempSamples = if (!r09) emptyList() else {
                 conn.writeCommand(ColmiProtocol.temperatureRequest())
-                val raw = collectBigData(conn, ColmiProtocol.BIG_DATA_TYPE_TEMP, "temperature")
-                raw?.let { ColmiProtocol.parseTemperaturePacket(it, today) } ?: run {
-                    if (raw != null) log("Ring: temperature layout not understood, payload " + raw.drop(6).take(16).joinToString(" ") { "%02x".format(it) })
+                // The R09 answers with one complete reply per day held, yesterday first: take replies until 1.5 s pass without a new one.
+                val replies = mutableListOf<ByteArray>()
+                while (replies.size < 8) replies += collectBigData(conn, ColmiProtocol.BIG_DATA_TYPE_TEMP, "temperature", if (replies.isEmpty()) 20_000 else 1_500) ?: break
+                val parsed = replies.map { ColmiProtocol.parseTemperaturePacket(it, today) }
+                val bad = parsed.indexOf(null)
+                if (bad < 0) parsed.flatMap { it!! } else {
+                    log("Ring: temperature layout not understood, payload " + replies[bad].drop(6).take(16).joinToString(" ") { "%02x".format(it) })
                     emptyList()
                 }
             }
@@ -558,12 +564,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
      * a 6-byte header carrying the payload length at bytes 2..3, then the payload split over several
      * notifications. Reassemble them; parsing only the first notification truncated the night after 3 stages.
      */
-    private suspend fun collectBigData(conn: ColmiConnection, type: Byte, what: String): ByteArray? {
+    // [headerMs]: how long to wait for a header packet; a reply once started has the 20 s.
+    private suspend fun collectBigData(conn: ColmiConnection, type: Byte, what: String, headerMs: Long = 20_000): ByteArray? {
         var buf: ByteArray? = null
         var need = Int.MAX_VALUE
         withTimeoutOrNull(20_000) {
             while ((buf?.size ?: 0) < need) {
-                val pkt = conn.notifyV2.receive()
+                val pkt = (if (buf == null) withTimeoutOrNull(headerMs) { conn.notifyV2.receive() } else conn.notifyV2.receive()) ?: break
                 val b = buf
                 if (b == null) {
                     if (pkt.size < 6 || pkt[0] != ColmiProtocol.CMD_BIG_DATA_V2 || pkt[1] != type) continue

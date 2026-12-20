@@ -145,6 +145,7 @@ import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.widget.MarkWidget
 import com.nsheremet.circa.Prefs.ringAddress
 import com.nsheremet.circa.Prefs.ringFirmware
+import com.nsheremet.circa.Prefs.rings
 import com.nsheremet.circa.Prefs.sleepNeedHours
 import com.nsheremet.circa.Prefs.usageAccess
 import com.nsheremet.circa.Prefs.holdPlace
@@ -465,6 +466,17 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     else -> ""
                 }
                 ChevronRow("Sync every", intervalLabel(interval) + stretch) { pickInterval = true }
+            }
+        }
+        val known = ctx.rings
+        if (known.isNotEmpty()) item {
+            SettingsGroup("Rings", "Rings that have synced. Tap one to make it the ring the app talks to, then sync.") {
+                known.forEachIndexed { i, r ->
+                    if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
+                    ChevronRow(r.name ?: r.address, if (r.address == ring) "Active" else "", ringCaption(r.firmware)) {
+                        if (r.address != ring) { ring = r.address; ctx.ringAddress = ring }
+                    }
+                }
             }
         }
         item {
@@ -1394,14 +1406,26 @@ internal fun FieldRow(
     }
 }
 
+/** What a ring gives, from its firmware string: our RY02 build has the A1 commands, an R?09 the temperature log. */
+private fun ringCaption(fw: String?) = when {
+    fw == null -> "Firmware not read yet"
+    fw.startsWith("RY02") -> "Wear state, motion log, stress readings"
+    fw.take(4).endsWith("09") -> "Skin temperature"
+    else -> fw
+}
+
 @Composable
-private fun ChevronRow(title: String, value: String, onClick: () -> Unit) {
+private fun ChevronRow(title: String, value: String, caption: String? = null, onClick: () -> Unit) {
     val c = AppTheme.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick).padding(horizontal = AppSpace.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = AppType.body, modifier = Modifier.weight(1f))
+        if (caption == null) Text(title, style = AppType.body, modifier = Modifier.weight(1f))
+        else Column(Modifier.weight(1f).padding(vertical = AppSpace.s)) {
+            Text(title, style = AppType.body)
+            Text(caption, style = AppType.footnote, color = c.secondaryLabel, maxLines = 1)
+        }
         Text(value, style = AppType.body, color = c.secondaryLabel)
         Text("  ›", style = AppType.body, color = c.secondaryLabel)
     }

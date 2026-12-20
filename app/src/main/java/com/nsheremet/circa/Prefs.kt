@@ -46,7 +46,7 @@ object Prefs {
     private const val KEY_LAST_AUTO_MS    = "last_auto_reading_ms"
     private const val KEY_LAST_MOTION_SEQ = "last_motion_seq"
     private const val KEY_LAST_TEMP_MS    = "last_temp_ms"
-    private const val KEY_RING_FIRMWARE   = "ring_firmware"
+    private const val KEY_RINGS           = "rings"
     private const val KEY_REPORT_PROVIDER = "report_provider"
     private const val KEY_CLOUD_MODEL     = "cloud_model_"
     /** API keys live here; backup_rules.xml and data_extraction_rules.xml keep this file out of backups. */
@@ -57,13 +57,29 @@ object Prefs {
 
     var Context.ringAddress: String?
         get() = prefs(this).getString(KEY_RING_ADDRESS, null)
-        // another ring: its firmware is unknown until a sync reads it, so a stale RY02 string never reaches it
-        set(v) { if (v != ringAddress) prefs(this).edit().putString(KEY_RING_ADDRESS, v).remove(KEY_RING_FIRMWARE).apply() }
+        set(v) = prefs(this).edit().putString(KEY_RING_ADDRESS, v).apply()
 
-    /** Firmware revision string the last sync read from [ringAddress]; null = not read yet. */
-    var Context.ringFirmware: String?
-        get() = prefs(this).getString(KEY_RING_FIRMWARE, null)
-        set(v) = prefs(this).edit().putString(KEY_RING_FIRMWARE, v).apply()
+    /** A ring that has synced: its BLE name and the firmware string its last sync read (null = not read). */
+    data class Ring(val address: String, val name: String?, val firmware: String?)
+
+    /** Every ring that has synced, one "address\tname\tfirmware" line each ("" = unknown). */
+    var Context.rings: List<Ring>
+        get() = (prefs(this).getString(KEY_RINGS, "") ?: "").lines().filter { it.isNotEmpty() }.map { l ->
+            val f = l.split('\t'); Ring(f[0], f.getOrNull(1)?.ifEmpty { null }, f.getOrNull(2)?.ifEmpty { null })
+        }
+        set(v) = prefs(this).edit().putString(KEY_RINGS, v.joinToString("\n") { "${it.address}\t${it.name.orEmpty()}\t${it.firmware.orEmpty()}" }).apply()
+
+    /** Records what a sync read from [address]: a null firmware (read failed) is stored as unread. */
+    fun Context.rememberRing(address: String, name: String?, firmware: String?) {
+        val all = rings
+        val old = all.firstOrNull { it.address == address }
+        val new = Ring(address, name ?: old?.name, firmware)
+        rings = if (old == null) all + new else all.map { if (it === old) new else it }
+    }
+
+    /** Firmware string the last sync read from [ringAddress]; null = not read yet, so a switch never inherits another ring's. */
+    val Context.ringFirmware: String?
+        get() = rings.firstOrNull { it.address == ringAddress }?.firmware
 
     var Context.vmUrl: String
         get() = prefs(this).getString(KEY_VM_URL, "") ?: ""

@@ -29,6 +29,26 @@ class TemperatureTest {
         )
     }
 
+    /** The R09 (RT09_3.10.22) on 2026-12-20: one complete reply per day, yesterday first; the sync parses each. */
+    @Test fun realRepliesOnePerDay() {
+        fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val replies = listOf(
+            "bc253200493b011e00000000000000000000000000000000000000000000000000000000000000a6a09da3a2a7a6a7a8a39fa0a59ea7a8a1",
+            "bc253200a337001ea6a8a7a2a7a6a7a8a8a9a9a8a9a9a9a9a9a9a7a09ba7a5a29fa6c4000000000000000000000000000000000000000000",
+        ).map(::hex)
+        val day = Calendar.getInstance(utc).apply { clear(); set(2026, Calendar.DECEMBER, 20) }
+        val (yesterday, today) = replies.map { ColmiProtocol.parseTemperaturePacket(it, day)!! }
+        val midnight = day.timeInMillis
+        assertEquals(17, yesterday.size)
+        assertEquals(midnight - 86_400_000L + 31 * 1_800_000L, yesterday.first().timestampMs)
+        assertEquals(36.6, yesterday.first().celsius, 1e-9)
+        assertEquals(midnight - 86_400_000L + 47 * 1_800_000L, yesterday.last().timestampMs)
+        assertEquals(27, today.size)
+        assertEquals(midnight, today.first().timestampMs)
+        assertEquals(midnight + 26 * 1_800_000L, today.last().timestampMs)
+        assertEquals(39.6, today.last().celsius, 1e-9)
+    }
+
     @Test fun shortPayloadIsNoData() {
         assertTrue(ColmiProtocol.parseTemperaturePacket(reply(byteArrayOf(0x00, 0x1E)), today)!!.isEmpty())
     }
