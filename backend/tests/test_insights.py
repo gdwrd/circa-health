@@ -401,3 +401,11 @@ def test_before_pattern_counts_both_sides() -> None:
     assert b["pattern"] == {"metric": "hrv", "hits": 3, "marked": 4, "alike": 5}
     calm = insights.before(marked, *marked_rows(set()))  # nothing differs: no top effect, no pattern
     assert calm["status"] == "ok" and calm["top"] == [] and calm["pattern"] is None
+
+
+def test_nights_carry_temperature() -> None:
+    d = date(2026, 12, 20)
+    r = row(d)
+    r["inputs"]["temp"] = 36.7
+    assert insights.nights([r, row(d - timedelta(1))])[d]["temp"] == 36.7
+    assert insights.nights([row(d)])[d]["temp"] is None and "temp" in insights.NIGHT and insights.UNITS["temp"] == "°C"

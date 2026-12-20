@@ -323,13 +323,39 @@ def robust(values_14d: list[float | None], floor: float = 0.0) -> tuple[float, f
     return m, max(1.4826 * median(abs(v - m) for v in vals), floor)
 
 
+TEMP_RANGE = (30.0, 42.0)  # shortcut: °C a worn finger can read is a guess, retune after 7 real nights
+TEMP_JUMP = 2.0  # shortcut: °C from the night's median that is the ring off the finger (the real night spans 1.4), retune with more nights
+TEMP_NIGHTS = 7  # robust()'s minimum: nights before the usual exists
+TEMP_ALONE_Z = 2.0  # shortcut: temperature alone counts from 2 robust SDs (0.6 °C at the floor), a guess, retune after an illness is on record
+
+
+def temp_clean(pts: dict[float, float]) -> dict[float, float]:
+    """A night's skin temperature samples {t: °C} without the implausible ones: outside TEMP_RANGE (0 = no
+    reading, room or charger temperature), then further than TEMP_JUMP from the median of what is left."""
+    ok = {t: v for t, v in pts.items() if TEMP_RANGE[0] <= v <= TEMP_RANGE[1]}
+    m = median(ok.values()) if ok else 0.0
+    return {t: v for t, v in ok.items() if abs(v - m) <= TEMP_JUMP}
+
+
 def night_temp(vals: list[float]) -> float | None:
     """Median of a night's half-hourly skin temperatures (°C); None under 4 samples."""
     return median(vals) if len(vals) >= 4 else None
 
 
+def temp_state(value: float | None, prior: list[float | None], base: tuple[float, float] | None) -> dict | None:
+    """What the app shows for a night's temperature. prior: the 14 nights before; base: robust() of them.
+    learning until TEMP_NIGHTS of them have a value (usual and delta None, nothing is flagged); None without a value."""
+    if value is None:
+        return None
+    n = sum(v is not None for v in prior[-14:])
+    return {"median": value, "usual": base and base[0], "delta": base and round(value - base[0], 2),
+            "status": "ok" if base else "learning", "nights": n, "need": TEMP_NIGHTS}
+
+
 def strain(night: dict, base: dict) -> dict:
-    """night: {input: value}; base: {input: robust() result}. Positive z = worse; index needs 2 inputs."""
+    """night: {input: value}; base: {input: robust() result}. Positive z = worse; index needs 2 inputs.
+    temp_led: "combo" = temperature flagged together with resting HR or HRV, "alone" = temperature at
+    TEMP_ALONE_Z or more with neither; either puts the index at 25 (elevated) or above. None otherwise."""
     zs, deltas, usual = {}, {}, {}
     for k, sign in DIRS.items():
         x, b = night.get(k), base.get(k)
@@ -338,10 +364,26 @@ def strain(night: dict, base: dict) -> dict:
         zs[k] = sign * (x - b[0]) / b[1]
         deltas[k], usual[k] = x - b[0], b[0]
     flagged = [k for k, z in zs.items() if z >= 1.5]
+    led = None if "temp" not in flagged else "combo" if {"rhr", "hrv"} & set(flagged) \
+        else "alone" if zs["temp"] >= TEMP_ALONE_Z else None
     index = round(100 * mean(max(0.0, min(1.0, z / 3)) for z in zs.values())) if len(zs) >= 2 else None
+    if led and index is not None:
+        index = max(index, 25)
     level = None if index is None else "calm" if index < 25 else "elevated" if index <= 50 else "high"
     return {"index": index, "level": level, "flags": {k: round(zs[k], 2) for k in flagged},
-            "deltas": {k: deltas[k] for k in flagged}, "usual": {k: usual[k] for k in flagged}, "available": len(zs)}
+            "deltas": {k: deltas[k] for k in flagged}, "usual": {k: usual[k] for k in flagged}, "available": len(zs),
+            "temp_led": led}
+
+
+def strain_night(sig: dict) -> bool:
+    """A night that counts for the streak: 2 or more flagged inputs, or temperature leading."""
+    return len(sig.get("flags") or {}) >= 2 or bool(sig.get("temp_led"))
+
+
+def strain_alert(sig: dict) -> bool:
+    """Worth telling the user: above calm for 2+ nights, or on the first night when temperature is up together
+    with resting HR or HRV."""
+    return sig.get("level") not in (None, "calm") and (sig.get("streak", 0) >= 2 or sig.get("temp_led") == "combo")
 
 
 # Motion log minutes (FW8d, docs/MOTION.md). Thresholds fitted to one user and a handful of sessions, not validated.

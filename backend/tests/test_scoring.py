@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.scoring import (FEELINGS, FLOORS, MOMENTS, activity_score, band, baseline, bedtime_window, confidence, derived, drive, guess_stats, low_index, motion_day, night_temp, motion_label, motion_rides, moves,
+from app.scoring import (FEELINGS, FLOORS, MOMENTS, activity_score, band, baseline, bedtime_window, confidence, derived, drive, guess_stats, low_index, motion_day, night_temp, motion_label, strain_alert, strain_night, temp_clean, temp_state, motion_rides, moves,
                          readiness_score, regularity, resilience, robust, sleep_debt, sleep_score, social_jetlag, still_hours, strain, stress_zones,
                          suggest, tonight, what_if, wind_down)
 
@@ -333,3 +333,49 @@ def test_strain_temp_floor():
 def test_night_temp_needs_four():
     assert night_temp([36.1, 36.2, 36.4]) is None and night_temp([]) is None
     assert abs(night_temp([36.1, 36.2, 36.4, 36.9]) - 36.3) < 1e-9
+
+
+def test_temp_clean_drops_implausible_samples():
+    night = {0: 35.5, 1: 36.6, 2: 36.9, 3: 36.7, 4: 36.8}
+    assert temp_clean(night | {5: 0.0, 6: 24.0, 7: 43.0, 8: 39.6}) == night  # no reading, room, absurd, off the finger
+    assert temp_clean({}) == {} and temp_clean({0: 0.0}) == {}
+
+
+TEMP_BASE = {"rhr": (55, 2.0), "hrv": (50, 5.0), "awake": (20, 10.0), "recovery": (0.3, 0.1), "spo2": (95, 1.0),
+             "temp": (36.0, 0.3)}
+USUAL = {"rhr": 55, "hrv": 50, "awake": 20, "recovery": 0.3, "spo2": 95}
+
+
+def test_strain_temp_alone_needs_two_sds():
+    r = strain(USUAL | {"temp": 36.6}, TEMP_BASE)  # z = 2: elevated at once, the night counts
+    assert (r["temp_led"], r["index"], r["level"]) == ("alone", 25, "elevated") and strain_night(r)
+    r = strain(USUAL | {"temp": 36.5}, TEMP_BASE)  # z = 1.67: flagged like any single input, nothing more
+    assert r["flags"] == {"temp": 1.67} and (r["temp_led"], r["level"]) == (None, "calm") and not strain_night(r)
+    r = strain(USUAL | {"temp": 35.0}, TEMP_BASE)  # colder than usual is never a signal
+    assert r["flags"] == {} and r["temp_led"] is None
+
+
+def test_strain_temp_with_heart_is_elevated_from_the_first_night():
+    r = strain(USUAL | {"temp": 36.5, "rhr": 58}, TEMP_BASE)  # both at 1.5+: 18 without the rule
+    assert (r["temp_led"], r["index"], r["level"]) == ("combo", 25, "elevated")
+    assert strain(USUAL | {"temp": 36.5, "hrv": 42}, TEMP_BASE)["temp_led"] == "combo"
+    r = strain(USUAL | {"temp": 36.5, "awake": 40}, TEMP_BASE)  # two flags, but not the heart: as any two
+    assert (r["temp_led"], r["level"]) == (None, "calm") and strain_night(r)
+    r = strain(USUAL | {"rhr": 58, "hrv": 42}, TEMP_BASE | {"temp": None})  # an R02 night: no key changes the result
+    assert (r["temp_led"], r["index"], r["level"]) == (None, 21, "calm")
+
+
+def test_strain_alert_first_night_only_for_the_combination():
+    sig = {"level": "elevated", "streak": 1, "temp_led": "combo"}
+    assert strain_alert(sig) and not strain_alert(sig | {"temp_led": "alone"})
+    assert strain_alert(sig | {"temp_led": "alone", "streak": 2}) and strain_alert({"level": "high", "streak": 2})
+    assert not strain_alert({"level": "elevated", "streak": 1}) and not strain_alert(sig | {"level": "calm"})
+
+
+def test_temp_state_learning_until_seven_nights():
+    assert temp_state(None, [36.0] * 7, (36.0, 0.3)) is None  # an R02 night
+    assert temp_state(36.7, [], None) == {"median": 36.7, "usual": None, "delta": None, "status": "learning",
+                                          "nights": 0, "need": 7}
+    assert temp_state(36.7, [None, 36.0, 36.2], None)["nights"] == 2
+    assert temp_state(36.7, [36.0] * 7, (36.0, 0.3)) == {"median": 36.7, "usual": 36.0, "delta": 0.7, "status": "ok",
+                                                          "nights": 7, "need": 7}

@@ -1077,3 +1077,18 @@ def test_meal_quiet_without_dose_after_meal_past_window_or_muted(monkeypatch) ->
     meal(10, 0, 2.0)  # cancelled
     notify.evaluate(set())
     assert nudge("meal") == MEAL
+
+
+def test_strain_temperature_with_heart_fires_on_the_first_night(monkeypatch) -> None:
+    sig = {"index": 25, "level": "elevated", "flags": {"rhr": 2.0, "temp": 2.0}, "deltas": {"rhr": 4.2, "temp": 0.62},
+           "usual": {"rhr": 55.0, "temp": 36.0}, "streak": 1, "temp_led": "alone"}
+    db.save_day(D, (None, None, None), {"signals": sig}, {})
+    at(monkeypatch, 9)
+    notify.evaluate(set())
+    assert kinds() == []  # temperature on its own waits for a second night
+    db.save_day(D, (None, None, None), {"signals": sig | {"temp_led": "combo"}}, {})
+    notify.evaluate(set())
+    (n,) = notify.pending()
+    assert n["body"] == ("Resting HR +4 bpm and skin temperature +0.6 °C vs your usual last night. "
+                         "Rest and hydrate; see a doctor if you feel unwell.")
+    assert not ILLNESS.search(n["body"]) and "fever" not in n["body"].lower()

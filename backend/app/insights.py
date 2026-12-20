@@ -7,15 +7,15 @@ from . import samples
 
 DAYS, MIN_N = 90, 3
 NIGHT_KINDS = ("alcohol", "caffeine_late", "late_meal", "workout", "stress", "travel", "breathe", "phone_in_bed")
-NIGHT = ("sleep_score", "deep_min", "rem_min", "hrv", "rhr", "total_min", "awake_min", "bed_start", "wind_down", "felt")
+NIGHT = ("sleep_score", "deep_min", "rem_min", "hrv", "rhr", "temp", "total_min", "awake_min", "bed_start", "wind_down", "felt")
 EXPERIMENT_KINDS = ("alcohol", "caffeine_late", "late_meal", "workout", "breathe", "phone_in_bed")
-MED = ("day_hr", "rhr", "hrv", "bed_start", "total_min", "sleep_score")
+MED = ("day_hr", "rhr", "hrv", "temp", "bed_start", "total_min", "sleep_score")
 LEVELS = MED + ("energy", "valence", "focus", "appetite", "crash", "sys", "dia")  # scales as /mind names them
-BEFORE = ("total_min", "awake_min", "deep_min", "hrv", "rhr", "bed_start", "sleep_score", "felt", "stress_load", "steps")
+BEFORE = ("total_min", "awake_min", "deep_min", "hrv", "rhr", "temp", "bed_start", "sleep_score", "felt", "stress_load", "steps")
 UNITS = {"sleep_score": "pts", "readiness_score": "pts", "deep_min": "min", "rem_min": "min", "total_min": "min", "awake_min": "min",
          "bed_start": "min", "wind_down": "min", "hrv": "ms", "rhr": "bpm", "day_hr": "bpm", "strain": "pts", "felt": "pts",
-         "stress_load": "h", "steps": "steps"}
-FLOORS = {"rhr": 1.5, "day_hr": 1.5, "hrv": 5.0, "awake_min": 10.0,  # same floors as scoring.FLOORS
+         "stress_load": "h", "steps": "steps", "temp": "°C"}
+FLOORS = {"rhr": 1.5, "day_hr": 1.5, "hrv": 5.0, "awake_min": 10.0, "temp": 0.3,  # same floors as scoring.FLOORS
           # minimum spreads so near-identical values (5 min grid bed times) are never "strong"
           "bed_start": 15.0, "wind_down": 15.0, "total_min": 15.0, "deep_min": 5.0, "rem_min": 5.0, "sleep_score": 3.0, "readiness_score": 3.0,
           "strain": 5.0, "felt": 5.0, "stress_load": 0.5, "steps": 1000.0}
@@ -43,6 +43,7 @@ def nights(rows: list[dict]) -> dict[date, dict]:
         st = datetime.fromtimestamp(s["start"], samples.tz())
         out[r["date"]] = {"sleep_score": r["sleep_score"], "readiness_score": r.get("readiness_score"),
                           "rhr": r["inputs"].get("rhr"), "hrv": r["inputs"].get("hrv"),
+                          "temp": r["inputs"].get("temp"),  # R09 night skin temperature, None on an R02
                           **{k: s[k] for k in ("deep_min", "rem_min", "total_min", "awake_min")},
                           # minutes from midnight, 23:30 -> -30. shortcut: 5 min grid start, upgrade with C1 inputs.bed_start
                           "bed_start": st.hour * 60 + st.minute - (1440 if st.hour >= 12 else 0),

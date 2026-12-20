@@ -14,7 +14,12 @@ WORDS = {"resting_hr": "resting heart rate", "hrv_balance": "heart rate variabil
 
 
 NOUNS = {"rhr": ("Resting HR", " bpm"), "hrv": ("HRV", " %"), "awake": ("awake time", " min"),
-         "spo2": ("blood oxygen", " %"), "temp": ("temperature", " °C")}
+         "spo2": ("blood oxygen", " %"), "temp": ("skin temperature", " °C")}
+
+
+def signed(k: str, delta: float) -> str:
+    """A flagged input's gap from the usual as text: whole units, tenths for temperature."""
+    return (f"{delta:+.1f}" if k == "temp" else f"{round(delta):+d}") + NOUNS[k][1]
 LOGGED = {"alcohol": "alcohol", "workout": "a workout", "sick": "feeling unwell", "travel": "travel",
           "stress": "stress", "late_meal": "a late meal", "caffeine_late": "late coffee"}
 
@@ -408,11 +413,12 @@ def _join(parts: list[str]) -> str:
 
 
 def _strain(now: datetime, dates: set[date]) -> None:
-    """Level above calm for 2+ nights, at most once per 3 days. Copy says "may", never names an illness."""
+    """scoring.strain_alert (above calm for 2+ nights, or the first night when temperature is up together with
+    resting HR or HRV), at most once per 3 days. Copy says "may", never names an illness."""
     d = now.date()
     row = next(iter(db.days(d, d)), None)
     sig = row and row["c"].get("signals")
-    if not sig or sig["level"] in (None, "calm") or sig["streak"] < 2:
+    if not sig or not scoring.strain_alert(sig):
         return
     last = db.query("SELECT created_at FROM notifications WHERE kind='strain' ORDER BY id DESC LIMIT 1")
     if last and now - datetime.fromisoformat(last[0]["created_at"]) < timedelta(days=3):
@@ -423,9 +429,10 @@ def _strain(now: datetime, dates: set[date]) -> None:
             parts.append("overnight recovery later")
             continue
         delta = 100 * sig["deltas"][k] / sig["usual"][k] if k == "hrv" else sig["deltas"][k]
-        name, unit = NOUNS[k]
-        parts.append(f"{name} {round(delta):+d}{unit}".replace("-", "−"))
-    body = f"{_join(parts)} vs your usual for {sig['streak']} nights. Rest and hydrate; see a doctor if you feel unwell."
+        parts.append(f"{NOUNS[k][0]} {signed(k, delta)}".replace("-", "−"))
+    parts[0] = parts[0][0].upper() + parts[0][1:]
+    nights = f"for {sig['streak']} nights" if sig["streak"] >= 2 else "last night"
+    body = f"{_join(parts)} vs your usual {nights}. Rest and hydrate; see a doctor if you feel unwell."
     logged = explain(d)
     if logged:
         body += f" You logged {_join([LOGGED[k] for k in logged])} yesterday, which can cause this."

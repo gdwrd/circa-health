@@ -441,7 +441,7 @@ def test_report_endpoint() -> None:
 
 
 WEEK = MON - timedelta(7)  # Mon 9 to Sun 15 Nov 2026
-DAY_KEYS = {"date", "sleep_min", "need_min", "bed_min", "steps", "load", "workout_min", "rhr", "hrv", "stressed_min",
+DAY_KEYS = {"date", "sleep_min", "need_min", "bed_min", "steps", "load", "workout_min", "rhr", "hrv", "temp", "stressed_min",
             "energy", "valence"}
 
 
@@ -470,10 +470,10 @@ def test_week_shape() -> None:
     assert (w["start"], w["end"]) == ("2026-11-09", "2026-11-15") and len(w["days"]) == 7
     assert all(set(d) == DAY_KEYS for d in w["days"])
     assert w["days"][3] == {"date": "2026-11-12", "sleep_min": 460, "need_min": 480.0, "bed_min": 660.0, "steps": 21000,
-                            "load": 12.0, "workout_min": 35, "rhr": 55.0, "hrv": 45.0, "stressed_min": 60,
+                            "load": 12.0, "workout_min": 35, "rhr": 55.0, "hrv": 45.0, "temp": None, "stressed_min": 60,
                             "energy": None, "valence": None}
     assert [c["kind"] for c in w["cards"]] == ["week_overview", "week_sleep", "week_activity", "week_body"]  # no check-in: no mind card
-    assert w["baseline"] == {"rhr": [52.2, 57.8], "hrv": [42.8, 47.2]}
+    assert w["baseline"] == {"rhr": [52.2, 57.8], "hrv": [42.8, 47.2], "temp": None}
 
 
 def test_week_sleep() -> None:
@@ -584,7 +584,7 @@ def test_report_week_endpoint(monkeypatch) -> None:
     assert first == [(mon, mon + timedelta(7))]  # once per kind with 2+ nights, as known after the week
     assert j["cards"][3]["facts"] == ["You checked in on 1 of 7 days", "You most often noted feeling foggy"]
     assert (j["days"][1]["energy"], j["days"][1]["valence"], j["days"][1]["rhr"]) == (3.0, None, None)
-    assert j["baseline"] == {"rhr": None, "hrv": None}
+    assert j["baseline"] == {"rhr": None, "hrv": None, "temp": None}
     assert not {"week", "next_week"} & {x["kind"] for x in r["cards"]}
 
 
@@ -628,3 +628,38 @@ def test_week_overview_and_focus() -> None:
     assert calm["advice"] == ["This week, put sleep first", "Aim for a full night's sleep every night"]
     assert not re.search(r"\d", _text(calm))
     # no weekday rule: week_cards takes no request day, and the endpoint test runs on whatever day today is
+
+
+def _temp_rows(nights: int, last: float) -> list[dict]:
+    """The last `nights` prior nights at 36.0 °C (an R09), earlier ones without (an R02), then today's."""
+    return [_row(MON - timedelta(i), **({"temp": 36.0} if i <= nights else {})) for i in range(13, 0, -1)] + [_row(MON, temp=last)]
+
+
+def test_temperature_finding_needs_seven_nights_and_only_higher() -> None:
+    line = "Skin temperature 0.8 °C higher than your usual: your body may be working on something"
+    assert line in _cards(_temp_rows(7, 36.8))["today"]["facts"]
+    calm = _cards(_temp_rows(7, 36.8), calm=True)["today"]["facts"]
+    assert "Skin temperature higher than your usual: your body may be working on something" in calm
+    for rows in (_temp_rows(6, 36.8), _temp_rows(7, 36.5), _temp_rows(7, 35.0)):  # learning; inside 2 bands; colder
+        assert not any("temperature" in f.lower() for c in _cards(rows).values() for f in c["facts"])
+
+
+def test_body_card_temperature_first_night() -> None:
+    sig = {"index": 25, "level": "elevated", "flags": {"rhr": 2.0, "temp": 2.0}, "deltas": {"rhr": 4.0, "temp": 0.6},
+           "usual": {"rhr": 52.0, "temp": 36.0}, "streak": 1, "temp_led": "combo"}
+    cs = _cards(_rows(sig=sig))
+    assert cs["body"]["facts"][:3] == ["Resting HR +4 bpm against your usual", "Skin temperature +0.6 °C against your usual",
+                                       "Above calm last night"]
+    assert cs["today"]["verdict"] == "rest"  # notify._strain's rule: the combination counts from the first night
+    assert _cards(_rows(sig=sig | {"temp_led": "alone"}))["today"]["verdict"] != "rest"
+    assert "Skin temperature higher than usual" in _cards(_rows(sig=sig), calm=True)["body"]["facts"]
+
+
+def test_week_body_and_days_carry_temperature() -> None:
+    rows = [_row(MON - timedelta(i), temp=36.0) for i in range(14, 0, -1)] + \
+        [_row(MON + timedelta(i), temp=36.9 if i == 2 else 36.5) for i in range(7)]
+    w = report.week_cards(MON, rows, _ctx(mind={}, effects=[]))
+    assert w["baseline"]["temp"] == [35.7, 36.3] and w["days"][2]["temp"] == 36.9
+    body = next(c for c in w["cards"] if c["kind"] == "week_body")["facts"]
+    assert "Skin temperature 0.6 °C higher than your usual: your body may be working on something" in body
+    assert "Wednesday stood out: skin temperature 0.8 °C higher than your usual" in body  # Monday and Tuesday are in its usual

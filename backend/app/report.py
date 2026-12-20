@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from statistics import mean, pstdev
 
 from . import scoring
-from .notify import GUESS, LOGGED, NOUNS, _duration, _join, _nights
+from .notify import GUESS, LOGGED, NOUNS, _duration, _join, _nights, signed
 
 PUSH_DEBT_MAX = 60  # push needs readiness 85+ (scoring.band 2) and under 1 h of sleep debt
 EASY_DEBT_MIN = 180  # 3 h of debt makes a day easy, unless readiness is in the top band (then steady)
@@ -40,6 +40,8 @@ BODY: dict[str, tuple[str, str, float, str | None, str | None]] = {
     "rem_min": ("REM sleep", "min", 10.0, "a sign of restful sleep", None),
     "awake": ("Awake in the night", "min", 10.0, "sleep was more broken than usual", "a sign of settled sleep"),
     "spo2": ("Lowest blood oxygen", "%", 1.0, None, None),
+    # the floor is the whole band (5 % of 36 °C is no band); only higher is ever told, as strain reads it
+    "temp": ("Skin temperature", "°C", scoring.FLOORS["temp"], "your body may be working on something", None),
     "steps": ("Walked", "steps", 0.0, "a more active day than usual", "a quieter day than usual"),
     "stress": ("Time stressed", "min", 30.0, "a more demanding day than usual", "a calmer day than usual"),
     "cardio_load": ("Cardio load", "load", 0.0, "a heavier day than usual for your heart",
@@ -51,12 +53,13 @@ UNITS: dict[str, tuple[Callable[[float, float], str], str, str]] = {
     "ms": (lambda d, u: f"{round(abs(100 * d / u))} %", "higher", "lower"),
     "min": (lambda d, u: _duration(abs(d)), "longer", "shorter"),
     "%": (lambda d, u: f"{round(abs(d))} %", "higher", "lower"),
+    "°C": (lambda d, u: f"{abs(d):.1f} °C", "higher", "lower"),
     "steps": (lambda d, u: f"{round(abs(d)):,} steps", "more", "less"),
     "load": (lambda d, u: f"{round(abs(100 * d / u))} %", "higher", "lower"),
 }
 GET: dict[str, Callable[[dict], float | None]] = {
     **{k: (lambda r, k=k: r["inputs"].get(k)) for k in ("rhr", "hrv", "sleep_min", "awake", "spo2", "steps",
-                                                         "bed_start", "bed_end", "cardio_load")},
+                                                         "bed_start", "bed_end", "cardio_load", "temp")},
     "deep_min": lambda r: (r["c"].get("session") or {}).get("deep_min"),
     "rem_min": lambda r: (r["c"].get("session") or {}).get("rem_min"),
     "stress": lambda r: None if r["inputs"].get("stress_load") is None else 60 * r["inputs"]["stress_load"]}
@@ -69,7 +72,7 @@ MAX_FINDINGS = 2
 CLOCK_SAME = 15  # clock times within 15 min count as "about the same"
 LATE_MEAL_H = 21  # scoring.derived's late_meal hour
 TIMES = {"bed_start": "You fell asleep", "bed_end": "You woke"}
-NIGHT_KEYS = ("rhr", "hrv", "sleep_min", "deep_min", "rem_min", "awake", "spo2", "bed_start", "bed_end")
+NIGHT_KEYS = ("rhr", "hrv", "temp", "sleep_min", "deep_min", "rem_min", "awake", "spo2", "bed_start", "bed_end")
 DAY_KEYS = ("steps", "stress", "cardio_load")
 # advice line prefix (as _bed, AVOID, update() and _train write them) -> what to follow up on the next day
 FOLLOW = {"Be in bed by ": "bed", "Skip coffee": "coffee", "No more coffee today": "coffee",  # older lines
@@ -107,23 +110,32 @@ def _on(rows: list[dict], d: date) -> dict:
     return next((r for r in rows if r["date"] == d), None) or {"c": {}, "inputs": {}}
 
 
-def _usual(rows: list[dict], before: date, get: Callable[[dict], float | None]) -> float | None:
-    return scoring.baseline([get(r) for r in rows if r["date"] < before])
+def _usual(rows: list[dict], before: date, key: str) -> float | None:
+    """The 14-day mean; temperature has none until scoring.TEMP_NIGHTS nights, as strain."""
+    v = [GET[key](r) for r in rows if r["date"] < before]
+    if key == "temp" and sum(x is not None for x in v[-14:]) < scoring.TEMP_NIGHTS:
+        return None
+    return scoring.baseline(v)
+
+
+def _same(key: str, u: float) -> float:
+    """The "about the same" band around a usual u."""
+    return BODY[key][2] if key == "temp" else max(SAME * abs(u), BODY[key][2])
 
 
 def _gap(key: str, x: float | None, ref: float | None) -> int:
     """+1 higher than ref, -1 lower, 0 about the same or unknown."""
-    if x is None or ref is None or abs(x - ref) <= max(SAME * abs(ref), BODY[key][2]):
+    if x is None or ref is None or abs(x - ref) <= _same(key, ref):
         return 0
     return 1 if x > ref else -1
 
 
 def _dev(key: str, rows: list[dict], day: date) -> tuple[float, float, float] | None:
     """(reading - usual, the "about the same" band, usual) for one day, or None without both."""
-    x, u = GET[key](_on(rows, day)), _usual(rows, day, GET[key])
+    x, u = GET[key](_on(rows, day)), _usual(rows, day, key)
     if x is None or u is None:
         return None
-    band = CLOCK_SAME if key in TIMES else LOAD_SAME * abs(u) if key == "cardio_load" else max(SAME * abs(u), BODY[key][2])
+    band = CLOCK_SAME if key in TIMES else LOAD_SAME * abs(u) if key == "cardio_load" else _same(key, u)
     return (x - u, band, u) if band > 0 else None
 
 
@@ -137,7 +149,7 @@ def _findings(d: date, rows: list[dict], calm: bool) -> list[tuple[float, str, s
     for card, day, keys in (("night", d, NIGHT_KEYS), ("yesterday", d - timedelta(1), DAY_KEYS)):
         for key in keys:
             g = _dev(key, rows, day)
-            if not g or abs(g[0]) < UNUSUAL * g[1] or key == "spo2" and g[0] > 0:
+            if not g or abs(g[0]) < UNUSUAL * g[1] or key == "spo2" and g[0] > 0 or key == "temp" and g[0] < 0:
                 continue
             dx, u, up, n = g[0], g[2], g[0] > 0, 1
             while (p := _dev(key, rows, day - timedelta(n))) and p[0] * dx > 0 and abs(p[0]) > p[1]:
@@ -255,8 +267,8 @@ def _card(kind: str, verdict: str | None, facts: Iterable[str | None | bool], ad
 
 
 def _strained(sig: dict) -> bool:
-    """notify._strain's rule: above calm for 2+ nights."""
-    return sig.get("level") not in (None, "calm") and sig.get("streak", 0) >= 2
+    """notify._strain's rule."""
+    return scoring.strain_alert(sig)
 
 
 def _today(d: date, row: dict, rows: list[dict], ctx: dict, found: list[str]) -> dict | None:
@@ -352,7 +364,7 @@ def _body(row: dict, ctx: dict) -> dict | None:
                 facts.append(f"{name[0].upper() + name[1:]} {'higher' if d > 0 else 'lower'} than usual")
             else:
                 pct = 100 * d / sig["usual"][k] if k == "hrv" else d  # as notify._strain: HRV as a share of the usual
-                facts.append(f"{name[0].upper() + name[1:]} {round(pct):+d}{unit} against your usual".replace("-", "−"))
+                facts.append(f"{name[0].upper() + name[1:]} {signed(k, pct)} against your usual".replace("-", "−"))
         streak = sig.get("streak", 0)
         facts.append("Above calm last night" if streak < 2 else "Above calm for more than one night" if calm
                      else f"Above calm for {streak} nights")
@@ -535,8 +547,8 @@ def _week_activity(rows: list[dict], before: list[dict], full: bool, base: float
 
 def _week_body(start: date, rows: list[dict], wk: list[dict], before: list[dict], full: bool, calm: bool) -> dict | None:
     facts = []
-    for key in ("rhr", "hrv"):  # the week's mean against the 14-day baseline, as the difference
-        xs, u = [x for r in wk if (x := GET[key](r)) is not None], _usual(rows, start, GET[key])
+    for key in ("rhr", "hrv", "temp"):  # the week's mean against the 14-day baseline, as the difference
+        xs, u = [x for r in wk if (x := GET[key](r)) is not None], _usual(rows, start, key)
         if not xs or u is None:
             continue
         a, (noun, unit, _, hi, lo) = mean(xs), BODY[key]
@@ -554,8 +566,8 @@ def _week_body(start: date, rows: list[dict], wk: list[dict], before: list[dict]
         facts.append("Time stressed about the same as the week before" if not g else
                      f"Time stressed {'' if calm else _duration(abs(a - b)) + ' '}{'longer' if g > 0 else 'shorter'} a day "
                      f"than the week before: {'a more demanding week' if g > 0 else 'a calmer week'}")
-    out = [(abs(g[0]) / g[1], r["date"], key, g) for r in wk for key in ("rhr", "hrv", "stress")
-           if (g := _dev(key, rows, r["date"]))]
+    out = [(abs(g[0]) / g[1], r["date"], key, g) for r in wk for key in ("rhr", "hrv", "stress", "temp")
+           if (g := _dev(key, rows, r["date"])) and not (key == "temp" and g[0] < 0)]
     if out and (top := max(out, key=lambda o: o[0]))[0] >= UNUSUAL:
         _, d, key, (dx, _, u) = top
         noun, unit = BODY[key][0], BODY[key][1]
@@ -635,13 +647,13 @@ def week_cards(start: date, rows: list[dict], ctx: dict) -> dict:
                      "need_min": ctx["need_min"], "bed_min": r["inputs"].get("bed_start"), "steps": r["inputs"].get("steps"),
                      "load": r["inputs"].get("cardio_load"),
                      "workout_min": sum(w["minutes"] for w in r["c"].get("workouts") or []),
-                     "rhr": r["inputs"].get("rhr"), "hrv": r["inputs"].get("hrv"),
+                     "rhr": r["inputs"].get("rhr"), "hrv": r["inputs"].get("hrv"), "temp": r["inputs"].get("temp"),
                      "stressed_min": None if (x := GET["stress"](r)) is None else round(x),
                      **{k: (ctx["mind"].get(start + timedelta(i)) or {}).get(k) for k in ("energy", "valence")}})
     band = {}
-    for key in ("rhr", "hrv"):
-        u = _usual(rows, start, GET[key])
-        b = None if u is None else max(SAME * abs(u), BODY[key][2])  # _gap's "about the same"
+    for key in ("rhr", "hrv", "temp"):
+        u = _usual(rows, start, key)
+        b = None if u is None else _same(key, u)  # _gap's "about the same"
         band[key] = None if u is None else [round(u - b, 1), round(u + b, 1)]
     out = []
     if scored(wk) >= 3:

@@ -207,7 +207,7 @@ def _score_day(d: date) -> None:
         inputs |= {"rhr": night["hr_p10"], "hrv": night["hrv_mean"], "awake": n["awake_min"],
                    "recovery": night["recovery_frac"], "spo2": min(sp) if sp else None,
                    "bed_start": _after_noon(n["start"]), "bed_end": _after_noon(n["end"]),
-                   "temp": scoring.night_temp([v for v in samples.raw("biometric_skin_temp_c", s, e).values() if v > 0])}
+                   "temp": scoring.night_temp(list(scoring.temp_clean(samples.raw("biometric_skin_temp_c", s, e)).values()))}
         # evening HR from the noon before sleep start (after-noon minutes stay ascending); evidence only, never scored
         eve = samples.raw("biometric_hr_bpm", s - timedelta(minutes=inputs["bed_start"]), s)
         rhr = inputs["rhr"] or base["rhr"]
@@ -317,10 +317,9 @@ def _score_day(d: date) -> None:
               for k in scoring.DIRS}
     rb = {k: scoring.robust(v, scoring.FLOORS.get(k, 0.0)) for k, v in window.items()}
     sig = scoring.strain(inputs, rb)
-    if inputs.get("temp") is not None:  # the Sleep screen's value and the median strain compares it with
-        extra["temp"] = {"median": inputs["temp"], "usual": rb["temp"] and rb["temp"][0]}
+    extra["temp"] = scoring.temp_state(inputs.get("temp"), window["temp"], rb["temp"])  # value, usual, learning state
     prev = next((p for p in prior if p["date"] == d - timedelta(1)), None)
-    sig["streak"] = (((prev and prev["c"].get("signals")) or {}).get("streak", 0) + 1) if len(sig["flags"]) >= 2 else 0
+    sig["streak"] = (((prev and prev["c"].get("signals")) or {}).get("streak", 0) + 1) if scoring.strain_night(sig) else 0
     sig["nights"] = sum(1 for v in window["rhr"] if v is not None)
     med_short = bool(med) and med > (d - timedelta(14)).isoformat() and rb["rhr"] is None
     sig["reason"] = "medication" if med_short else "baseline" if sig["index"] is None else None
@@ -528,7 +527,7 @@ def today(day: str | None = Query(None, alias="date")) -> dict:
         "moments": _moments(d), "now": _now(d) if d == _today() else None,
         "because": {"today": _because(d), "yesterday": _because(d - timedelta(1))} if d == _today() else None,
         "signals": {**sig, "status": "learning" if sig["reason"] else "ok", "explain": notify.explain(_today())},
-        "inputs": row["inputs"],
+        "inputs": row["inputs"], "temp": (row["c"].get("sleep_extra") or {}).get("temp"),
         "cardio": {"status": status, "load": row["inputs"].get("cardio_load"),
                    "minutes": (row["c"].get("cardio") or {}).get("minutes"), "days": days,
                    "target": cardio.target(row.get("readiness_score"), m) if status == "ok" else None},
@@ -568,6 +567,7 @@ def sleep(day: str | None = Query(None, alias="date")) -> dict:
     n = row["c"].get("session")
     stages: list[dict] = []
     hr: list[dict] = []
+    temp: list[dict] = []
     if n:
         s, e = (datetime.fromtimestamp(n[k], samples.tz()) for k in ("start", "end"))
         segs = _stage_segs(n["start"], n["end"])
@@ -576,11 +576,13 @@ def sleep(day: str | None = Query(None, alias="date")) -> dict:
             if b < n["end"] and (i + 1 == len(segs) or segs[i + 1][0] > b):  # the ring session ended here: the chart stops
                 stages.append({"t": b, "stage": 0})
         hr = [{"t": t, "bpm": v} for t, v in samples.raw("biometric_hr_bpm", s, e).items() if v > 0]  # as _score_day
+        # only the sleep window: awake, an R09 off the finger still logs (room or charger temperature)
+        temp = [{"t": t, "c": v} for t, v in scoring.temp_clean(samples.raw("biometric_skin_temp_c", s, e)).items()]
     mids = [(r["date"].weekday(), (i["bed_start"] + i["bed_end"]) / 2) for r in db.days(d - timedelta(27), d)
             if (i := r["inputs"]).get("bed_start") is not None]
     return {"date": d.isoformat(), "status": "ok" if n else "learning", "score": row.get("sleep_score"),
             "contributors": row["c"].get("sleep"), "session": n, "stages": stages,
-            "naps": (row["c"].get("sleep_extra") or {}).get("naps", []), "hr": hr, "sleep_extra": row["c"].get("sleep_extra"),
+            "naps": (row["c"].get("sleep_extra") or {}).get("naps", []), "hr": hr, "temp": temp, "sleep_extra": row["c"].get("sleep_extra"),
             "hr_low": hr[scoring.low_index([p["bpm"] for p in hr])] if hr else None,
             "debt": debt(d), "bedtime": notify.bedtime_window(_today()), "plan": notify.tonight(_today()),
             "jetlag": scoring.social_jetlag(mids),
@@ -610,7 +612,7 @@ def delete_sleep(day: str = Query(..., alias="date")) -> dict:
 
 SCORES = {"sleep": "sleep_score", "readiness": "readiness_score", "activity": "activity_score"}
 INPUTS = ("rhr", "hrv", "steps", "sleep_min", "stress_load", "bed_start", "cardio_load", "restorative_min", "fitness",
-          "breath_min")
+          "breath_min", "temp")
 
 
 @api.get("/trends")
@@ -747,7 +749,7 @@ def report_update(body: dict = Body(...)) -> dict:
     return report.update(now, since, day_, given, ctx)
 
 
-EXPORT = ("sleep_min", "nap_min", "rhr", "hrv", "spo2_min", "steps", "cardio_load", "stress_load")
+EXPORT = ("sleep_min", "nap_min", "rhr", "hrv", "spo2_min", "steps", "cardio_load", "stress_load", "temp")
 
 
 @api.get("/export.csv")
@@ -774,7 +776,7 @@ def export_csv(days: int = Query(90, ge=1, le=365)) -> Response:
     return Response(buf.getvalue(), media_type="text/csv")
 
 
-EFFECT_METRICS = ("sleep_score", "readiness_score", "hrv", "rhr", "bed_start")
+EFFECT_METRICS = ("sleep_score", "readiness_score", "hrv", "rhr", "temp", "bed_start")
 
 
 def _month(first: date) -> dict:
