@@ -1293,3 +1293,78 @@ def test_r09_temperature_adjustment(ntc_c, stored):
     assert struct.unpack("<h", e.uc.mem_read(0x208580, 2))[0] == round(ntc_c * 10)   # the driver's NTC reading, tenths of a degree
     assert len(day) == 56 and day[8 + 27] == stored, day.hex()
     assert bytes([0x73, 0x27, stored]) in [n[:3] for n in e.notified]
+
+
+OK2 = bytes.fromhex("bc010100bf4000")           # the ring's "accepted" answer to update packet type 1; types 2..4 alike
+
+
+def r09_update(image):
+    """The phone sends `image` to a ring on the stock R09 firmware at 3 s and asks 03 at 14 s.  Returns the emulator and
+    the staged image's ctrl_flag: 0xFFFF nothing staged, 0x0981 staged but not ready, 0x0801 ready and then installed."""
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel="model")
+    e.ota_start(3000, image)
+    e.command(14000, bytes([3]))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(16000)
+    assert [n[:1] for n in e.notified] == [b"\x03"]                                 # the ring runs and answers, whatever happened
+    return e, struct.unpack("<H", e.uc.mem_read(ringemu.OTA_TMP_RT09 + 2, 2))[0]
+
+
+def r09_changed(ctrl_flag):
+    """The stock R09 image with one bit of a name string changed (wrapper sum fixed), and where that byte lands in flash."""
+    img = bytearray(R09.read_bytes())
+    at = img.index(b"RT08_TP_FILE")
+    img[at] ^= 1
+    struct.pack_into("<H", img, ringemu.OTA_HDR + 2, ctrl_flag)
+    struct.pack_into("<I", img, 0x0C, sum(img[ringemu.OTA_HDR:]) & 0xFFFFFFFF)
+    return bytes(img), 0x826000 + at - ringemu.OTA_HDR
+
+
+def test_r09_bluetooth_update_installs_the_stock_image():
+    # Staged at 0x84E000 by the image's own handler, checked by the ROM (its own SHA-256 code when the dump is there),
+    # marked ready by the image, copied at the reset (modelled copy, the ROM's conditions).
+    image = R09.read_bytes()
+    e, staged = r09_update(image)
+    assert e.resets == 1 and e.ota["state"] == 5 and staged == 0x0801
+    assert e.notified_v2[:3] == [OK2, OK2[:1] + b"\x02" + OK2[2:], OK2[:1] + b"\x03" + OK2[2:]]
+    app = bytes(e.uc.mem_read(0x826000, len(image) - ringemu.OTA_HDR))
+    assert app[2:4] == b"\x01\x09" and app[4:] == image[ringemu.OTA_HDR + 4:]     # the staged copy: its "not ready" bit is clear
+
+
+def test_r09_refuses_another_rings_image():
+    # The handler compares 9 bytes of the wrapper's hardware string with "RT09_V3.1" on the first data packet (0x82E330).
+    image = bytearray(R09.read_bytes())
+    image[0x30:0x39] = b"RY02_V3.0"
+    e, staged = r09_update(bytes(image))
+    assert e.notified_v2 == [OK2, OK2[:1] + b"\x02" + OK2[2:], bytes.fromhex("bc0301003e8102")]     # type 3, error 2
+    assert e.resets == 0 and e.ota["state"] == 3 and staged == 0xFFFF               # the phone stopped; nothing was written
+
+
+def test_r09_changed_image_is_not_installed_unless_marked_ready():
+    # 0x0981: the integrity check fails (the header's SHA-256 no longer fits), the image never marks it ready, the reset
+    # leaves the old firmware.  0x0901, "not ready" cleared beforehand: the same check fails, and the boot step takes
+    # the image anyway.  The check is the ROM's code (a Python copy of it without the dump); the boot step is the model
+    # in Emu.rom_boot_copy with the conditions read in the ROM, so the second half rests on that model.
+    image, at = r09_changed(0x0981)
+    e, staged = r09_update(image)
+    assert e.resets == 1 and e.ota["state"] == 5 and staged == 0x0981
+    assert e.uc.mem_read(at, 1)[0] == R09.read_bytes()[at - 0x826000 + ringemu.OTA_HDR]
+    image, at = r09_changed(0x0901)
+    e, staged = r09_update(image)
+    assert e.resets == 1 and e.ota["state"] == 5 and staged == 0x0801
+    assert e.uc.mem_read(at, 1)[0] == image[at - 0x826000 + ringemu.OTA_HDR]
+
+
+@needs_rom
+def test_rom_integrity_check_matches_its_python_copy():
+    # ROM check_image_chksum (0x8A5C) on the loaded R09 image, stock and with one payload bit changed, against the
+    # stand-in used without the dump.
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel="model")
+    def both():
+        e.uc.reg_write(ringemu.UC_ARM_REG_R0, 0x826000)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return e.call(e.sym("check_image_chksum"), 0x826000), e.rom_check_image_chksum()
+    assert both() == (1, 1)
+    e.uc.mem_write(0x826000 + 0x10000, bytes([e.uc.mem_read(0x826000 + 0x10000, 1)[0] ^ 1]))
+    assert both() == (0, 0)

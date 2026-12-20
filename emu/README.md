@@ -19,6 +19,7 @@ pip install -r requirements.txt
 python ringemu.py --ms 34000 --quiet-mem --cmd 3000:6901
 python ringemu.py --quiet-mem --ms 6000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 3000:03 --cmd 4000:v2:bc2501003e8102   # the R09's image
 python ringemu.py --quiet-mem --ms 50000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --skin 36.5 --cmd 3000:3a030201 --cmd 3500:01261220132930 --cmd 48000:v2:bc2501003e8102   # R09: the 13:30 temperature slot
+python ringemu.py --quiet-mem --ms 16000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --ota 3000:firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 14000:03   # R09: the phone installs the stock image
 python patch_fw.py
 python -m pytest -q -p no:faulthandler test_ringemu.py
 python sweep.py --stack real --runs 20         # restart scenario through the ring's own upper stack
@@ -30,8 +31,38 @@ python ringprobe.py crash                      # ring near the PC, phone Bluetoo
 The Colmi R09's stock image (`RT09_3.10.22_260420`, same chip; research in `R09.md`) runs with `--image` alone: the load
 address comes from the image header (`0x826000`; RY02 `0x824000`) and the fake battery reading follows the wrapper's
 hardware string (`03` answers 41 %). `--cmd MS:v2:HEX` writes raw bytes to the second service (`de5bf72a`, "big data");
-the answers are logged as `BLE V2 notify` and kept in `Emu.notified_v2`. The update path, `cmdmap.py`, `sweep.py` and
+the answers are logged as `BLE V2 notify` and kept in `Emu.notified_v2`. `cmdmap.py`, `sweep.py` and
 `rombootprobe.py` are still RY02 only.
+
+**The update path** (`--ota`, `Emu.ota_start`) works on both images. The R09 image stages at `0x84E000` (a constant in
+its handler, seen in its flash writes; RY02 `0x84D000`) and takes a file of up to `0x24050` bytes (its own length
+check), so the staged image ends at most at `0x872000`, where its history area starts. Guess: the R09's ROM gives
+`0x84E000` as the temp bank (the image has the integrity check run at the ROM's address, so Colmi's update needs it;
+only an R09 flash dump can confirm). `FLASH_BANKS` is the same guess for both: the R09 image asks only for bank 7. The
+fake phone stops at the first packet the ring refuses.
+
+### What an update has to pass
+
+R09 image: read in its handler (`0x82E19A`..`0x82E3FE`) and seen in the emulator. ROM: read in the dump (the RY02
+ring's; same mask ROM by UUID). The ROM patch can hook every ROM step below (RAM pointers `0x201818`, `0x201820`,
+`0x201824`); it is not run, and the R09's is unknown.
+
+| Step | Checked | By | If it fails |
+|---|---|---|---|
+| Start packet (type 2) | 9 bytes; kind 1 or 4; file length `0x2800`..`0x24050` | image | `bc 02` error 2 (length 1); nothing erased |
+| First data packet | wrapper magic `e5 c3 bd 81`; 9 bytes of the hardware string = `RT09_V3.1`, **only for kind 1** (kind 4: a `RY02_V3.0` wrapper went through) | image | `bc 03` error 2; nothing erased |
+| Every data packet | number = last + 1; at most `0x600` bytes | image | `bc 03` error 2 / 1 |
+| End (type 4) | bytes written = file length - `0x50` | image | `bc 04` error 1 |
+| Type 5 | ROM `check_image_chksum` (`0x8A5C`) on the staged image: SHA-256 of header `0xC`..`0x174`, `0x194`..`0x2F0` and `0x3F0`..payload end against the digest at header `0x174` (CRC16 instead when header `crc16` is not 0) | ROM, **run from the dump** (a Python copy without it) | staged, never marked ready |
+| | pass: the image clears "not ready" (`0x0981` -> `0x0901`). No answer; reset after 1 s either way | image | |
+| Reset, temp bank | "not ready" clear, "not obsolete" (`0x100`) set, `ic_type 0x0C`, the ROM's UUID at header `0xC`, `image_id` in the image table at `0x802000`, size within that table's entry; integrity check **only if `ctrl_flag` bit 9 is set** (Colmi images: clear) | ROM `0x4C10`, `0x3F162`: read, **modelled** (`rom_boot_copy`: the two flags and `image_id 0x2793` only) | not copied; old firmware stays |
+| Reset, start | header of the app in place: `ic_type`, "not ready" clear, `image_id`, UUID; no integrity check | ROM `0x4B60`: read, not run | app not started |
+
+Never checked by the ring: the wrapper's version text, its two lengths and its sum32, and the file CRC16 and sum the
+phone sends in the start packet (junk in each installed). `ctrl_flag` is outside the hash. So a changed image with
+`0x0981` is staged, fails the check and is dropped at the reset; with `0x0901` it is copied and started with no
+integrity check at all (the RY02 ring did exactly this). Unknown for the R09: the ROM's temp bank answer, the image
+table (how large an app it accepts), its ROM patch.
 
 Its optical chip (Vcare VC30Fx at I2C `0x33`, `R09-optical.md`) is modelled for heart rate and skin temperature. What it
 sees: `--bpm N` the pulse (`ringemu.PULSE_BPM`), `--skin C` the temperature at its NTC (`Emu.skin_c`, default 33.0),
@@ -109,7 +140,8 @@ Flash images are not loaded there: the ROM patch and the app do not run.
 The ROM: `firmware/rom_rtl8762.bin` (`0x0..0x43F4C`, dumped from the ring) is Realtek's code and stays untracked.
 Without it, or with `RINGEMU_NO_ROM=1`, every ROM function is a stand-in and the ROM tests skip. With it, in both
 kernels, these run from the dump: the heap (`os_mem_*`, `pvPortMalloc`, `vPortFree`, both heaps), libc helpers,
-`update_ram_layout`, `WDG_SystemReset` with the app's callback, the reset-reason steps, `reset_reason_get`,
+`update_ram_layout`, `WDG_SystemReset` with the app's callback, the reset-reason steps, `reset_reason_get`, an
+update's integrity check (`check_image_chksum`, software SHA-256; about 5 s of host time per update),
 `vAssertHandler` (asserts spin with interrupts off) and the HardFault handler `0x101`/`0x45BA`. In `model` the ROM's
 `.data` is replaced by presets, one of them now known wrong: `0x2003C2` = 2 (a HardFault resets); the ring and the
 ROM default say `0x28` (it spins until the watchdog); `real` uses the ROM default.

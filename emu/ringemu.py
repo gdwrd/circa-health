@@ -33,7 +33,11 @@ SDK = HERE / "sdk-ref" / "8762e"
 APP_BASE, OTA_HDR = 0x824000, 0x50          # app image sits after a 0x50-byte OTA wrapper
 HDR_SIZE = 0x400                            # Realtek image header in front of the code
 OTA_TMP, OTA_TMP_SIZE = 0x84D000, 0x25000   # where the firmware itself stages an update (seen in its flash writes); size is a guess
-STOCK_PAYLOAD_SHA256 = "e0c2bc0d34d9ea69"   # first 16 hex digits of the untouched 3.00.33 code, for the integrity model below
+# The R09 image: 0x84E000 is a constant in its update handler (0x82E286; seen in its flash writes).  Size: the handler
+# refuses a file over 0x24050 bytes (0x82E1C8), so the image may end at 0x872000, where its history area starts.
+# guess: the R09's ROM names the same address as its temp bank (the image has its integrity check run there, 0x826F46;
+# only a flash dump of an R09 could show the ROM's answer, but Colmi's own update cannot work otherwise).
+OTA_TMP_RT09, OTA_TMP_SIZE_RT09 = 0x84E000, 0x24000
 APP_GLOBALS = 0x207C00                      # below this, RAM belongs to the ROM
 HEAP, HEAP_END = 0x220000, 0x240000         # our own heap, outside the chip's real 88K of RAM
 EXIT = 0xFFFF0                              # fake return address: "this call chain is done"
@@ -51,7 +55,10 @@ ROM_REAL = {"__aeabi_memcpy", "__aeabi_memcpy4", "__aeabi_memcpy8", "__rt_memcpy
             "strlen", "os_mem_alloc_intern", "os_mem_zalloc_intern", "os_mem_aligned_alloc_intern", "os_mem_free",
             "os_mem_aligned_free", "os_mem_peek", "pvPortMalloc", "pvPortMalloc_auto_type", "vPortFree",
             "xPortGetFreeHeapSize", "xPortGetMinimumEverFreeHeapSize", "update_ram_layout", "reset_reason_get",
-            "WDG_SystemReset", "vAssertHandler"}
+            "WDG_SystemReset", "vAssertHandler",
+            # the integrity check of an update: software CRC16 / SHA-256 over the staged image, no hardware engine
+            "check_image_chksum", "dfu_process_crc", "dfu_process_sha256", "btxfcs", "SHA256_Init", "SHA256_Update",
+            "SHA256_Final"}
 # Kernel mode.  "model": tasks, queues, timers and delays are Python stand-ins (round robin, no preemption).
 # "real" (needs the ROM): the ROM's FreeRTOS and its osif wrappers run, on the exception layer below (SysTick,
 # PendSV, NVIC); the app's tasks run under the real scheduler.
@@ -122,7 +129,8 @@ QUIET = {"__aeabi_memcpy", "__aeabi_memcpy4", "__aeabi_memclr", "__aeabi_memclr4
          "platform_delay_us", "WDG_Restart", "btaon_fast_read_safe", "btaon_fast_write_safe", "btaon_fast_write",
          "vTaskSuspendAll", "xTaskResumeAll", "btaon_fast_read_safe_8b", "btaon_fast_write_8b", "btaon_fast_write_safe_8b",
          "bt_done", "boot_next", "log_snoop", "trace_binary", "hci_if_write", "hci_if_rx_done"}
-# guess: SDK default flash map; this ring's real map is unknown apart from the app address
+# guess: SDK default flash map; this ring's real map is unknown apart from the app address.  Used for the R09 image
+# too: it asks only for bank 7, which has no answer here.
 FLASH_BANKS = {0: (0x801000, 0x1000), 1: (0x802000, 0x55000), 3: (0x85B000, 0x25000), 6: (0x857000, 0x4000)}
 
 
@@ -185,6 +193,7 @@ class Emu:
         app = Path(image).read_bytes()
         self.rt09, app = app[0x30:0x34] == b"RT09", app[OTA_HDR:]     # the wrapper's hardware string: RY02_V3.0 or RT09_V3.1
         self.app_base = struct.unpack_from("<I", app, 0x28)[0]     # the header's image_base: RY02 0x824000, RT09 0x826000
+        self.ota_tmp, self.ota_tmp_size = (OTA_TMP_RT09, OTA_TMP_SIZE_RT09) if self.rt09 else (OTA_TMP, OTA_TMP_SIZE)
         uc.mem_write(self.app_base, app)
         if self.upper:      # only the image table and the upper stack image are taken from the dump (no logs, no FTL)
             flash = FLASH_FILE.read_bytes()
@@ -275,6 +284,7 @@ class Emu:
         self.preset(0x200380, struct.pack("<I", APP_GLOBALS))   # OTP heap base; update_ram_layout adds 0x7000: heap 0x20EC00
         self.preset(0x20038C, struct.pack("<I", 0x3870))        # buffer heap size: the ring's xHeapTotalSize[1] is 0x3868
         self.preset(0x2003C2, bytes([2]))   # assumption: a HardFault resets (WDG_SystemReset(3, 5)) instead of spinning
+        self.preset(0x2000F4, struct.pack("<I", HDR_SIZE))      # image header size (the dump's .data has 0x400): check_image_chksum
         self.call(0x12B2D)                  # boot: reset reason from the magic at 0x203154 and AON register 0x15
         self.call(0x12B55)                  # boot: magic and reason 1 back in place for the next reset
 
@@ -307,13 +317,17 @@ class Emu:
     def rom_boot_copy(self):
         """Model of the ROM's boot step after an update: a ready app image in the temp area replaces the app.
 
-        The real ROM code is not available, so this is how the SDK documents it, not a verified behaviour.
+        The conditions are the ROM's own (read in the dump: 0x4C10, 0x3F162): "not ready" (0x80) clear and "not
+        obsolete" (0x100) set.  The ROM runs no integrity check here unless ctrl_flag bit 9 is set (0x4BD4), and no
+        Colmi image sets it.  shortcut: the copy is Python, and the ROM's header check (ic_type, ROM UUID: 0x8A82),
+        its size limit from the image table at 0x802000 and its bit 9 check are left out; run ROM 0x3F07E instead
+        once an R09 flash dump gives that table.  The ROM patch can hook this step (RAM pointer 0x201818): not run.
         """
-        ic, _, flags, image_id, _, length = struct.unpack("<BBHHHI", self.uc.mem_read(OTA_TMP, 12))
+        ic, _, flags, image_id, _, length = struct.unpack("<BBHHHI", self.uc.mem_read(self.ota_tmp, 12))
         if image_id == 0x2793 and not flags & 0x80 and flags & 0x100:      # app image, ready, not yet used
-            self.uc.mem_write(self.app_base, bytes(self.uc.mem_read(OTA_TMP, HDR_SIZE + length)))
+            self.uc.mem_write(self.app_base, bytes(self.uc.mem_read(self.ota_tmp, HDR_SIZE + length)))
             self.uc.ctl_remove_cache(self.app_base, self.app_base + HDR_SIZE + length)    # drop the emulator's translations of the old code
-            self.uc.mem_write(OTA_TMP + 2, struct.pack("<H", flags & ~0x100))
+            self.uc.mem_write(self.ota_tmp + 2, struct.pack("<H", flags & ~0x100))
             self.ev(f"ROM boot (modelled): installed new app image, {HDR_SIZE + length} bytes", "reset")
 
     def preset(self, addr, data):
@@ -1221,17 +1235,20 @@ class Emu:
     def rom_flash_get_bank_size(self): return FLASH_BANKS.get(self.arg(0), (0, 0))[1]
     def rom_get_header_addr_by_img_id(self): return {0x2793: self.app_base, 0x279A: 0x80E000 * self.upper}.get(self.arg(0), 0)
     def rom_get_active_ota_bank_addr(self): return FLASH_BANKS[1][0]
-    def rom_get_temp_ota_bank_addr_by_img_id(self): return OTA_TMP
-    def rom_get_temp_ota_bank_size_by_img_id(self): return OTA_TMP_SIZE
+    def rom_get_temp_ota_bank_addr_by_img_id(self): return self.ota_tmp
+    def rom_get_temp_ota_bank_size_by_img_id(self): return self.ota_tmp_size
     def rom_is_ota_support_bank_switch(self): return 0
     def rom_check_header_valid(self): return int(struct.unpack("<H", self.uc.mem_read(self.arg(0) + 4, 2))[0] == self.arg(1))
 
     def rom_check_image_chksum(self):
-        # The real ROM compares a CRC16 or SHA-256 of the image with its header (per the SDK); that code is not
-        # available and the header digest could not be reproduced.  Worst-case model: only untouched vendor code passes.
-        length = struct.unpack("<I", self.uc.mem_read(self.arg(0) + 8, 4))[0]
-        ok = hashlib.sha256(self.uc.mem_read(self.arg(0) + HDR_SIZE, length)).hexdigest().startswith(STOCK_PAYLOAD_SHA256)
-        self.ev(f"  ROM integrity check (modelled, worst case): {'vendor image, pass' if ok else 'modified image, FAIL'}", "reset")
+        # Only without the ROM dump: with it the ROM's own code runs (ROM_REAL).  This is that code's SHA-256 branch
+        # (0x3EEE6) written out: the header from 0xC on without its digest (0x174..0x194) and without 0x2F0..0x3F0, then
+        # the payload, against the digest.  ctrl_flag is outside the hash.  Both stock images pass, as in the ROM run.
+        # shortcut: the CRC16 branch (header crc16 != 0, ROM 0x3EE20) fails here; no Colmi image uses it.
+        crc, length = struct.unpack("<HI", self.uc.mem_read(self.arg(0) + 6, 6))
+        img = bytes(self.uc.mem_read(self.arg(0), HDR_SIZE + length)) if length <= self.ota_tmp_size else b""
+        ok = bool(img) and not crc and hashlib.sha256(img[0xC:0x174] + img[0x194:0x2F0] + img[0x3F0:]).digest() == img[0x174:0x194]
+        self.ev(f"  ROM integrity check (SHA-256 as the ROM computes it): {'pass' if ok else 'FAIL'}", "reset")
         return int(ok)
 
     def rom_dfu_set_ready(self):
@@ -1497,6 +1514,7 @@ class Emu:
         self.notified_v2.append(msg)
         self.ev((f"UPDATE ring answers type {kind}" if o else "BLE V2 notify to phone") + f": {msg.hex(' ')}", "ble_tx", data=msg.hex())
         if not o or kind != o["state"]: return
+        if msg[6:7] != b"\0": return self.ev(f"UPDATE refused by the ring: packet type {kind}, error {msg[6:7].hex()}; the phone stops")
         img = o["image"]
         if kind == 1:
             self.ota_send(2, bytes([1]) + struct.pack("<IHH", len(img), crc16(img), sum(img) & 0xFFFF))
