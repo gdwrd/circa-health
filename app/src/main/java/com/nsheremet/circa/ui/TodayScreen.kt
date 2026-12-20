@@ -1459,6 +1459,7 @@ private fun flagLine(k: String, delta: Double?, usual: Double?): String? = when 
     "awake" -> "Woke ${(delta ?: 0.0).roundToInt()} min more than usual"
     "recovery" -> "Heart rate settled late in the night"
     "spo2" -> "Blood oxygen dipped lower than usual"
+    "temp" -> if (delta != null) "Skin temperature +${"%.1f".format(delta)} °C above your usual" else "Skin temperature higher than usual"
     else -> null
 }
 

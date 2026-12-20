@@ -272,6 +272,7 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
                 }
             }
             if (d.containsKey("sleep_extra")) item { BloodOxygen(d["sleep_extra"].obj()?.get("spo2").obj(), date != LocalDate.now()) }
+            d["sleep_extra"].obj()?.get("temp").obj()?.let { t -> item { SkinTemp(t) } }
         }
         // A group label over Bedtime, Regularity and Last 7 nights: smaller than their titles so the two do not stack as equals.
         item { Text("Your pattern", style = AppType.headline, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.xs)) }
@@ -659,6 +660,18 @@ private fun BloodOxygen(sp: JsonObject?, past: Boolean) {
                     }
                 }
             }
+    }
+}
+
+@Composable
+private fun SkinTemp(t: JsonObject) {
+    val median = t["median"].num() ?: return
+    val diff = t["usual"].num()?.let { "%.1f".format(kotlin.math.abs(median - it)).let { s -> if (s.trimStart('0', '.', ',').isEmpty()) "same as your usual" else "${if (median < it) "−" else "+"}$s °C from your usual" } }
+    Section("Skin temperature") {
+        Column(Modifier.padding(AppSpace.l)) {
+            Text("${"%.1f".format(median)} °C", style = AppType.headline)
+            if (diff != null) Text(diff, style = AppType.subhead, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs))
+        }
     }
 }
 
