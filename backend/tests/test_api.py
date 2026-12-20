@@ -282,7 +282,7 @@ def test_spo2_null_without_samples(tmp_path, monkeypatch) -> None:
 
 
 def test_night_skin_temp_flag_and_sleep_fields(tmp_path, monkeypatch) -> None:
-    """7 prior nights at 36.0 °C, then a night of 6 half-hour samples at 36.8: flagged, shown with its usual."""
+    """7 prior nights at 36.0 °C, then a night of 6 half-hour samples stored as 38.2 (37.2 measured): flagged, shown with its usual."""
     monkeypatch.setenv("DB_PATH", str(tmp_path / "tc.db"))
     monkeypatch.delenv("TZ", raising=False)
     db.init()
@@ -292,20 +292,20 @@ def test_night_skin_temp_flag_and_sleep_fields(tmp_path, monkeypatch) -> None:
         db.save_day(d - timedelta(i), (None, None, None), {"inputs": {"temp": 36.0}}, {})
     t0 = samples.midnight(d).timestamp() - 3600
     load({"biometric_sleep_end_ts": {t0: t0 + 440 * 60}, "biometric_sleep_total_min": {t0: 420.0},
-          "biometric_skin_temp_c": {t0 + 1800 * k: 36.8 for k in range(6)} | {t0 - 1800: 36.0, t0 + 10800: 39.6}})  # before sleep; off the finger
+          "biometric_skin_temp_c": {t0 + 1800 * k: 38.2 for k in range(6)} | {t0 - 1800: 36.0, t0 + 10800: 41.5}})  # before sleep; off the finger
     main._score_day(d)
     c = db.days(d, d)[0]["c"]
-    assert c["inputs"]["temp"] == 36.8 and c["signals"]["flags"] == {"temp": 2.67} and c["signals"]["usual"] == {"temp": 36.0}
+    assert c["inputs"]["temp"] == 37.2 and c["signals"]["flags"] == {"temp": 2.18} and c["signals"]["usual"] == {"temp": 36.0}
     assert db.baselines("temp", d, d) == {d.isoformat(): 36.0}
     with TestClient(app) as cl:
-        state = {"median": 36.8, "usual": 36.0, "delta": 0.8, "status": "ok", "nights": 7, "need": 7}
+        state = {"median": 37.2, "usual": 36.0, "delta": 1.2, "status": "ok", "nights": 7, "need": 7}
         s = cl.get(f"/sleep?date={d}", headers=H).json()
         assert s["sleep_extra"]["temp"] == state
-        assert s["temp"] == [{"t": t0 + 1800 * k, "c": 36.8} for k in range(6)]  # the night's curve, cleaned
+        assert s["temp"] == [{"t": t0 + 1800 * k, "c": 37.2} for k in range(6)]  # the night's curve, cleaned
         assert cl.get(f"/today?date={d}", headers=H).json()["temp"] == state
         p = cl.get("/trends?metric=temp&days=2", headers=H).json()["points"]
-        assert p[-1] == {"date": d.isoformat(), "value": 36.8, "baseline": 36.0}
-    assert (c["signals"]["temp_led"], c["signals"]["streak"]) == ("alone", 1)  # 0.8 °C over: the night counts on its own
+        assert p[-1] == {"date": d.isoformat(), "value": 37.2, "baseline": 36.0}
+    assert (c["signals"]["temp_led"], c["signals"]["streak"]) == ("alone", 1)  # 1.2 °C over: the night counts on its own
 
 
 def test_week_shape_means_nights_and_previous(tmp_path, monkeypatch) -> None:

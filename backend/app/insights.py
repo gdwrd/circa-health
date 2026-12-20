@@ -15,7 +15,7 @@ BEFORE = ("total_min", "awake_min", "deep_min", "hrv", "rhr", "temp", "bed_start
 UNITS = {"sleep_score": "pts", "readiness_score": "pts", "deep_min": "min", "rem_min": "min", "total_min": "min", "awake_min": "min",
          "bed_start": "min", "wind_down": "min", "hrv": "ms", "rhr": "bpm", "day_hr": "bpm", "strain": "pts", "felt": "pts",
          "stress_load": "h", "steps": "steps", "temp": "°C"}
-FLOORS = {"rhr": 1.5, "day_hr": 1.5, "hrv": 5.0, "awake_min": 10.0, "temp": 0.3,  # same floors as scoring.FLOORS
+FLOORS = {"rhr": 1.5, "day_hr": 1.5, "hrv": 5.0, "awake_min": 10.0, "temp": 0.55,  # same floors as scoring.FLOORS
           # minimum spreads so near-identical values (5 min grid bed times) are never "strong"
           "bed_start": 15.0, "wind_down": 15.0, "total_min": 15.0, "deep_min": 5.0, "rem_min": 5.0, "sleep_score": 3.0, "readiness_score": 3.0,
           "strain": 5.0, "felt": 5.0, "stress_load": 0.5, "steps": 1000.0}

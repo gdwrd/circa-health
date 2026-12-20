@@ -260,8 +260,9 @@ def drive(now: float, sessions: list[tuple[float, float, float]], worn: set[int]
 
 # Strain inputs: +1 = higher is worse, -1 = lower is worse. temp: R09 night skin temperature, null on an R02.
 DIRS = {"rhr": 1, "hrv": -1, "awake": 1, "recovery": 1, "spo2": -1, "temp": 1}
-# shortcut: 0.3 °C is a guess, retune after 7 real nights
-FLOORS = {"rhr": 1.5, "hrv": 5.0, "awake": 10.0, "recovery": 0.10, "spo2": 1.0, "temp": 0.3}
+# shortcut: temp 0.55 °C is a guess (a night whose samples all move one 0.8 °C bin, which a 0.1 °C real change
+# can do, stays under the 1.5 flag), retune after 7 real nights
+FLOORS = {"rhr": 1.5, "hrv": 5.0, "awake": 10.0, "recovery": 0.10, "spo2": 1.0, "temp": 0.55}
 EXPLAIN = ("alcohol", "workout", "sick", "travel", "stress", "late_meal")
 
 SCALES = ("mood_energy", "mood_valence", "rate_focus", "rate_appetite", "rate_crash")
@@ -323,23 +324,45 @@ def robust(values_14d: list[float | None], floor: float = 0.0) -> tuple[float, f
     return m, max(1.4826 * median(abs(v - m) for v in vals), floor)
 
 
-TEMP_RANGE = (30.0, 42.0)  # shortcut: °C a worn finger can read is a guess, retune after 7 real nights
-TEMP_JUMP = 2.0  # shortcut: °C from the night's median that is the ring off the finger (the real night spans 1.4), retune with more nights
+# All on the measured skin scale (skin_temp), not the ring's stored one.
+# shortcut: °C a worn finger reads at night is a guess; the floor also drops the firmware's made-up 36.0 / 36.1
+# (28.0 / 29.15 measured) and with them fingers colder than 30.4 °C, retune after 7 real nights
+TEMP_RANGE = (30.0, 42.0)
+# shortcut: °C from the night's median that is not sleeping skin = 2 of the 0.8 °C bins either side (the first real
+# night's sleep window spans 1 bin), retune with more nights
+TEMP_JUMP = 2.0
 TEMP_NIGHTS = 7  # robust()'s minimum: nights before the usual exists
-TEMP_ALONE_Z = 2.0  # shortcut: temperature alone counts from 2 robust SDs (0.6 °C at the floor), a guess, retune after an illness is on record
+TEMP_ALONE_Z = 2.0  # shortcut: temperature alone counts from 2 robust SDs (1.1 °C at the floor), a guess, retune after an illness is on record
+
+
+def skin_temp(stored: float) -> float | None:
+    """The measured skin temperature (°C) behind an R09 sample as the ring stored it. The firmware
+    (emu/R09-optical.md) stores a measured v of 36.0 or more as v + 1.0, and a lower one as
+    (v - 28.0) / 8 + 36.0 in tenths, truncated toward zero: 8 measured tenths share a stored value (15 at stored
+    36.0). Below stored 37.0 this is the centre of that bin, so up to 0.35 °C off (0.7 at stored 36.0).
+    None for 0 (no reading) and for the 34.5 floor (anything of 16.0 °C or colder)."""
+    s = round(stored * 10)
+    if s >= 370:
+        return (s - 10) / 10
+    if s <= 345:
+        return None
+    d = s - 360
+    return (280 + 8 * d + 3.5 * ((d > 0) - (d < 0))) / 10
 
 
 def temp_clean(pts: dict[float, float]) -> dict[float, float]:
-    """A night's skin temperature samples {t: °C} without the implausible ones: outside TEMP_RANGE (0 = no
-    reading, room or charger temperature), then further than TEMP_JUMP from the median of what is left."""
-    ok = {t: v for t, v in pts.items() if TEMP_RANGE[0] <= v <= TEMP_RANGE[1]}
+    """A night's skin temperature samples {t: °C as stored} as measured values (skin_temp) without the implausible
+    ones: outside TEMP_RANGE (no reading, room or charger temperature, the firmware's made-up value), then
+    further than TEMP_JUMP from the median of what is left."""
+    ok = {t: c for t, v in pts.items() if (c := skin_temp(v)) is not None and TEMP_RANGE[0] <= c <= TEMP_RANGE[1]}
     m = median(ok.values()) if ok else 0.0
     return {t: v for t, v in ok.items() if abs(v - m) <= TEMP_JUMP}
 
 
 def night_temp(vals: list[float]) -> float | None:
-    """Median of a night's half-hourly skin temperatures (°C); None under 4 samples."""
-    return median(vals) if len(vals) >= 4 else None
+    """Mean of a night's cleaned half-hourly skin temperatures (°C); None under 4 samples. A mean because the
+    values come in 0.8 °C steps: a median can only move by 0.4 or 0.8, the mean of n samples by 0.8 / n."""
+    return round(mean(vals), 2) if len(vals) >= 4 else None
 
 
 def temp_state(value: float | None, prior: list[float | None], base: tuple[float, float] | None) -> dict | None:
@@ -348,6 +371,7 @@ def temp_state(value: float | None, prior: list[float | None], base: tuple[float
     if value is None:
         return None
     n = sum(v is not None for v in prior[-14:])
+    # "median" is the key the released app reads; the value is night_temp's mean
     return {"median": value, "usual": base and base[0], "delta": base and round(value - base[0], 2),
             "status": "ok" if base else "learning", "nights": n, "need": TEMP_NIGHTS}
 

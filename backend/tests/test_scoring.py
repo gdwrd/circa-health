@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.scoring import (FEELINGS, FLOORS, MOMENTS, activity_score, band, baseline, bedtime_window, confidence, derived, drive, guess_stats, low_index, motion_day, night_temp, motion_label, strain_alert, strain_night, temp_clean, temp_state, motion_rides, moves,
+from app.scoring import (FEELINGS, FLOORS, MOMENTS, activity_score, band, baseline, bedtime_window, confidence, derived, drive, guess_stats, low_index, motion_day, night_temp, skin_temp, motion_label, strain_alert, strain_night, temp_clean, temp_state, motion_rides, moves,
                          readiness_score, regularity, resilience, robust, sleep_debt, sleep_score, social_jetlag, still_hours, strain, stress_zones,
                          suggest, tonight, what_if, wind_down)
 
@@ -325,19 +325,54 @@ def test_motion_rides_holes_and_floor() -> None:
 
 def test_strain_temp_floor():
     base = {"rhr": (55, 2.0), "temp": robust([36.0] * 7, FLOORS["temp"])}
-    up = strain({"rhr": 55, "temp": 36.6}, base)
-    assert up["flags"] == {"temp": 2.0} and up["usual"] == {"temp": 36.0}  # 0.6 °C over the 0.3 floor
-    assert strain({"rhr": 55, "temp": 36.3}, base)["flags"] == {}  # z = 1, under 1.5
+    up = strain({"rhr": 55, "temp": 37.1}, base)
+    assert up["flags"] == {"temp": 2.0} and up["usual"] == {"temp": 36.0}  # 1.1 °C over the 0.55 floor
+    assert strain({"rhr": 55, "temp": 36.8}, base)["flags"] == {}  # one 0.8 °C bin: z = 1.45, under 1.5
 
 
 def test_night_temp_needs_four():
     assert night_temp([36.1, 36.2, 36.4]) is None and night_temp([]) is None
-    assert abs(night_temp([36.1, 36.2, 36.4, 36.9]) - 36.3) < 1e-9
+    assert night_temp([36.1, 36.2, 36.4, 36.9]) == 36.4  # the mean, not the median (36.3)
+
+
+def _stored(v: int) -> int | None:
+    """The firmware's adjustment (emu/R09-optical.md): measured tenths of °C -> stored tenths, None = not stored."""
+    if v <= 100:
+        return None
+    v = int((v - 280) / 8) + 360 if v < 360 else v + 10  # int(): toward zero, as the firmware divides
+    return max(v, 345)
+
+
+def test_skin_temp_inverts_the_firmware_adjustment():
+    bins: dict[int, list[int]] = {}
+    for v in range(101, 411):
+        bins.setdefault(_stored(v), []).append(v)
+    for s in range(346, 421):  # every stored value above the floor up to 42.0: the centre of what maps to it
+        assert skin_temp(s / 10) == (min(bins[s]) + max(bins[s])) / 20, s
+        assert _stored(round(skin_temp(s / 10) * 10 + 0.1)) == s  # and back (+0.1: the centre lies between two tenths)
+    assert _stored(330) == 366 and skin_temp(36.6) == 33.15  # the emulator's point: 33.0 measured is in 32.8..33.5
+    assert skin_temp(36.6000001) == 33.15 and skin_temp(37.0) == 36.0 and skin_temp(36.9) == 35.55
+    assert skin_temp(34.5) is None and skin_temp(0.0) is None  # the floor, no reading
+
+
+# the first real night: stored bytes of the half-hour slots 00:00..12:30 of 2026-12-20, asleep about 03:22-08:50
+TEMP_NIGHT = [int(b, 16) / 10 + 20 for b in "a6 a8 a7 a2 a7 a6 a7 a8 a8 a9 a9 a8 a9 a9 a9 a9 a9 a9 a7 a0 9b a7 a5 a2 9f a6".split()]
+
+
+def test_temp_clean_on_the_real_night():
+    asleep = temp_clean({i: TEMP_NIGHT[i] for i in range(7, 18)})  # 03:30..08:30
+    assert list(asleep.values()) == [34.75, 34.75, 35.55, 35.55, 34.75] + [35.55] * 6  # all kept
+    assert night_temp(list(asleep.values())) == 35.33
+    kept = temp_clean(dict(enumerate(TEMP_NIGHT)))  # the whole morning: the median is 34.75
+    assert set(range(26)) - set(kept) == {3, 19, 20, 22, 23, 24}  # 29.95, 28.0, 23.65, 32.35, 29.95, 26.85
+    assert set(range(7, 18)) <= set(kept)
 
 
 def test_temp_clean_drops_implausible_samples():
-    night = {0: 35.5, 1: 36.6, 2: 36.9, 3: 36.7, 4: 36.8}
-    assert temp_clean(night | {5: 0.0, 6: 24.0, 7: 43.0, 8: 39.6}) == night  # no reading, room, absurd, off the finger
+    night = {0: 36.6, 1: 36.9, 2: 36.7, 3: 36.8, 4: 37.2}  # stored
+    # no reading, the floor, the made-up 36.0 and 36.1, absurd, off the finger
+    out = temp_clean(night | {5: 0.0, 6: 34.5, 7: 36.0, 8: 36.1, 9: 44.0, 10: 39.6})
+    assert out == {0: 33.15, 1: 35.55, 2: 33.95, 3: 34.75, 4: 36.2}
     assert temp_clean({}) == {} and temp_clean({0: 0.0}) == {}
 
 

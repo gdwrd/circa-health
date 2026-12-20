@@ -636,11 +636,11 @@ def _temp_rows(nights: int, last: float) -> list[dict]:
 
 
 def test_temperature_finding_needs_seven_nights_and_only_higher() -> None:
-    line = "Skin temperature 0.8 °C higher than your usual: your body may be working on something"
-    assert line in _cards(_temp_rows(7, 36.8))["today"]["facts"]
-    calm = _cards(_temp_rows(7, 36.8), calm=True)["today"]["facts"]
+    line = "Skin temperature 1.2 °C higher than your usual: your body may be working on something"
+    assert line in _cards(_temp_rows(7, 37.2))["today"]["facts"]
+    calm = _cards(_temp_rows(7, 37.2), calm=True)["today"]["facts"]
     assert "Skin temperature higher than your usual: your body may be working on something" in calm
-    for rows in (_temp_rows(6, 36.8), _temp_rows(7, 36.5), _temp_rows(7, 35.0)):  # learning; inside 2 bands; colder
+    for rows in (_temp_rows(6, 37.2), _temp_rows(7, 37.0), _temp_rows(7, 35.0)):  # learning; inside 2 bands; colder
         assert not any("temperature" in f.lower() for c in _cards(rows).values() for f in c["facts"])
 
 
@@ -657,9 +657,9 @@ def test_body_card_temperature_first_night() -> None:
 
 def test_week_body_and_days_carry_temperature() -> None:
     rows = [_row(MON - timedelta(i), temp=36.0) for i in range(14, 0, -1)] + \
-        [_row(MON + timedelta(i), temp=36.9 if i == 2 else 36.5) for i in range(7)]
+        [_row(MON + timedelta(i), temp=37.6 if i == 2 else 37.0) for i in range(7)]
     w = report.week_cards(MON, rows, _ctx(mind={}, effects=[]))
-    assert w["baseline"]["temp"] == [35.7, 36.3] and w["days"][2]["temp"] == 36.9
+    assert w["baseline"]["temp"] == [35.5, 36.5] and w["days"][2]["temp"] == 37.6
     body = next(c for c in w["cards"] if c["kind"] == "week_body")["facts"]
-    assert "Skin temperature 0.6 °C higher than your usual: your body may be working on something" in body
-    assert "Wednesday stood out: skin temperature 0.8 °C higher than your usual" in body  # Monday and Tuesday are in its usual
+    assert "Skin temperature 1.1 °C higher than your usual: your body may be working on something" in body
+    assert "Wednesday stood out: skin temperature 1.5 °C higher than your usual" in body  # Monday and Tuesday are in its usual
