@@ -38,6 +38,7 @@ import com.nsheremet.circa.FirmwareFile
 import com.nsheremet.circa.MOTION_LABELS
 import com.nsheremet.circa.motionFile
 import com.nsheremet.circa.Prefs.ringAddress
+import com.nsheremet.circa.Prefs.ringFirmware
 import com.nsheremet.circa.RecordingService
 import com.nsheremet.circa.RingInfo
 import com.nsheremet.circa.flashFirmware
@@ -64,6 +65,23 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = (ctx as ComponentActivity).lifecycleScope
     val c = AppTheme.colors
+    // A1 commands can wipe a stock ring's calibration (R09: A1 01) and the bundled images are RY02 only.
+    val firmware = ctx.ringFirmware
+    if (firmware?.startsWith("RY02") != true) {
+        BackHandler { onBack() }
+        return LargeTitleScaffold(
+            "Ring lab",
+            back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        ) {
+            item {
+                Text(
+                    "Ring lab works only with the patched RY02 firmware. The active ring reports ${firmware ?: "no firmware read yet: sync first"}.",
+                    style = AppType.footnote, color = c.secondaryLabel,
+                    modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l),
+                )
+            }
+        }
+    }
     val address = ctx.ringAddress
     val haptic = LocalHapticFeedback.current
     var label by remember { mutableStateOf("other") }

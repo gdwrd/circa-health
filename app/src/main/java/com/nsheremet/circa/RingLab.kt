@@ -1,6 +1,7 @@
 package com.nsheremet.circa
 
 import android.content.Context
+import com.nsheremet.circa.Prefs.ringFirmware
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.currentCoroutineContext
@@ -96,6 +97,9 @@ suspend fun flashFirmware(ctx: Context, address: String, fw: FirmwareFile, onPro
         onProgress("Connecting…")
         if (!conn.connect()) return "Could not connect to the ring"
         val info = ringInfo(conn)
+        // Same chip and update wrapper on the stock R09: a file whose hardware text matches it would otherwise go through.
+        val running = info.firmware ?: ctx.ringFirmware
+        if (running?.startsWith("RY02") != true) return "Install works only on a ring running RY02 firmware; this ring reports ${running ?: "unknown"}"
         if (info.hardware != fw.hardware) return "This file is for ${fw.hardware}, the ring is ${info.hardware ?: "unknown"}"
         // A patched image is RY02_3.00.33_ca0001 (older ones _circa<n>): it replaces the stock build of that name or another patch of it.
         val base = fw.version.substringBeforeLast('_')
