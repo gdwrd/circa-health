@@ -258,9 +258,10 @@ def drive(now: float, sessions: list[tuple[float, float, float]], worn: set[int]
             "worn": all(h in worn for h in range(int(wake // 3600) + 1, int(now // 3600)))}
 
 
-# Strain inputs: +1 = higher is worse, -1 = lower is worse. temp is reserved (R09), always null for now.
+# Strain inputs: +1 = higher is worse, -1 = lower is worse. temp: R09 night skin temperature, null on an R02.
 DIRS = {"rhr": 1, "hrv": -1, "awake": 1, "recovery": 1, "spo2": -1, "temp": 1}
-FLOORS = {"rhr": 1.5, "hrv": 5.0, "awake": 10.0, "recovery": 0.10, "spo2": 1.0}
+# shortcut: 0.3 °C is a guess, retune after 7 real nights
+FLOORS = {"rhr": 1.5, "hrv": 5.0, "awake": 10.0, "recovery": 0.10, "spo2": 1.0, "temp": 0.3}
 EXPLAIN = ("alcohol", "workout", "sick", "travel", "stress", "late_meal")
 
 SCALES = ("mood_energy", "mood_valence", "rate_focus", "rate_appetite", "rate_crash")
@@ -320,6 +321,11 @@ def robust(values_14d: list[float | None], floor: float = 0.0) -> tuple[float, f
         return None
     m = median(vals)
     return m, max(1.4826 * median(abs(v - m) for v in vals), floor)
+
+
+def night_temp(vals: list[float]) -> float | None:
+    """Median of a night's half-hourly skin temperatures (°C); None under 4 samples."""
+    return median(vals) if len(vals) >= 4 else None
 
 
 def strain(night: dict, base: dict) -> dict:

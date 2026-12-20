@@ -278,6 +278,27 @@ def test_spo2_null_without_samples(tmp_path, monkeypatch) -> None:
     c = db.days(d, d)[0]["c"]
     assert c["sleep_extra"]["spo2"] is None and c["inputs"]["spo2"] is None and c["sleep_extra"]["regularity"]["sd_min"] is None
     assert c["sleep"]["regularity"] is None and c["sleep_extra"]["naps"] == [] and c["inputs"]["nap_min"] == 0
+    assert c["sleep_extra"]["temp"] is None and c["inputs"]["temp"] is None  # no skin temperature (R02)
+
+
+def test_night_skin_temp_flag_and_sleep_fields(tmp_path, monkeypatch) -> None:
+    """7 prior nights at 36.0 °C, then a night of 6 half-hour samples at 36.8: flagged, shown with its usual."""
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "tc.db"))
+    monkeypatch.delenv("TZ", raising=False)
+    db.init()
+    monkeypatch.setattr(main, "_vitals", lambda: {})
+    d = date.today() - timedelta(1)
+    for i in range(1, 8):
+        db.save_day(d - timedelta(i), (None, None, None), {"inputs": {"temp": 36.0}}, {})
+    t0 = samples.midnight(d).timestamp() - 3600
+    load({"biometric_sleep_end_ts": {t0: t0 + 440 * 60}, "biometric_sleep_total_min": {t0: 420.0},
+          "biometric_skin_temp_c": {t0 + 1800 * k: 36.8 for k in range(6)} | {t0 - 1800: 30.0}})  # before sleep: ignored
+    main._score_day(d)
+    c = db.days(d, d)[0]["c"]
+    assert c["inputs"]["temp"] == 36.8 and c["signals"]["flags"] == {"temp": 2.67} and c["signals"]["usual"] == {"temp": 36.0}
+    assert db.baselines("temp", d, d) == {d.isoformat(): 36.0}
+    with TestClient(app) as cl:
+        assert cl.get(f"/sleep?date={d}", headers=H).json()["sleep_extra"]["temp"] == {"median": 36.8, "usual": 36.0}
 
 
 def test_week_shape_means_nights_and_previous(tmp_path, monkeypatch) -> None:

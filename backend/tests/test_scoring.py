@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.scoring import (FEELINGS, MOMENTS, activity_score, band, baseline, bedtime_window, confidence, derived, drive, guess_stats, low_index, motion_day, motion_label, motion_rides, moves,
+from app.scoring import (FEELINGS, FLOORS, MOMENTS, activity_score, band, baseline, bedtime_window, confidence, derived, drive, guess_stats, low_index, motion_day, night_temp, motion_label, motion_rides, moves,
                          readiness_score, regularity, resilience, robust, sleep_debt, sleep_score, social_jetlag, still_hours, strain, stress_zones,
                          suggest, tonight, what_if, wind_down)
 
@@ -321,3 +321,15 @@ def test_motion_rides_holes_and_floor() -> None:
     assert motion_rides(one(0, [ride] * 2 + [desk] * 4 + [ride] * 3)) == []  # 4 minutes apart: two runs of 2 and 3
     assert motion_rides(one(0, [ride] * 5)) == [(0, 300)] and motion_rides(one(0, [ride] * 4)) == []
     assert motion_rides(one(0, [noise] * 20)) == []
+
+
+def test_strain_temp_floor():
+    base = {"rhr": (55, 2.0), "temp": robust([36.0] * 7, FLOORS["temp"])}
+    up = strain({"rhr": 55, "temp": 36.6}, base)
+    assert up["flags"] == {"temp": 2.0} and up["usual"] == {"temp": 36.0}  # 0.6 °C over the 0.3 floor
+    assert strain({"rhr": 55, "temp": 36.3}, base)["flags"] == {}  # z = 1, under 1.5
+
+
+def test_night_temp_needs_four():
+    assert night_temp([36.1, 36.2, 36.4]) is None and night_temp([]) is None
+    assert abs(night_temp([36.1, 36.2, 36.4, 36.9]) - 36.3) < 1e-9

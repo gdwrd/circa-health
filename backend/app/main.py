@@ -158,7 +158,7 @@ def _score_day(d: date) -> None:
         return i["sleep_min"] + (i.get("nap_min") or 0) if k == "sleep_min" and i.get(k) is not None else i.get(k)
 
     base = {k: scoring.baseline([val(p["inputs"], k) for p in prior])
-            for k in ("rhr", "hrv", "sleep_min", "steps", "cardio_load")}
+            for k in ("rhr", "hrv", "sleep_min", "steps", "cardio_load", "temp")}
     week = [p["inputs"] for p in prior if p["date"] >= d - timedelta(7)]
     now = datetime.now(samples.tz())
     ss = _sessions(d)
@@ -178,7 +178,7 @@ def _score_day(d: date) -> None:
         db.add_journal(ev, "phone_in_bed", str(pm), None, int(time.time()))  # unchanged minutes keep their row id
 
     inputs: dict = {"sleep_min": n and n["total_min"], "nap_min": sum(x["total_min"] for x in naps)}
-    extra: dict = {"naps": naps, "regularity": None, "spo2": None, "hr_low_t": None}
+    extra: dict = {"naps": naps, "regularity": None, "spo2": None, "hr_low_t": None, "temp": None}
     sleep = ready = None
     cover = 0.0
     if n:
@@ -206,7 +206,8 @@ def _score_day(d: date) -> None:
                  "recovery_frac": low / len(hr) if hr else None}
         inputs |= {"rhr": night["hr_p10"], "hrv": night["hrv_mean"], "awake": n["awake_min"],
                    "recovery": night["recovery_frac"], "spo2": min(sp) if sp else None,
-                   "bed_start": _after_noon(n["start"]), "bed_end": _after_noon(n["end"])}
+                   "bed_start": _after_noon(n["start"]), "bed_end": _after_noon(n["end"]),
+                   "temp": scoring.night_temp([v for v in samples.raw("biometric_skin_temp_c", s, e).values() if v > 0])}
         # evening HR from the noon before sleep start (after-noon minutes stay ascending); evidence only, never scored
         eve = samples.raw("biometric_hr_bpm", s - timedelta(minutes=inputs["bed_start"]), s)
         rhr = inputs["rhr"] or base["rhr"]
@@ -316,6 +317,8 @@ def _score_day(d: date) -> None:
               for k in scoring.DIRS}
     rb = {k: scoring.robust(v, scoring.FLOORS.get(k, 0.0)) for k, v in window.items()}
     sig = scoring.strain(inputs, rb)
+    if inputs.get("temp") is not None:  # the Sleep screen's value and the median strain compares it with
+        extra["temp"] = {"median": inputs["temp"], "usual": rb["temp"] and rb["temp"][0]}
     prev = next((p for p in prior if p["date"] == d - timedelta(1)), None)
     sig["streak"] = (((prev and prev["c"].get("signals")) or {}).get("streak", 0) + 1) if len(sig["flags"]) >= 2 else 0
     sig["nights"] = sum(1 for v in window["rhr"] if v is not None)
