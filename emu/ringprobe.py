@@ -7,6 +7,10 @@
   python ringprobe.py plan 20 0:03 --out run.log   also append every printed line to run.log (date-time and address first)
   python ringprobe.py peek 0x20000c 4              a1 10 reads, hex dump
   python ringprobe.py dump 0x0 0x40a00 rom.bin     same into a file, 12 bytes a request; run it again to resume
+  python ringprobe.py dumpall dir                  the app's nine dump ranges (DUMP_RANGES) into dir/<start>.bin and
+                                                   dir/info.txt; run it again to resume
+                                                   peek, dump and dumpall send a1 10 only to a ring whose firmware
+                                                   string is one of our builds (OURS): a1 means other things on stock
   python ringprobe.py crash [--clear]              a1 11: boot counter and crash record (--clear: a1 11 01, then read),
                                                    on ca0005 the watchdog experiment's counters (a 7th packet),
                                                    then on ca0004 the watchdog latch and AON 0x15 (a1 12); from ca0006 a
@@ -17,10 +21,17 @@
 
 Ring address: --addr, else RING_ADDR, else 31:37:42:30:68:07.  RESP=1 writes with response, V2=1 also logs de5bf729.
 """
-import argparse, asyncio, collections, os, struct, sys, time
+import argparse, asyncio, collections, os, re, struct, sys, time
 
 WRITE, NOTIFY = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 V2_WRITE, V2_NOTIFY = "de5bf72a-d711-4e47-af26-65e3012a5dc7", "de5bf729-d711-4e47-af26-65e3012a5dc7"
+FW_REV, HW_REV = "00002a26-0000-1000-8000-00805f9b34fb", "00002a27-0000-1000-8000-00805f9b34fb"
+# Firmware that answers a1 10 memory reads: our builds only (RingLab.kt DUMP_FIRMWARE).  On stock R09 firmware the a1
+# sub-commands mean other things (a1 01 and a1 06 zero the factory calibration), so no a1 10 goes anywhere else.
+OURS = re.compile(r"(RY02_3\.00\.33|RT09_3\.10\.22)_ca\d{4}")
+# What dumpall reads, (start, length), in the app's order (RingLab.kt DUMP_RANGES; test_ringprobe.py holds them equal).
+DUMP_RANGES = ((0x000000, 0x1000), (0x800000, 0x3000), (0x848000, 0x6000), (0x872000, 0xE000), (0x803000, 0x23000),
+               (0x200000, 0x16000), (0x826000, 0x22000), (0x84E000, 0x24000), (0x001000, 0x42F4C))
 STREAM = {(0xA1, 0x0C): "light", (0xA1, 0x05): "motion"}
 REC_MAGIC = 0x48535243
 FRAME = {1: ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr"), 2: ("mode", "reason", "r2", "r3", "r4", "r5", "r6", "r7")}
@@ -144,11 +155,26 @@ class Ring:
             else: print(f"  (other packet {d.hex()})")
         return got
 
-    async def peek(self, addr: int, n: int) -> bytes:
-        d = (await self.ask(peek_request(addr, n), 0x10))[0]
-        if d[2] == 0xFF: raise ValueError(f"ring refused {n} bytes at {addr:#x} (not a readable range)")
-        if d[2] != n: raise IOError(f"asked {n} bytes, got {d[2]}")
-        return d[3:3 + n]
+    async def text(self, uuid: str) -> str | None:
+        """A Device Information string, trimmed as the app does; None when unreadable."""
+        try: return (await self.client.read_gatt_char(uuid)).decode("ascii", "replace").strip("".join(map(chr, range(33)))) or None
+        except Exception as e: return print(f"read {uuid[4:8]}: {type(e).__name__} {e}")
+
+    timeout, pause = 4, 1               # peek: seconds to wait for a reply; read: seconds before the next try
+
+    async def peek(self, addr: int, n: int) -> bytes | None:
+        """n bytes at addr, or None when no a1 10 reply of length n came in time.  The reply carries no address: one of
+        another length is a late answer to an earlier try (read asks each try a different length) and is skipped."""
+        while not self.rx.empty(): self.rx.get_nowait()
+        await self.send(peek_request(addr, n))
+        end = time.monotonic() + self.timeout
+        while (left := end - time.monotonic()) > 0:
+            try: d = await asyncio.wait_for(self.rx.get(), left)
+            except asyncio.TimeoutError: break
+            if len(d) < 16 or d[:2] != b"\xa1\x10" or sum(d[:15]) & 0xFF != d[15] or d[2] not in (n, 0xFF): continue
+            if d[2] == 0xFF: raise ValueError(f"ring refused {n} bytes at {addr:#x} (not a readable range)")
+            return d[3:3 + n]
+        return None
 
     async def aon(self, reg: int, count: int) -> dict | None:
         """{register: 16-bit value} via a1 12, 6 a request; None if the firmware does not answer a1 12 (before ca0004)."""
@@ -162,22 +188,67 @@ class Ring:
         return out
 
 
-async def read(ring: Ring, addr: int, length: int, sink, done: int = 0, tries: int = 5) -> None:
-    """Read [addr + done, addr + length) in 12-byte requests into sink; reconnects and retries on errors."""
+async def gate(ring: Ring) -> str:
+    """The ring's firmware string when it is one of our builds; else exit 1, before any a1 byte is written."""
+    fw = await ring.text(FW_REV)
+    if not fw or not OURS.fullmatch(fw):
+        raise SystemExit(f"a1 10 needs our firmware (RY02_3.00.33_ca<nnnn> or RT09_3.10.22_ca<nnnn>); the ring reports {fw or 'nothing'}. Nothing was sent.")
+    return fw
+
+
+async def read(ring: Ring, addr: int, length: int, sink, done: int = 0, retries: list | None = None, show: bool = True) -> None:
+    """Read [addr + done, addr + length) in 12-byte requests into sink; reconnects and retries on errors.  A chunk is
+    asked up to 5 times, each try one byte shorter (12, 11, .. 8; a short tail gets fewer), as the app's readMemory:
+    a late reply to an earlier try then has the wrong length and cannot pass for this one's.  Every failed try's
+    address goes into retries."""
+    await gate(ring)
     while done < length:
-        n = min(12, length - done)
-        for attempt in range(tries):
+        first, data = min(12, length - done), None
+        for n in range(first, max(0, first - 5), -1):
             try:
                 if ring.gone.is_set(): await ring.connect()
-                sink(await ring.peek(addr + done, n))
-                break
+                data = await ring.peek(addr + done, n)
             except ValueError: raise
-            except Exception as e:
-                print(f"  {addr + done:#x}: {type(e).__name__} {e}, retry {attempt + 1}/{tries}")
-                if attempt == tries - 1: raise
-                await asyncio.sleep(1)
-        done += n
-        if done % 0x300 < 12 or done == length: print(f"  {done}/{length} bytes ({100 * done // length}%)", flush=True)
+            except Exception as e: print(f"  {addr + done:#x}: {type(e).__name__} {e}")
+            if data is not None: break
+            print(f"  {addr + done:#x}: no answer to a {n}-byte request")
+            if retries is not None: retries.append(addr + done)
+            await asyncio.sleep(ring.pause)
+        if data is None: raise IOError(f"no answer for {addr + done:#x} after {min(5, first)} tries")
+        sink(data)
+        done += len(data)
+        if show and (done % 0x300 < 12 or done == length): print(f"  {done}/{length} bytes ({100 * done // length}%)", flush=True)
+
+
+async def dumpall(ring: Ring, out: str) -> None:
+    """DUMP_RANGES into out/<start>.bin, each file resumed at its size, and out/info.txt (no Bluetooth address)."""
+    stamp = lambda: time.strftime("%Y-%m-%d %H:%M:%S")
+    lines = [f"firmware {await gate(ring)}", f"hardware {await ring.text(HW_REV)}", f"started {stamp()}"]
+    os.makedirs(out, exist_ok=True)
+    size = lambda addr: os.path.getsize(p) if os.path.exists(p := os.path.join(out, f"{addr:08X}.bin")) else 0
+    total, had, t0, last, ending = sum(n for _, n in DUMP_RANGES), sum(size(a) for a, _ in DUMP_RANGES), time.monotonic(), [time.monotonic()], "complete"
+    try:
+        for part, (addr, n) in enumerate(DUMP_RANGES, 1):
+            retries: list = []
+            if size(addr) > n: raise IOError(f"{addr:08X}.bin is longer than its range ({size(addr)} > {n}): not this dump's file")
+            try:
+                with open(os.path.join(out, f"{addr:08X}.bin"), "ab") as f:
+                    def sink(b: bytes) -> None:
+                        f.write(b); f.flush()
+                        if time.monotonic() - last[0] >= 30:
+                            last[0], done = time.monotonic(), sum(size(a) for a, _ in DUMP_RANGES)
+                            print(f"  part {part} of {len(DUMP_RANGES)}, {done} of {total} bytes, about "
+                                  f"{(total - done) * (last[0] - t0) / (done - had) / 60:.0f} min left", flush=True)
+                    if size(addr) < n: await read(ring, addr, n, sink, size(addr), retries, show=False)
+            finally:
+                lines.append(f"range {addr:#010x}  asked {n}  read {size(addr)}  retries {' '.join(f'{a:#010x}' for a in retries) or 'none'}")
+    except BaseException as e:
+        ending = f"{type(e).__name__} {e}".strip()
+        raise
+    finally:
+        lines.append(f"ended {stamp()}: {ending}")
+        print("\n".join(lines))
+        with open(os.path.join(out, "info.txt"), "a", encoding="utf-8") as f: f.write("\n".join(lines) + "\n\n")
 
 
 async def plan(ring: Ring, dur: float, steps: list) -> None:
@@ -212,6 +283,7 @@ async def main() -> None:
     p.add_argument("--out", metavar="file", help="also append every printed line to this file")
     p = sub.add_parser("peek"); p.add_argument("addr", type=lambda s: int(s, 0)); p.add_argument("len", type=lambda s: int(s, 0))
     p = sub.add_parser("dump"); p.add_argument("addr", type=lambda s: int(s, 0)); p.add_argument("len", type=lambda s: int(s, 0)); p.add_argument("file")
+    p = sub.add_parser("dumpall", help="the app's nine dump ranges into dir/<start>.bin, resumable"); p.add_argument("dir")
     p = sub.add_parser("crash"); p.add_argument("--clear", action="store_true")
     p = sub.add_parser("aon"); p.add_argument("reg", type=lambda s: int(s, 0)); p.add_argument("count", type=lambda s: int(s, 0))
     p = sub.add_parser("fault-select"); p.add_argument("n", type=lambda s: int(s, 0), choices=range(256), metavar="n")
@@ -251,6 +323,7 @@ async def main() -> None:
             if done: print(f"resuming at {done} bytes")
             with open(a.file, "ab") as f:
                 await read(ring, a.addr, a.len, lambda b: (f.write(b), f.flush()), done)
+        elif a.cmd == "dumpall": await dumpall(ring, a.dir)
         elif a.cmd == "aon":
             v = await ring.aon(a.reg, a.count)
             print("a1 12 not supported (firmware before ca0004)" if v is None else "\n".join(f"{r:#05x}  {x:#06x}" for r, x in v.items()))
