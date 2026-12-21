@@ -57,3 +57,6 @@ emu/firmware/R02_3.00.06_240523.bin
 emu/firmware/README.md
 emu/firmware/Firmware_URLs.txt
 emu/firmware/dump_*/
+# the ledger and the R09 probe captures name the rings' Bluetooth addresses: on the owner's machine only
+NEXTSTEPS.md
+emu/testdata/r09/capture*.txt

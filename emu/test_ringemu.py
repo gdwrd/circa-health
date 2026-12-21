@@ -1292,11 +1292,18 @@ def test_r09_image_boots_to_idle():
     assert [s["uuid"][:8] for s in e.services[:2]] == ["6e40fff0", "de5bf728"]
 
 
+def r09_capture(n):
+    """A probe capture of the user's R09. It names the ring's address, so it is not in git: without the file the test skips."""
+    path = ringemu.HERE / "testdata" / "r09" / f"capture{n}.txt"
+    if not path.exists(): pytest.skip(f"{path.name} is not here (kept out of git)")
+    return path.read_text()
+
+
 def test_r09_answers_the_phone_as_the_real_ring_did(kernel="model"):
     # testdata/r09/capture1.txt: what the user's R09 answered (ringprobe plan).  The clock is set before the V2 read:
     # with no clock the image first sends an empty 50-byte day record, which the real ring (clock set) did not.
     real, ask = {}, None
-    for w in map(str.split, (ringemu.HERE / "testdata" / "r09" / "capture1.txt").read_text().split("## plan")[1].splitlines()):
+    for w in map(str.split, r09_capture(1).split("## plan")[1].splitlines()):
         if w[1:2] in (["->"], ["->V2"]): ask = w[2]
         if w[1:2] in (["<-"], ["<-V2"]): real.setdefault(ask, bytes.fromhex(w[2]))      # later lines are unasked packets
     e = r09(["03", "1601", "2c01", "3601", "3801", "3a0301", "01261220132800", "v2:bc2501003e8102"], 8000, kernel)
@@ -1401,7 +1408,7 @@ def r09_day():
 def r09_real(ask):
     """What the user's ring answered to one request in testdata/r09/capture2.txt (V2 answers joined)."""
     out, on = [], False
-    for w in map(str.split, (ringemu.HERE / "testdata" / "r09" / "capture2.txt").read_text().splitlines()):
+    for w in map(str.split, r09_capture(2).splitlines()):
         if w[1:2] in (["->"], ["->V2"]): on = w[2] == ask
         elif on and w[1:2] == ["<-"]: out.append(bytes.fromhex(w[2]))
         elif on and w[1:2] == ["<-V2"]: out = [b"".join(out) + bytes.fromhex(w[2])]
