@@ -48,6 +48,8 @@ __pycache__/
 # ── Ring firmware lab ──
 # a recorded emulator run (regenerate with ringemu.py --trace)
 emu/trace.js
+# a whole-flash dump of the R09 (personal data inside); ringemu.py starts from it when it is there
+emu/firmware/flash_r09.bin
 # downloads for the older BlueX-based R02 ring; nothing here uses them
 emu/firmware/ROM_0_first128k_Bootloader_BLE_stack.bin
 emu/firmware/Flash_800000_3.0.06_Firmware.bin

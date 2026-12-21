@@ -3,7 +3,7 @@
 Run: python -m pytest -q -p no:faulthandler test_ringemu.py
 (unicorn trips a harmless, handled access violation on Windows that faulthandler would print.)
 """
-import collections, contextlib, io, math, struct
+import collections, contextlib, hashlib, io, math, struct
 
 import pytest
 
@@ -1211,6 +1211,9 @@ def test_ringprobe_plan_steps_parse():
 
 
 R09 = ringemu.HERE / "firmware" / "RT09_3.10.22_260420" / "RT09_3.10.22_260420.bin"     # the Colmi R09's stock image
+R09_OLD = ringemu.HERE / "firmware" / "RT09_3.10.21_251107" / "RT09_3.10.21_251107.bin"  # the rollback image (R09-hardware.md 5)
+# The tests here run on blank storage whatever the owner keeps in firmware/flash_r09.bin; the dump test passes its own file.
+ringemu.FLASH_R09 = ringemu.HERE / "firmware" / "flash_r09.not-in-tests"
 
 
 def r09(cmds, ms, kernel="model"):
@@ -1516,3 +1519,131 @@ def test_rom_integrity_check_matches_its_python_copy():
     assert both() == (1, 1)
     e.uc.mem_write(0x826000 + 0x10000, bytes([e.uc.mem_read(0x826000 + 0x10000, 1)[0] ^ 1]))
     assert both() == (0, 0)
+
+
+def r09_run(ms, cmds=(), image=R09, **state):
+    """An R09 image under the modelled kernel with Emu attributes set before boot; cmds are (ms, hex)."""
+    e = ringemu.Emu(quiet_mem=True, image=image, kernel="model")
+    for k, v in state.items(): setattr(e, k, v)
+    for at, c in cmds: e.command(at, bytes.fromhex(c))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(ms)
+    return e
+
+
+def r09_i2c(e, dev, reg, write=None):
+    """One register through the image's own I2C routines (read 0x833C2A, write 0x833B26): (their result, the byte)."""
+    buf = e.alloc(4)
+    e.uc.mem_write(buf, bytes([write or 0]))
+    with contextlib.redirect_stdout(io.StringIO()):
+        ret = e.call(0x833B27 if write is not None else 0x833C2B, dev, reg, buf, 1)
+    return ret, e.uc.mem_read(buf, 1)[0]
+
+
+def test_r09_charger_chip_registers():
+    # MP2662 at 0x07 (R09-hardware.md 3.4), register map from its datasheet.  What the image does with it is the image's
+    # code: 02 = 80 (register reset) at boot, the I2C watchdog off (05 bits 6..5), bit 2 of 0A set, and from status 08
+    # its "charging" flag (RAM 0x209CEE) and, after four "done" reads a second apart, its "full" flag (0x209CF0).
+    for state, status, flags in (({}, 0x40, (0, 0)), ({"charging": True}, 0x52, (1, 0)), ({"charging": True, "charged": True}, 0x5A, (1, 1))):
+        e = r09_run(8000, **state)
+        assert r09_i2c(e, 7, 8) == (0, status), state
+        assert (e.uc.mem_read(0x209CEE, 1)[0], e.uc.mem_read(0x209CF0, 1)[0]) == flags, state
+    regs = lambda: bytes(r09_i2c(e, 7, i)[1] for i in range(11))
+    assert regs()[0xA] == 0xE4 and not regs()[5] & 0x60 and not regs()[2] & 0x80 and regs()[9] == 0
+    r09_i2c(e, 7, 8, write=0xFF); r09_i2c(e, 7, 9, write=0xFF); r09_i2c(e, 7, 0xA, write=0xE0)
+    assert regs()[8:] == bytes([0x5A, 0xC0, 0xE0])                                  # 08 and the fault bits of 09 are read-only
+    r09_i2c(e, 7, 2, write=0x80)
+    assert regs() == ringemu.MP2662_REGS[:8] + bytes([0x5A]) + ringemu.MP2662_REGS[9:]    # register reset: every default back
+
+
+def test_r09_battery_percent_follows_the_cell_voltage():
+    # Emu.battery_mv through the image's own ADC conversion (0x828896; its result in RAM 0x209CDE) and table (0x844E98).
+    for mv, percent in ((3000, 0), (3750, 35), (3900, 82), (4080, 100), (4200, 100)):
+        e = r09_run(4000, [(3000, "03")], battery_mv=mv)
+        assert abs(struct.unpack("<H", e.uc.mem_read(0x209CDE, 2))[0] - mv) <= 2
+        assert [n[1:3] for n in e.notified if n[0] == 3] == [bytes([percent, 0])], mv
+    # On the charger from boot the image keeps the stored percentage (0x8289FC), which is 0 on blank storage, and
+    # then counts up about 1.5 % a minute toward the table's value (0x828A1A): the firmware's rule, not the model's.
+    e = r09_run(304000, [(3000, "03"), (303000, "03")], battery_mv=3900, charging=True)
+    first, later = [n[1:3] for n in e.notified if n[0] == 3]
+    assert first == bytes([0, 1]) and 4 <= later[0] <= 10 and later[1] == 1, (first, later)
+
+
+def test_r09_nothing_answers_at_0x1f_and_0x20():
+    # Only the charger, the accelerometer and the optical chip are on the bus (R09-hardware.md 3.5).  The image's probe
+    # (0x8320C2) finds 0x19, takes it as its LIS3DH-register part (id 0x11 in RAM 0x20BD8C) and never tries the others;
+    # asked through the image's own routines, 0x1F (STK8321), 0x20 and 0x15 (a touch part) do not acknowledge.
+    e = r09_run(3000)
+    assert sorted(d for st in e.bus.values() for d in st["devs"]) == [0x07, 0x19, 0x33] and e.uc.mem_read(0x20BD8C, 1)[0] == 0x11
+    assert r09_i2c(e, 0x19, 0x0F)[0] == 0 and r09_i2c(e, 0x19, 0x20, write=0x37)[0] == 0
+    for dev in (0x1F, 0x20, 0x15):
+        assert r09_i2c(e, dev, 0x0F)[0] and r09_i2c(e, dev, 0x14, write=0xB6)[0], hex(dev)
+    assert sorted(d for st in e.bus.values() for d in st["devs"]) == [0x07, 0x19, 0x33]
+
+
+def test_r09_rollback_image_boots_and_the_update_chain_installs():
+    # 3.10.21 (sha256 in R09-hardware.md 5) straight from its file: boots, registers its services (the model's
+    # "advertises"), answers battery and a V2 read.  Its version is the string in the image: the phone reads it from
+    # characteristic 2A26, which the upper stack serves and the modelled stack does not.
+    assert hashlib.sha256(R09_OLD.read_bytes()).hexdigest() == "ac833c69852ccfeae7b4f4ae18b664d26a036f96ecc23e6111f78b88b11c23f2"
+    e = r09_run(8000, [(3000, "03")], image=R09_OLD)
+    assert e.sched_started and e.resets == 0 and [s["uuid"][:8] for s in e.services[:2]] == ["6e40fff0", "de5bf728"]
+    assert [n[1:3] for n in e.notified if n[0] == 3] == [bytes([42, 0])]            # 41 on 3.10.22: its ADC factor changed
+    assert b"3.10.21_" in bytes(e.uc.mem_read(0x826000, 0x22000))
+    # ca0003 -> 3.10.21 -> stock 3.10.22, each sent by the phone, staged, checked and copied at the reset; after each
+    # the new image is the one in the app slot, registers its services again and takes the next update.
+    e = ringemu.Emu(quiet_mem=True, image=ringemu.HERE / "firmware" / "RT09_3.10.22_ca0003.bin", kernel="model")
+    e.boot()
+    for n, (path, version) in enumerate(((R09_OLD, b"3.10.21_"), (R09, b"3.10.22_")), 1):
+        image = path.read_bytes()
+        e.ota_start(e.now + 3000, image)
+        e.command(e.now + 14000, bytes([3]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.run(e.now + 16000)
+        app = bytes(e.uc.mem_read(0x826000, len(image) - ringemu.OTA_HDR))
+        assert e.resets == n and e.ota["state"] == 5 and app[4:] == image[ringemu.OTA_HDR + 4:] and version in app
+        assert [s["uuid"][:8] for s in e.services[:2]] == ["6e40fff0", "de5bf728"] and len([m for m in e.notified if m[0] == 3]) == n
+
+
+@needs_rom      # without the ROM a dump's saved settings are ignored (Emu.flash_load), and the image then drops its history
+def test_r09_starts_from_a_saved_flash_dump(tmp_path):
+    # A ring with an app's settings (heart rate every 5 minutes, temperature on, a 10000-step goal), worn on a walk from
+    # 13:29:30: the 13:30 temperature, the 13:30 and 13:35 heart rates, the steps.  08 restarts it in order, which is
+    # when the image writes its settings (0x827582).  Then the whole flash goes to a file, and a new emulator started
+    # from that file answers the same reads the same way: the settings through the ROM's own FTL code, the history from
+    # the areas the image wrote.
+    reads = ("1601", "2101", "15801a276b", "43000f005f01", "v2:bc2501003e8102")
+    def ask(e, at):
+        e.command(at, bytes.fromhex("01261220133800"))
+        for i, c in enumerate(reads): e.command(at + 500 + 700 * i, bytes.fromhex(c.removeprefix("v2:")), v2=c.startswith("v2:"))
+        n1, n2 = len(e.notified), len(e.notified_v2)
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.run(at + 6000)
+        return [n for n in e.notified[n1:] if n[0] in (0x16, 0x21, 0x15, 0x43)], b"".join(e.notified_v2[n2:])
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel="model")
+    e.walk_hz = 2
+    for i, c in enumerate(("16020105", "3a030201", "2102102700e09304b80b007800e001", "01261220132930")): e.command(3000 + 300 * i, bytes.fromhex(c))
+    e.wear(6000)
+    e.command(430000, bytes([8]))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(436000)
+    assert e.resets == 1 and not e.ftl_rom
+    before, ram = ask(e, 437000), bytes(e.uc.mem_read(0x200000, 0x40000))
+    e.save_flash(tmp_path / "flash.bin")
+    assert bytes(e.uc.mem_read(0x200000, 0x40000)) == ram and (tmp_path / "flash.bin").stat().st_size == 0x80000
+    assert not (ringemu.HERE / "firmware" / "flash_r09.bin").exists() or ringemu.FLASH_R09.name != "flash_r09.bin"
+    new = ringemu.Emu(quiet_mem=True, image=R09, kernel="model", flash=tmp_path / "flash.bin")
+    assert new.ftl_rom and new.layout[4:8] == (0x84A000, 0x4000, 0x84E000, 0x24000)
+    new.walk_hz = 2
+    new.boot()
+    v1, v2 = after = ask(new, 3000)
+    assert after == before and new.resets == 0
+    assert v1[0][:4] == bytes.fromhex("16010105") and v1[1][:5] == bytes.fromhex("2101102700")       # the settings
+    slots = b"".join(p[2:15] for p in v1 if p[0] == 0x15 and p[1] >= 2)
+    assert sum(1 for v in slots if 40 <= v <= 120) == 2                                                # two heart-rate slots
+    assert struct.unpack_from("<H", [p for p in v1 if p[0] == 0x43][-1], 9)[0] > 500                   # steps
+    assert v2_days(v2, 0x25)[-1] == bytes([0, 30]) + bytes(27) + b"\xa6" + bytes(20)                   # the 13:30 temperature
+    with pytest.raises(RuntimeError):                                                                  # a partial dump is refused
+        (tmp_path / "short.bin").write_bytes(bytes(0x1000)); ringemu.Emu(quiet_mem=True, image=R09, flash=tmp_path / "short.bin")

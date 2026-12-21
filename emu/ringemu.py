@@ -18,6 +18,9 @@ Every peripheral register access is logged.  Sensors, the phone and interrupts a
   python ringemu.py --image FILE ...               boot another update file directly
   python ringemu.py --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 3000:03 --cmd 3500:v2:bc2501003e8102
                                                    the R09's image (load address from its header); a V2 "big data" read
+  python ringemu.py --image <R09 image> --charging --charged --battery 4150     R09: on the charger, charge done, a 4.15 V cell
+  python ringemu.py --image <R09 image> --flash FILE --save-flash FILE2          start from a whole-flash dump; write one at the end
+An R09 image starts from firmware/flash_r09.bin by itself when that file is there (Emu.flash_load).
 Add --quiet-mem to hide raw register lines, --trace trace.js to record the run for viewer.html.
 """
 import argparse, bisect, collections, hashlib, json, math, os, re, struct, sys
@@ -119,7 +122,23 @@ VC30, VC30_PIN, VC30_PROX = 0x33, 29, {True: 0x1800, False: 0x0400}
 ACCEL, ACCEL_HZ = 0x19, 25                   # LIS3DH-style accelerometer; the firmware sets 25 Hz (reg 0x20 = 0x37)
 GPIO_GROUP_VEC = {0: 46, 1: 45, 2: 43, 3: 42}                         # pin % 4 -> GPIO_GroupN slot
 ADC_RAW = 0xA00     # arbitrary mid-scale reading; the battery voltage this maps to is not calibrated
-ADC_RAW_RT09 = 0xC9E   # found by trial: the RT09 image answers 03 with 41 %, as the real ring did (testdata/r09/capture1.txt)
+ADC_RAW_RT09 = 0xC9E   # = BATTERY_MV through Emu.adc: the RT09 image answers 03 with 41 %, as the real ring did (testdata/r09/capture1.txt)
+BATTERY_MV = 3771      # R09 image: the cell voltage that reads 41 % in the image's table (0x844E98: 3150 mV 0 % .. 4080 mV 100 %)
+# The R09's charger, MPS MP2662 (R09-hardware.md 3.4; datasheet rev 1.01): reset values of registers 00..0A.  08 is
+# read-only status: bits 6..5 revision 10, 4..3 charge state (00 none, 01 pre-charge, 10 charge, 11 done), bit 1 power good.
+MP2662, MP2662_REGS = 0x07, bytes.fromhex("9fac0f91a33ac0394000e0")
+I2C_RT09 = {MP2662, 0x19, 0x33}     # every part on the R09's bus (R09-hardware.md 3.5: no STK8321 at 0x1F, no 0x20, no touch part)
+# A whole R09 flash, 0x800000..0x880000 (python ringprobe.py dump 0x800000 0x80000 firmware/flash_r09.bin; personal
+# data inside: untracked).  When it is there an Emu on an R09 image starts from it (Emu.flash_load).
+FLASH_R09 = HERE / "firmware" / "flash_r09.bin"
+FLASH_ALIAS = 0x01000000    # the ROM's flash code works on 0x01800000.., the uncached mapping of the same flash (flash_get_bank_addr 0x80B8)
+# The ROM's default flash layout (its .data, OTP struct 0x200164 + 0x280), 16 words: OTA bank 0 addr, size; bank 1 addr,
+# size; FTL addr, size; update temp area addr, size; ...  Items of the config block at 0x801400 replace it on a ring.
+LAYOUT_ROM = (0x802000, 0x53000, 0x855000, 0, 0x855000, 0x4000, 0x859000, 0x27000, 0, 0, 0, 0, 0, 0x800000, 0x801000, 0)
+# guess, by analogy with the RY02's config block (firmware/flash_ring.bin: FTL 0x849000, temp area 0x84D000): what the
+# R09's block names.  0x84E000 and its size are in the image (OTA_TMP_RT09); the FTL address is not read anywhere yet.
+LAYOUT_RT09 = (0x802000, 0x48000, 0x84A000, 0, 0x84A000, 0x4000, 0x84E000, 0x24000)
+FTL_ROM = ("ftl_init", "ftl_load", "ftl_save", "crc8EtsGen", "flash_get_bit", "flash_set_bit")   # run from the ROM over a flash dump
 REGS = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5,
         UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
         UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC]
@@ -140,8 +159,12 @@ class Task:
 
 
 class Emu:
-    def __init__(self, quiet_mem=False, trace=False, image=IMAGE, rom=ROM_FILE, kernel=None, stack=None):
+    def __init__(self, quiet_mem=False, trace=False, image=IMAGE, rom=ROM_FILE, kernel=None, stack=None, flash=None):
+        """flash: a whole-flash dump to start from (see flash_load); default firmware/flash_r09.bin for an R09 image, if there."""
         self.quiet_mem = quiet_mem
+        app = Path(image).read_bytes()
+        self.rt09, app = app[0x30:0x34] == b"RT09", app[OTA_HDR:]     # the wrapper's hardware string: RY02_V3.0 or RT09_V3.1
+        self.flash_file = flash or (FLASH_R09 if self.rt09 and FLASH_R09.exists() else None)
         self.rom = Path(rom).read_bytes() if rom and Path(rom).exists() else None
         self.kernel = kernel or KERNEL
         assert self.kernel in ("model", "real"), self.kernel
@@ -150,7 +173,7 @@ class Emu:
         self.real = self.kernel == "real"
         self.stack = stack or (STACK if self.real else "model")
         assert self.stack in ("model", "real"), self.stack
-        if self.stack == "real" and not (self.real and FLASH_FILE and FLASH_FILE.exists()):
+        if self.stack == "real" and not (self.real and (self.flash_file or FLASH_FILE and FLASH_FILE.exists())):
             raise RuntimeError("the real upper stack needs the real kernel and the ring's flash dump firmware/flash_ring.bin")
         self.upper = self.stack == "real"
         self.trace = [] if trace else None
@@ -190,19 +213,21 @@ class Emu:
         uc.mem_map(BUF_RAM, 0x10000)
         uc.mem_map(0x800000, 0x80000)
         uc.mem_write(0x800000, b"\xff" * 0x80000)
-        app = Path(image).read_bytes()
-        self.rt09, app = app[0x30:0x34] == b"RT09", app[OTA_HDR:]     # the wrapper's hardware string: RY02_V3.0 or RT09_V3.1
         self.app_base = struct.unpack_from("<I", app, 0x28)[0]     # the header's image_base: RY02 0x824000, RT09 0x826000
         self.ota_tmp, self.ota_tmp_size = (OTA_TMP_RT09, OTA_TMP_SIZE_RT09) if self.rt09 else (OTA_TMP, OTA_TMP_SIZE)
         uc.mem_write(self.app_base, app)
-        if self.upper:      # only the image table and the upper stack image are taken from the dump (no logs, no FTL)
+        if self.upper and not self.flash_file:      # only the image table and the upper stack image are taken from the RY02's dump (no logs, no FTL)
             flash = FLASH_FILE.read_bytes()
             for a, n in STACK_SPANS: uc.mem_write(a, flash[a - 0x800000:a - 0x800000 + n])
             if PATCH_RAM.exists(): uc.mem_write(0x803000, flash[0x3000:0xD000])    # the patch's plain flash part
         # Factory config block the firmware expects (signature, length, one item: Bluetooth address at offset 6).
         # Without it the firmware rewrites the block and resets on every boot. The address value is made up.
         mac_item = struct.pack("<HB", 6, 6) + bytes.fromhex("112233445566") + bytes([0xFF]) * 6
+        if self.rt09: mac_item += struct.pack("<HB8I", 0x280, 32, *LAYOUT_RT09) + bytes([0xFF]) * 32    # and the flash layout, as a ring's block has it
         uc.mem_write(0x801400, struct.pack("<IH", 0x8721BEE2, len(mac_item)) + mac_item)
+        self.ftl_rom, self.layout = False, None
+        if self.flash_file: self.flash_load(app)
+        elif self.rt09: self.layout = self.flash_layout()
         uc.mem_map(0x40000000, 0x100000)
         uc.mem_map(0xE0000000, 0x100000)
         if self.real:       # a hook per stop address: the kernel's ROM code runs at full speed in between
@@ -225,7 +250,7 @@ class Emu:
         self.sizes, self.handles = {}, 0x30000000
         self.queues, self.sems, self.timers = {}, {}, {}
         self.ftl, self.aon = {}, {}
-        if self.rt09:   # factory calibration record (FTL 0, byte 0 = 4): without its spans every 69 answers 02 and the
+        if self.rt09 and not self.ftl_rom:   # factory calibration record (FTL 0, byte 0 = 4): without its spans every 69 answers 02 and the
             rec = bytearray(0xE4)   # ring never reads as taken off.  Values made up: proximity 4 in the air, 24 worn.
             struct.pack_into("<B61x3H4x3I", rec, 0, 4, 0, 50, 50, 4, 24, 20)
             self.ftl.update(enumerate(rec))
@@ -236,6 +261,8 @@ class Emu:
         self.lie, self.turning = (0, 0, 1000), 0    # mg while still: where gravity points; turn() changes it and moves until then (ms)
         self.link_at = 0            # real kernel, stand-in Bluetooth stack: writes wait until then (ble_write)
         self.charging = False       # R09 image: True: the charger chip reports power and a charging battery
+        self.charged = False        # R09 image, on the charger: True: the chip reports "charge done" (the image then goes 99 -> 100 %)
+        self.battery_mv = BATTERY_MV    # R09 image: the cell voltage the battery ADC channel reads (3000..4200)
         self.walk_hz = 0            # steps a second in the fake motion; 0: the ring spins on the finger, which no step counter counts
         self.recording = None       # [(x, y, z) in mg, ...]: replayed, looping, instead of the fake motion
         self.click_src, self.last_tap = 0, None     # fake accelerometer's tap detector, see tap()
@@ -256,6 +283,79 @@ class Emu:
         self.exc_reset()
         self.rom_ram_init()
 
+    def otp_bytes(self, off, default):
+        """Bytes of the ROM's config struct ("OTP", RAM 0x200164) from offset off: the ROM's default with the items of the
+        flash config block (0x801400: signature, u16 length, then u16 offset, u8 n, n data bytes, n mask bytes) laid over."""
+        out, (sig, n) = bytearray(default), struct.unpack("<IH", self.uc.mem_read(0x801400, 6))
+        blk, i = bytes(self.uc.mem_read(0x801406, n if sig == 0x8721BEE2 and n <= 0xBFA else 0)), 0
+        while i + 3 <= len(blk):
+            at, k = struct.unpack_from("<HB", blk, i)
+            for j in range(k):
+                if 0 <= at + j - off < len(out) and i + 3 + k + j < len(blk):
+                    out[at + j - off] = out[at + j - off] & ~blk[i + 3 + k + j] | blk[i + 3 + j] & blk[i + 3 + k + j]
+            i += 3 + 2 * k
+        return bytes(out)
+
+    def flash_layout(self): return struct.unpack("<16I", self.otp_bytes(0x280, struct.pack("<16I", *LAYOUT_ROM)))
+
+    def flash_load(self, app):
+        """Start from a whole-flash dump: everything outside the app slot is the dump's (config block, image table, ROM
+        patch, upper stack, saved settings, history areas, an update left in the temp area); the app slot is the image
+        under test.  The layout comes from the dump's config block over the ROM's defaults.  With the ROM, the ROM's own
+        FTL code then runs over the dump's FTL area (ftl_start), so the image loads the settings and calibration the
+        ring saved.  Without the ROM the FTL area is ignored: saved settings start empty, the factory record is made up.
+        shortcut: the ROM patch in the dump does not run (its RAM part is encrypted in flash), so nothing it hooks changes."""
+        data = Path(self.flash_file).read_bytes()
+        if len(data) != 0x80000: raise RuntimeError(f"{self.flash_file}: a flash dump is 0x80000 bytes (0x800000..0x880000), this is {len(data):#x}")
+        self.uc.mem_write(0x800000, data)
+        self.layout = lay = self.flash_layout()
+        end = lay[4] if self.app_base < lay[4] <= 0x880000 else self.app_base + len(app)     # the slot ends where the FTL starts
+        self.uc.mem_write(self.app_base, b"\xff" * (end - self.app_base))
+        self.uc.mem_write(self.app_base, app)
+        if lay[6]: self.ota_tmp, self.ota_tmp_size = lay[6], lay[7]
+        self.ftl_rom = bool(self.rom)
+        if self.ftl_rom: self.stops -= {self.sym(n) for n in FTL_ROM} | {0x7A92, 0x79BE}     # and the stack's ftl_*_intern entries
+
+    def ftl_start(self):
+        """The ROM's ftl_init (0x7C44) on the layout's FTL area.  On a ring the image's start code calls it (R09 image:
+        after flash_get_bank_addr(7), and again here in a dump run); this call makes the area usable before that.  From
+        the ROM's config it needs the mapping-table entry size (OTP 0x236), its flags, the app's offset and the logical
+        size (0x260..0x270).
+        shortcut: the mapping table (state 0x201214 + 0x10) is the emulator's memory, not the chip heap, and under the
+        modelled kernel the mutex (+ 0xC) is a made-up handle, so this runs before the app has set the heap up; take
+        both from the ROM heap when heap use to the byte matters in a dump run."""
+        src, dst, _ = ROM_DATA
+        for off, n in ((0x236, 2), (0x260, 16)):
+            self.preset(0x200164 + off, self.otp_bytes(off, self.rom[src + 0x200164 + off - dst:][:n]))
+        size = self.r32(0x2003D0) // 4 * (self.uc.mem_read(0x20039B, 1)[0] & 7) * 4 // 8
+        self.preset(0x201224, struct.pack("<I", self.alloc(size + 8)))
+        if not self.real: self.preset(0x201220, struct.pack("<I", self.handle()))
+        self.ftl_call("ftl_init", self.layout[4], self.layout[5] >> 12)
+
+    def ftl_call(self, name, *args):
+        self.ev = lambda *a, **k: None          # not shown: its flash reads, a line a word
+        try: return self.call(self.sym(name), *args)
+        finally: del self.ev
+
+    def save_flash(self, path):
+        """Write the whole flash (0x800000..0x880000) to a file an Emu(flash=path) starts from: app image, history areas,
+        an update left in the temp area, and the saved settings.  Settings: in a dump run with the ROM they are in the
+        FTL area already.  Otherwise they live in a Python dict; with the ROM its ftl_save writes them into the layout's
+        FTL area for the file (RAM and time are put back after).  Without the ROM the file has no settings."""
+        if self.rom and not self.ftl_rom and self.layout:
+            keep = [(a, bytes(self.uc.mem_read(a, n))) for a, n in ((0x200000, 0x40000), (BUF_RAM, 0x10000))]
+            state = self.stops, self.cyc, self.heap, self.app_ram
+            self.stops, self.app_ram = self.stops - {self.sym(n) for n in FTL_ROM}, set(self.app_ram)
+            self.uc.mem_write(self.layout[4], b"\xff" * self.layout[5])
+            self.ftl_start()
+            buf = self.alloc(4)
+            for off in sorted({o & ~3 for o in self.ftl}):
+                self.uc.mem_write(buf, bytes(self.ftl.get(off + i, 0xFF) for i in range(4)))
+                assert self.ftl_call("ftl_save", buf, off, 4) == 0, f"ROM ftl_save refused offset {off:#x}"
+            for a, b in keep: self.uc.mem_write(a, b)
+            self.stops, self.cyc, self.heap, self.app_ram = state
+        Path(path).write_bytes(bytes(self.uc.mem_read(0x800000, 0x80000)))
+
     def rom_ram_init(self):
         """What the real ROM leaves in its own RAM before it starts the app."""
         if self.real:       # the reset handler's own steps (0x8D52, 0x8D74): .data, .bss, RAM vector table
@@ -275,11 +375,12 @@ class Emu:
             self.uc.mem_write(0x200384, struct.pack("<2I", 0x7000, 0x7400))
             self.call(0x12B2D)
             self.call(0x12B55)
-            if self.upper and PATCH_RAM.exists():     # as ROM 0x4B60(0x2792) does: load part in place, blx header.exe_base
+            if self.upper and PATCH_RAM.exists() and not self.rt09:     # the RY02's patch; as ROM 0x4B60(0x2792) does: load part in place, blx header.exe_base
                 self.uc.mem_write(0x203800, PATCH_RAM.read_bytes())     # shortcut: never run (no dump yet); unverified
                 self.call(0x203801)
             self.call(self.sym("os_init"))
             self.call(self.sym("os_timer_init"))
+            if self.ftl_rom: self.ftl_start()
             return
         self.preset(0x20000C, struct.pack("<I", self.hardfault_vec))    # the ROM's vector table copy: its HardFault handler
         if not self.rom: return
@@ -292,6 +393,7 @@ class Emu:
         self.preset(0x2000F4, struct.pack("<I", HDR_SIZE))      # image header size (the dump's .data has 0x400): check_image_chksum
         self.call(0x12B2D)                  # boot: reset reason from the magic at 0x203154 and AON register 0x15
         self.call(0x12B55)                  # boot: magic and reason 1 back in place for the next reset
+        if self.ftl_rom: self.ftl_start()
 
     def reset(self, mode=None):
         """Chip reset: the ROM's RAM, peripherals and tasks are lost; flash, saved settings and the sensors' state stay.
@@ -542,15 +644,26 @@ class Emu:
 
     def i2c(self, name, off, w, value):
         st = self.busstate(name)
-        regs = st["devs"].setdefault(st["tar"], {})
+        if self.rt09 and st["tar"] not in I2C_RT09:     # nothing at this address: the byte is not acknowledged
+            if w and off == 0x04: st["tar"] = value & 0x3FF; return 0
+            if w and off == 0x10:
+                if not st.get("abort"): self.ev(f"{name} dev {st['tar']:#04x}: no acknowledge", "bus", bus=name, dev=st["tar"])
+                st["abort"] = 1                         # IC_TX_ABRT_SOURCE bit 0, 7-bit address not acknowledged
+                return 0
+            if off == 0x80: return st.get("abort", 0)   # the image's read (0x83941E) returns 6 on it
+            if off == 0x54: st["abort"] = 0; return 0   # IC_CLR_TX_ABRT
+            regs = {}
+        else: regs = st["devs"].setdefault(st["tar"], {})
+        if self.rt09 and st["tar"] == MP2662 and not regs: regs.update(enumerate(MP2662_REGS))
         if w:
             if off == 0x04: st["tar"] = value & 0x3FF; return 0
             if off != 0x10: return None
             self.pending = name
             if value & 0x100:                           # read command
                 v = regs.get(st["ptr"], 0) | ID_BITS.get((st["tar"], st["ptr"]), 0)
-                # R09 image, charger chip status: bit 1 power present (0x8291B8), bits 3-4 charge state, 2 made up (0x829270 takes any non-zero as charging)
-                if (st["tar"], st["ptr"]) == (0x07, 0x08) and self.rt09 and self.charging: v |= 0x12
+                # R09 image, MP2662 status: revision; on the charger power good (the image: 0x8291B8) and charging or done (0x829270, 0x8294A4)
+                if (st["tar"], st["ptr"]) == (MP2662, 0x08) and self.rt09:
+                    v = 0x40 | (0x02 | (0x18 if self.charged else 0x10) if self.charging else 0)
                 if st["tar"] == ACCEL: v = self.accel_read(st, v)
                 if st["tar"] == PPG: v = self.ppg_read(st, v)
                 if st["tar"] == VC30 and self.rt09: v = self.vc30_read(st, v)
@@ -559,7 +672,9 @@ class Emu:
                 b = value & 0xFF
                 if st["tx"]:
                     if st["tar"] == VC30 and st["ptr"] == 0x7B and self.rt09: self.vc30_work(regs, b)
-                    regs[st["ptr"]] = b; st["ptr"] += 1
+                    if st["tar"] == MP2662 and self.rt09: self.mp2662_write(regs, st["ptr"], b)
+                    else: regs[st["ptr"]] = b
+                    st["ptr"] += 1
                 else: st["ptr"] = b                     # first byte of a transfer selects the register
                 st["tx"].append(b)
             if value & 0x200: self.flush()              # stop condition
@@ -569,6 +684,17 @@ class Emu:
         if off == 0x34: return 0x10 | (0x4 if st["rx"] else 0)
         if off == 0x78: return len(st["rx"])
         return {0x74: 0, 0x80: 0}.get(off)
+
+    def mp2662_write(self, regs, reg, b):
+        """Register write as the datasheet has it: 08 and the fault bits of 09 are read-only, 02 bit 7 puts every register
+        back to its reset value and clears itself, 02 bit 6 (watchdog kick) clears itself.  0A: the datasheet calls it not
+        accessible, yet the image sets its bit 2 at boot (0x829182) and reads e4 back on a real part or not; stored here.
+        shortcut: the chip's I2C watchdog (40 s at reset, then the registers reset) is not timed; the image turns it off
+        201 ms after boot (05 = 1a).  Time it if an image ever leaves it on."""
+        if reg == 0x02 and b & 0x80: return regs.update(enumerate(MP2662_REGS))
+        if reg == 0x02: b &= ~0x40
+        if reg == 0x09: b = b & 0xC0 | regs[9] & 0x3F
+        if reg != 0x08 and reg < len(MP2662_REGS): regs[reg] = b
 
     def accel_read(self, st, v):
         """Fake motion: 1 g of gravity turning around the ring's axis, as if the ring spins on a finger (or lying still)."""
@@ -698,7 +824,8 @@ class Emu:
         if w: return None
         if off == 0x0C: return self.r32(0x4001000C) | 0x1F0000     # every "conversion done" flag is always set
         if 0x30 <= off < 0x50:
-            raw = ADC_RAW_RT09 if self.rt09 else ADC_RAW
+            # R09 image: the inverse of its own conversion (0x828896, no calibration: mV = (raw * 0.2511 - 32.7247) * 4.845161)
+            raw = round((self.battery_mv / 4.845161 + 32.7247) / 0.2511) if self.rt09 else ADC_RAW
             self.ev(f"ADC sample read -> {raw:#x}", "adc")
             return raw
         return None
@@ -1227,37 +1354,48 @@ class Emu:
 
     # ---- flash and settings storage
     def rom_flash_read_locked(self):
-        self.uc.mem_write(self.arg(2), bytes(self.uc.mem_read(self.arg(0), self.arg(1))))
+        self.uc.mem_write(self.arg(2), bytes(self.uc.mem_read(self.arg(0) & ~FLASH_ALIAS, self.arg(1))))
         return 1
     rom_flash_split_read_locked = rom_flash_read_locked
 
     def rom_flash_auto_read_locked(self):
-        self.w32(self.arg(1), self.r32(self.arg(0)))
+        self.w32(self.arg(1), self.r32(self.arg(0) & ~FLASH_ALIAS))
         return 1
 
     def rom_flash_write_locked(self):
-        a, n = self.arg(0), self.arg(1)
+        a, n = self.arg(0) & ~FLASH_ALIAS, self.arg(1)
         old, new = self.uc.mem_read(a, n), self.uc.mem_read(self.arg(2), n)
         self.uc.mem_write(a, bytes(x & y for x, y in zip(old, new)))    # flash can only clear bits
         if self.real: self.busy(FLASH_PAGE_MS * -(-n // 256))
         return 1
 
     def rom_flash_auto_write_locked(self):
-        self.w32(self.arg(0), self.r32(self.arg(0)) & self.arg(1))
+        a = self.arg(0) & ~FLASH_ALIAS
+        self.w32(a, self.r32(a) & self.arg(1))
         return 1
 
     def rom_flash_erase_locked(self):
-        self.uc.mem_write(self.arg(1) & ~0xFFF, b"\xff" * 0x1000)
+        self.uc.mem_write(self.arg(1) & ~FLASH_ALIAS & ~0xFFF, b"\xff" * 0x1000)
         if self.real:
-            self.ev(f"flash erase {self.arg(1) & ~0xFFF:#x}: interrupts off for {self.flash_erase_ms} ms", "flash")
+            self.ev(f"flash erase {self.arg(1) & ~FLASH_ALIAS & ~0xFFF:#x}: interrupts off for {self.flash_erase_ms} ms", "flash")
             self.busy(self.flash_erase_ms)
         return 1
     flash_erase_ms = FLASH_ERASE_MS
     def rom_WDG_Restart(self): self.wdg_kick = self.now
 
-    def rom_flash_get_bank_addr(self): return FLASH_BANKS.get(self.arg(0), (0, 0))[0]
-    def rom_flash_get_bank_size(self): return FLASH_BANKS.get(self.arg(0), (0, 0))[1]
-    def rom_get_header_addr_by_img_id(self): return {0x2793: self.app_base, 0x279A: 0x80E000 * self.upper}.get(self.arg(0), 0)
+    def flash_bank(self, i):
+        """Flash dump: the ROM's answer (0x80B8: a switch over the layout words) without its alias bit, which the flash
+        stand-ins drop anyway.  No dump: the old guess, for both images."""
+        if not self.flash_file: return FLASH_BANKS.get(self.arg(0), (0, 0))[i]
+        w = {2: 0, 3: 2, 4: 6, 5: 8, 6: 10, 7: 4}.get(self.arg(0))
+        return 0 if w is None else self.layout[w + i]
+    def rom_flash_get_bank_addr(self): return self.flash_bank(0)
+    def rom_flash_get_bank_size(self): return self.flash_bank(1)
+    def rom_get_header_addr_by_img_id(self):
+        stack = 0x80E000 * self.upper       # the RY02's; in a flash dump, wherever an image header with that id starts a 4 KB block
+        if self.upper and self.flash_file:  # shortcut: not the ROM's walk of the image table at 0x802000; run ROM get_header_addr_by_img_id when an R09 dump shows the table
+            stack = next((a for a in range(0x803000, 0x880000, 0x1000) if self.uc.mem_read(a + 4, 2) == b"\x9a\x27"), 0)
+        return {0x2793: self.app_base, 0x279A: stack}.get(self.arg(0), 0)
     def rom_get_active_ota_bank_addr(self): return FLASH_BANKS[1][0]
     def rom_get_temp_ota_bank_addr_by_img_id(self): return self.ota_tmp
     def rom_get_temp_ota_bank_size_by_img_id(self): return self.ota_tmp_size
@@ -1582,12 +1720,16 @@ def main():
     ap.add_argument("--off-finger", action="store_true", help="R09 image: the optical chip's proximity channel sees no finger")
     ap.add_argument("--walk", type=float, default=0, metavar="HZ", help="the fake motion is a walk of HZ steps a second (step counters count it), not a spin")
     ap.add_argument("--charging", action="store_true", help="R09 image: on the charger from boot")
+    ap.add_argument("--charged", action="store_true", help="R09 image, with --charging: the charger chip reports charge done")
+    ap.add_argument("--battery", type=int, default=BATTERY_MV, metavar="MV", help="R09 image: cell voltage at the battery ADC channel, 3000..4200")
+    ap.add_argument("--flash", metavar="FILE", help="start from this whole-flash dump (default for an R09 image: firmware/flash_r09.bin, if there)")
+    ap.add_argument("--save-flash", metavar="FILE", help="write the whole flash to FILE at the end, for a later --flash")
     ap.add_argument("--ota", metavar="MS:FILE", help="have the phone install an update file over Bluetooth")
     ap.add_argument("--cmd", action="append", default=[], metavar="MS:HEX", help="send a Colmi command, e.g. 2000:03 (padded and checksummed to 16 bytes); 2000:v2:bc2501003e8102 sends raw bytes to the second service")
     a = ap.parse_args()
     globals()["PULSE_BPM"] = a.bpm
-    e = Emu(a.quiet_mem, trace=bool(a.trace), image=a.image)
-    e.skin_c, e.on_finger, e.walk_hz, e.charging = a.skin, not a.off_finger, a.walk, a.charging
+    e = Emu(a.quiet_mem, trace=bool(a.trace), image=a.image, flash=a.flash)
+    e.skin_c, e.on_finger, e.walk_hz, e.charging, e.charged, e.battery_mv = a.skin, not a.off_finger, a.walk, a.charging, a.charged, a.battery
     for i, spec in enumerate(a.pin):
         ms, pin = map(int, spec.split(":"))
         e.hw[f"pin{i}"] = {"at": ms, "interval": None, "fire": lambda pin=pin: e.raise_pin(pin)}
@@ -1600,6 +1742,7 @@ def main():
     e.boot()
     e.run(a.ms)
     e.ev("stopped")
+    if a.save_flash: e.save_flash(a.save_flash)
     if a.trace:     # a script, not JSON, so viewer.html can load it from disk without a web server
         Path(a.trace).write_text("window.TRACE = " + json.dumps({"args": sys.argv[1:], "events": e.trace}) + ";", encoding="utf-8")
     print("\ncall and register counts:")
