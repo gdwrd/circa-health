@@ -50,8 +50,11 @@ class FirmwareFile(val bytes: ByteArray) {
     val version: String = if (bytes.size >= WRAP) text(0x10) else ""
     val hardware: String = if (bytes.size >= WRAP) text(0x30) else ""
 
-    /** True when the image is already marked ready, which only a modified file is (vendor files leave that to the ring). */
-    val modified: Boolean = problem == null && le16(WRAP + 2) and 0x80 == 0
+    /** True when the image is already marked ready (our builds up to ca0008): the ring installs it without its integrity check. */
+    val unchecked: Boolean = problem == null && le16(WRAP + 2) and 0x80 == 0
+
+    /** Ours, not the vendor's: marked ready, or tagged _ca<nnnn> (from ca0009 the flag is the vendor's and the header's digest is true). */
+    val modified: Boolean = unchecked || problem == null && Regex("_ca\\d{4}$").containsMatchIn(version)
 
     private companion object { const val WRAP = 0x50; const val HEADER = 0x400 }
 }

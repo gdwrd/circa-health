@@ -784,6 +784,64 @@ def test_bluetooth_update_restores_stock_firmware(tmp_path):
     assert after and not any(n[1] == 5 for n in after), after   # the stream runs, but at the stock 1-a-second rate
 
 
+def ry02_updates(images):
+    """A ring on the stock RY02 firmware; the phone sends each image 14 s apart from 3 s and asks the version (93) 11 s
+    after each.  Returns the emulator, every value the staged image's ctrl_flag took (read every 50 ms), the times the
+    ROM's own check_image_chksum was entered, and the version answers."""
+    e = ringemu.Emu(quiet_mem=True, trace=True)
+    flags, rom_checks = [], []
+    def probe():
+        v = struct.unpack("<H", e.uc.mem_read(ringemu.OTA_TMP + 2, 2))[0]
+        if flags[-1:] != [v]: flags.append(v)
+    e.hw["probe"] = {"at": 2900, "interval": 50, "fire": probe, "keep": True}
+    check = e.sym("check_image_chksum")
+    e.uc.hook_add(ringemu.UC_HOOK_CODE, lambda *a: rom_checks.append(e.now), begin=check, end=check)
+    for i, image in enumerate(images):
+        t = 3000 + 14000 * i
+        if i == 0: e.ota_start(t, image)
+        else: e.hw[f"again{i}"] = {"at": t - 500, "interval": None, "fire": lambda t=t, image=image: e.ota_start(t, image)}
+        e.command(t + 11000, bytes([0x93]))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(3000 + 14000 * len(images))
+    assert e.ota["state"] == 5 and not any(ev["text"].startswith("CRASH") for ev in e.trace)
+    return e, flags, rom_checks, [bytes(n[1:15]) for n in e.notified if n[0] == 0x93 and any(n[1:15])]
+
+
+def test_bluetooth_update_installs_the_built_image_the_vendors_way():
+    # ca0009 (R09-18): ctrl_flag as stock and a recomputed digest.  Each update: staged "not ready" (0x0981), the ROM's
+    # check passes, the running firmware marks it ready (0x0901), the reset copies it (0x0801: used).  Stock installs
+    # it, it installs itself, and stock again.  The check is the ROM's code (its Python copy without the dump); the
+    # copy is the emulator's model of the ROM's boot step (Emu.rom_boot_copy).
+    import patch_fw
+    stock = ringemu.IMAGE.read_bytes()
+    built = patch_fw.patch(stock)
+    assert built == patch_fw.patch(stock) and struct.unpack_from("<H", built, ringemu.OTA_HDR + 2)[0] == 0x0981
+    assert built[ringemu.OTA_HDR + 0x174:ringemu.OTA_HDR + 0x194] != stock[ringemu.OTA_HDR + 0x174:ringemu.OTA_HDR + 0x194]
+    e, flags, rom_checks, versions = ry02_updates([built, built, stock])
+    assert e.resets == 4 and flags == [0xFFFF] + [0x0981, 0x0901, 0x0801] * 3
+    python_checks = [ev["text"].split()[-1] for ev in e.trace if "ROM integrity check" in ev["text"]]
+    assert (len(rom_checks), python_checks) == ((3, []) if e.rom else (0, ["pass"] * 3))
+    assert versions == [b"3.00.33_ca0009", b"3.00.33_ca0009", b"3.00.33_250117"]
+    app = bytes(e.uc.mem_read(ringemu.APP_BASE, len(stock) - ringemu.OTA_HDR))
+    assert app[2:4] == b"\x01\x09" and app[:2] + app[4:] == stock[ringemu.OTA_HDR:ringemu.OTA_HDR + 2] + stock[ringemu.OTA_HDR + 4:]
+
+
+def test_damaged_built_image_is_not_installed():
+    # The safety net ca0009 relies on: one changed payload bit, the check fails, nothing marks the image ready, the
+    # reset leaves stock in place.
+    import patch_fw
+    stock = ringemu.IMAGE.read_bytes()
+    image = bytearray(patch_fw.patch(stock))
+    image[0x10000] ^= 1
+    struct.pack_into("<I", image, 0x0C, sum(image[ringemu.OTA_HDR:]) & 0xFFFFFFFF)
+    e, flags, rom_checks, versions = ry02_updates([bytes(image)])
+    assert e.resets == 2 and flags == [0xFFFF, 0x0981] and versions == [b"3.00.33_250117"]
+    assert [ev["text"].split()[-1] for ev in e.trace if "ROM integrity check" in ev["text"]] == ([] if e.rom else ["FAIL"])
+    assert len(rom_checks) == bool(e.rom)
+    assert bytes(e.uc.mem_read(ringemu.APP_BASE + 4, len(stock) - ringemu.OTA_HDR - 4)) == stock[ringemu.OTA_HDR + 4:]
+
+
 def heap(e):
     """(data free, data lowest-ever free, data total) from the ROM's heap words."""
     w = struct.unpack("<6I", e.uc.mem_read(ringemu.HEAP_WORDS, 24))

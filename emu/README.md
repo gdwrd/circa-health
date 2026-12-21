@@ -69,7 +69,8 @@ ring's; same mask ROM by UUID). The ROM patch can hook every ROM step below (RAM
 Never checked by the ring: the wrapper's version text, its two lengths and its sum32, and the file CRC16 and sum the
 phone sends in the start packet (junk in each installed). `ctrl_flag` is outside the hash. So a changed image with
 `0x0981` is staged, fails the check and is dropped at the reset; with `0x0901` it is copied and started with no
-integrity check at all (the RY02 ring did exactly this). Unknown for the R09: the ROM's temp bank answer, the image
+integrity check at all (the RY02 ring did exactly this with our builds up to `ca0008`; from `ca0009` the digest is
+recomputed and the flag stays `0x0981`, as in the R09 builds). Unknown for the R09: the ROM's temp bank answer, the image
 table (how large an app it accepts), its ROM patch.
 
 Its optical chip (Vcare VC30Fx at I2C `0x33`, `R09-optical.md`) is modelled for heart rate and skin temperature. What it

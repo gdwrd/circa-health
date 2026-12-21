@@ -102,10 +102,10 @@ class RingLabTest {
     }
 
     /** A minimal well-formed update file: wrapper, Realtek header with [flags], [payload] bytes of code. */
-    private fun image(flags: Int, payload: Int = 64): ByteArray {
+    private fun image(flags: Int, payload: Int = 64, tag: String = "250117"): ByteArray {
         val b = ByteArray(0x50 + 0x400 + payload) { (it * 7).toByte() }
         fun le(o: Int, v: Long, n: Int) { for (i in 0 until n) b[o + i] = (v shr (8 * i)).toByte() }
-        "RY02_3.00.33_250117".toByteArray().copyInto(b, 0x10); b.fill(0, 0x10 + 19, 0x30)
+        "RY02_3.00.33_$tag".toByteArray().copyInto(b, 0x10); b.fill(0, 0x10 + 19, 0x30)
         "RY02_V3.0".toByteArray().copyInto(b, 0x30); b.fill(0, 0x30 + 9, 0x50)
         le(0x52, flags.toLong(), 2); le(0x54, 0x2793, 2); le(0x58, payload.toLong(), 4)
         le(4, (b.size - 0x50).toLong(), 4); le(8, (b.size - 0x50).toLong(), 4)
@@ -117,6 +117,7 @@ class RingLabTest {
         val fw = FirmwareFile(java.io.File("src/main/assets/RY02_3.00.33_fullaccel.bin").readBytes())
         assertNull(fw.problem)
         assertTrue(fw.modified)
+        assertFalse(fw.unchecked) // from ca0009: flag as the vendor's, the ring's own check decides
         assertTrue(fw.version, Regex("RY02_3\\.00\\.33_ca\\d{4}").matches(fw.version)) // our build; the part before the last _ must match the ring's
         assertEquals("RY02_V3.0", fw.hardware)
     }
@@ -135,7 +136,9 @@ class RingLabTest {
         assertEquals("RY02_3.00.33_250117", vendor.version)
         assertEquals("RY02_V3.0", vendor.hardware)
         assertFalse(vendor.modified)
-        assertTrue(FirmwareFile(image(0x0901)).modified)
+        assertFalse(vendor.unchecked)
+        FirmwareFile(image(0x0901)).let { assertTrue(it.modified); assertTrue(it.unchecked) } // our builds up to ca0008
+        FirmwareFile(image(0x0981, tag = "ca0009")).let { assertNull(it.problem); assertTrue(it.modified); assertFalse(it.unchecked) }
 
         val damaged = image(0x0981).also { it[0x460] = (it[0x460] + 1).toByte() }
         assertNotNull(FirmwareFile(damaged).problem)

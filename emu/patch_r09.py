@@ -20,7 +20,7 @@ Usage: python patch_r09.py [stock.bin] [patched.bin]      (needs: pip install ke
 import hashlib, struct, sys
 from pathlib import Path
 
-from patch_fw import DEBUG_CMD, HDR, WRAP, asm
+from patch_fw import DEBUG_CMD, DIGEST, HDR, WRAP, asm, digest
 
 HERE = Path(__file__).parent
 STOCK_SHA256 = "5e85bb1a2fc0c4d2f25dd7ef8927bf00b17d15c78b60851f0183fe0aa4d71d2e"     # every address below is for this exact build
@@ -31,7 +31,6 @@ UNKNOWN_SUB = 0x8280A2                  # a1 handler 0x828060: sub-type 0, 9.. a
 UNKNOWN_CODE = bytes.fromhex("7e70be70")    # strb r6, [r7, #1] ; strb r6, [r7, #2]: mode byte and the a1 07 flag off
 REPLY = 0x8280AE                        # the handler's tail: checksum the 16-byte reply at sp, queue it, return
 REPLY_CODE = bytes.fromhex("0f216846")  # movs r1, #0xf ; mov r0, sp
-DIGEST = 0x174                          # header offset of the SHA-256 the ROM's check_image_chksum (0x8A5C) compares
 MAX_FILE = 0x24050                      # the stock update handler's length limit: the staged image ends at 0x872000
 
 # Called from the fall-through: r5 = the request, r6 = 0, r7 = 0x209CA4, r1 = 0xFF, sp = the zeroed reply, the handler's
@@ -56,13 +55,6 @@ reply:
     ldr   r3, =0x{REPLY | 1:x}
     bx    r3
 """
-
-
-def digest(img: bytes) -> bytes:
-    """The ROM's SHA-256 over an update file's image: the header without ctrl_flag, the digest and 0x2F0..0x3F0, then the payload."""
-    h = img[WRAP:]
-    assert struct.unpack_from("<HI", h, 6) == (0, len(h) - HDR), "crc16 set or payload length wrong"
-    return hashlib.sha256(h[0xC:DIGEST] + h[DIGEST + 32:0x2F0] + h[0x3F0:]).digest()
 
 
 def patch(stock: bytes) -> bytes:

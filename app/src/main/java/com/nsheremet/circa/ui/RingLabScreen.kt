@@ -310,7 +310,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         title = { Text("Install ${f.version}?") },
         text = {
             Text(
-                (if (f.modified) "This is a modified image: the ring will not check it before installing. " else "") +
+                (if (f.unchecked) "This is a modified image: the ring will not check it before installing. " else if (f.modified) "This is a modified image. " else "") +
                     "If the new firmware does not start, the ring cannot be repaired over Bluetooth. " +
                     "The ring must be ${f.hardware}, on its charger, and stay next to the phone.",
             )

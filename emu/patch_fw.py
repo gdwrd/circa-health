@@ -113,6 +113,7 @@ HERE = Path(__file__).parent
 STOCK_SHA256 = "3eaad32f25a1734b"       # first 16 hex digits; every address below is for this exact build
 WRAP, HDR = 0x50, 0x400                 # Colmi update wrapper, then Realtek's 1 KB image header
 BASE = 0x824000                         # address of the image header in flash
+DIGEST = 0x174                          # header offset of the SHA-256 the ROM's check_image_chksum (0x8A5C) compares
 HOOK = 0x82DE32                         # last two instructions of the batch-read function (its epilogue)
 EPILOGUE = bytes.fromhex("73b0f0bd")    # add sp, #0x1cc ; pop {r4-r7, pc}
 RAW_MODE = 0x2098B0                     # 0 = raw stream off; a1 04 sets it to 4, a1 07 to MOTION_ONLY
@@ -127,7 +128,7 @@ START_SAMPLING = 0x20BA3F               # flag the motion interrupt sets; the ne
 READ_TICK = 0x82E63C                    # gsensor_read_timer_id callback; the motion interrupt calls it directly
 MOTION_ONLY = 0x10
 TAP_T, TAP_Q, TAP_LO, TAP_HI, TAP_RUN = 20, 15, 3, 8, 4     # 640 mg, 480 mg; 120..320 ms apart at 25 Hz
-VERSION = 8                             # build number, tag ca0008.  Old scheme (tag circa<n>): 1 = v4.1.0 (FW1); 2, 3 = v4.2.0,
+VERSION = 9                             # build number, tag ca0009.  Old scheme (tag circa<n>): 1 = v4.1.0 (FW1); 2, 3 = v4.2.0,
                                         # v4.2.1 (crash on b.w); 4 = v4.2.2 (chip-detected taps, never fired on the ring); 5 = taps found
                                         # in the samples (v4.2.3, firm taps only); 6 = normal taps (v4.2.4); 7 = motion stream ends when
                                         # the phone leaves (FW11); 8 = numbered samples (FW12); 9 = light samples (FW7a); 10 (circaA) =
@@ -139,7 +140,8 @@ VERSION = 8                             # build number, tag ca0008.  Old scheme 
                                         # bounded stand-in kick in the TIM5 handler, counters in a1 11 (FW16f; never
                                         # flashed); 6 (ca0006) = FW16f removed, the HardFault's word in the latch (FW16g);
                                         # 7 (ca0007) = the PPG batch runs with the scheduler suspended (FW17); 8 (ca0008) =
-                                        # motion log records (FW8b) stored in flash, a1 0d / 0e (FW8c)
+                                        # motion log records (FW8b) stored in flash, a1 0d / 0e (FW8c); 9 (ca0009) = ca0008's code,
+                                        # ctrl_flag left 0x0981 and the header's SHA-256 recomputed: the vendor's update path (R09-18)
 LIGHT_READ = 0x830238                   # optical read helper (reg, buf, len) for I2C 0x44; its epilogue below
 LIGHT_HOOK = 0x830268                   # mov r0, r4 ; pop {r1-r7, pc}: r4 = 0 if read, r6 = len, r7 = buf, [sp] = register,
 LIGHT_EPILOGUE = bytes.fromhex("2046febd")   # [sp + 28] = the helper's return address (only the helper reaches here)
@@ -1639,8 +1641,16 @@ def asm(src: str, addr: int) -> bytes:
     return code
 
 
+def digest(img: bytes) -> bytes:
+    """The ROM's SHA-256 over an update file's image: the header without ctrl_flag, the digest and 0x2F0..0x3F0, then the payload."""
+    h = img[WRAP:]
+    assert struct.unpack_from("<HI", h, 6) == (0, len(h) - HDR), "crc16 set or payload length wrong"
+    return hashlib.sha256(h[0xC:DIGEST] + h[DIGEST + 32:0x2F0] + h[0x3F0:]).digest()
+
+
 def patch(stock: bytes) -> bytes:
     assert hashlib.sha256(stock).hexdigest().startswith(STOCK_SHA256), "not the stock RY02_3.00.33_250117.bin"
+    assert digest(stock) == stock[WRAP + DIGEST:WRAP + DIGEST + 32]     # the routine gives the vendor's own digest
     img = bytearray(stock)
     off = lambda addr: addr - BASE + WRAP
 
@@ -1696,12 +1706,11 @@ def patch(stock: bytes) -> bytes:
     # FW6, FW12, FW7a, FW15b, FW16g: the startup zero-fill runs on over TAP_STATE, SEQ, LIGHT, FAULT_SEL and WEAR; the overlay is copied in over its part afterwards
     struct.pack_into("<I", img, off(BSS_LEN), WEAR + 8 - 0x208654)
     struct.pack_into("<I", img, WRAP + 8, len(img) - WRAP - HDR)        # Realtek header: payload length
-    # Clear the header's "not ready" flag (0x0981 -> 0x0901).  The stock firmware only clears it itself after the
-    # ROM's integrity check passes, and a modified image is expected to fail that check; pre-cleared, the boot ROM
-    # installs the staged image anyway.  Reported to work on RY02 in ATC_RF03_Ring issue 43; not tested on a ring here.
-    flags = struct.unpack_from("<H", img, WRAP + 2)[0]
-    assert flags == 0x0981, hex(flags)
-    struct.pack_into("<H", img, WRAP + 2, flags & ~0x80)
+    # ctrl_flag stays 0x0981 ("not ready") and the header's SHA-256 is recomputed, as patch_r09.py does: the ROM checks the
+    # staged image, the running firmware marks it ready, the reset installs it; a wrong digest leaves the old firmware.
+    # Up to ca0008 the stale stock digest stayed and the flag was pre-cleared (0x0901): installed with the check failed.
+    assert struct.unpack_from("<H", img, WRAP + 2)[0] == 0x0981
+    img[WRAP + DIGEST:WRAP + DIGEST + 32] = digest(img)
     struct.pack_into("<II", img, 4, len(img) - WRAP, len(img) - WRAP)   # wrapper: length, twice
     struct.pack_into("<I", img, 0x0C, sum(img[WRAP:]) & 0xFFFFFFFF)     # wrapper: byte sum of everything after it
     return bytes(img)
@@ -1712,4 +1721,4 @@ if __name__ == "__main__":
     dst = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "firmware" / "RY02_3.00.33_fullaccel.bin"
     out = patch(src.read_bytes())
     dst.write_bytes(out)
-    print(f"wrote {dst} ({len(out)} bytes, {len(out) - len(src.read_bytes())} added)")
+    print(f"wrote {dst} ({len(out)} bytes, {len(out) - len(src.read_bytes())} added, sha256 {hashlib.sha256(out).hexdigest()})")
