@@ -26,6 +26,7 @@ REC_MAGIC = 0x48535243
 FRAME = {1: ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr"), 2: ("mode", "reason", "r2", "r3", "r4", "r5", "r6", "r7")}
 FAULT_SPIN = 0x83FD28           # patch_fw.FAULT_SPIN (ca0006): the fault hook's b ., latched as pc after a HardFault;
                                 # + 2 = its spin for a word of 0 (lr = EXC_RETURN: a latched lr of 0 is lost at boot)
+R09_FAULT_SPIN = 0x847CEC       # patch_r09_full.FAULT_SPIN: the same hook in the R09 images (ca0002 and later)
 SELECTORS = ("stacked pc", "stacked lr", "stacked r0", "stacked r1", "stacked r2", "stacked r3", "stacked r12",
              "stacked xPSR", "frame address (sp at the fault)", "EXC_RETURN", "task (pxCurrentTCB)", "word at stacked pc - 4",
              "word at stacked pc (the faulting instruction)", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11")
@@ -77,9 +78,9 @@ def decode_aon(v: dict) -> str:
     lines = [f"AON 0x15 (reset-reason byte, re-armed to 1 at boot) {v[0x14] >> 8:#04x}"]
     for name, b in (("watchdog latch", 0x1C0), ("AON watchdog latch", 0x1CC)):
         lines.append(f"{name}: pc {word(b) << 1:#010x}  lr {word(b + 4):#010x}  psr {word(b + 8):#010x}")
-    if word(0x1C0) << 1 in (FAULT_SPIN, FAULT_SPIN + 2):
+    if word(0x1C0) << 1 & ~2 in (FAULT_SPIN, R09_FAULT_SPIN):
         lr = word(0x1C4)
-        lines.append(f"HardFault, word <selector name unknown after reset> = {lr:#010x}" if word(0x1C0) << 1 == FAULT_SPIN else
+        lines.append(f"HardFault, word <selector name unknown after reset> = {lr:#010x}" if not word(0x1C0) << 1 & 2 else
                      f"HardFault, word <selector name unknown after reset> = 0x00000000  (second spin; lr = EXC_RETURN {lr:#010x})")
         lines.append("  the selector was lost at the reset: it is the one last set with fault-select (0 = stacked pc if"
                      " none since that boot)" + ("; 0xbadf0000 = the frame was not in RAM" if lr == 0xBADF0000 else "")

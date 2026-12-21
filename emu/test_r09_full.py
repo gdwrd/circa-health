@@ -1,47 +1,55 @@
-"""The second patched R09 image (patch_r09_full.py, tag RT09_3.10.22_ca0002) in the emulator: stock behaviour kept, what
-ca0001 does, the RY02 tests of FW1, FW12, FW4 (auto-off), FW6 and FW16 on it, the install through the stock update and
-the ways back.  Nothing here touches a ring.
+"""The patched R09 images of patch_r09_full.py (tags RT09_3.10.22_ca0002 and _ca0003) in the emulator.  Every test
+that takes `built` runs on both: stock behaviour kept, what ca0001 does, the RY02 tests of FW1, FW12, FW4 (auto-off),
+FW6 and FW16, the install through the stock update and the ways back.  The tests that take `ca3` are the motion log's
+(ca0003 only): the RY02 tests of FW8, what the log does to the rest of the flash, what it does with a log area that is
+not blank, and the log across restarts and updates.  Nothing here touches a ring.
 
 Run: python -m pytest -q -p no:faulthandler test_r09_full.py
 """
-import contextlib, csv, hashlib, inspect, io, struct
+import contextlib, csv, hashlib, inspect, io, random, struct
 
 import pytest
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
 
-import patch_fw, patch_r09_full as full, ringemu, ringprobe
+import cmdmap, patch_fw, patch_r09_full as full, ringemu, ringprobe
 import test_r09_patch as ca1            # the ca0001 tests: their helpers, and the tests themselves run on this image
 import test_ringemu as stock_tests
 
 STOCK = stock_tests.R09
 OLDER = ringemu.HERE / "firmware" / "RT09_3.10.21_251107" / "RT09_3.10.21_251107.bin"   # the build with a real-world rollback record
-CA = ringemu.HERE / "firmware" / "RT09_3.10.22_ca0002.bin"
+IMAGE = {v: ringemu.HERE / "firmware" / ("RT09_3.10.22_ca%04d.bin" % v) for v in full.VERSIONS}
+V, CA, TAG = 2, IMAGE[2], b"ca0002"         # the image under test: set by `built`
+CA2_SHA256 = "b96499c81480361e4a8144dff2be07bd3d02614fb23174ae8fdc85eec418923b"    # as committed before ca0003 existed
 NEW, off, run, a1 = ca1.NEW, ca1.off, ca1.run, ca1.a1
 SAMPLES, ON, OFF = bytes([0xA1, 0x14]), bytes([0xA1, 0x15]), bytes([0xA1, 0x16])
 ACTIVE, READ_TIMER = 0x20BDBD, "os_timer_stop(0x20bd9c"     # sampling-active flag; the g-sensor read timer: stopped = tap-wait
 OVERLAY = (0x20E71C, 0x20E7E4)              # the RAM-code overlay, copied in after the .bss fill
 SITES = {0x83244E: "73b0f0bd", 0x8280A2: "7e70be70", 0x832E76: "00f0c4fa", 0x8269B8: "ecf703dc",    # four calls,
          0x8267C0: "07658200", 0x826730: "905d0000"}                                                # two literals
+LOG_SITE = {0x82731A: "fff74aff"}           # ca0003: qc_app's call of the clock step
 VERSION = bytes([0x93])
 low6 = lambda b: bytes(v & 0xC0 if i % 2 == 0 else v for i, v in enumerate(b))     # FW12 counter bits out
 seq_of = lambda n: (n[3] & 63) | (n[5] & 63) << 6 | (n[7] & 63) << 12
 at = lambda ms, fire: {"at": ms, "interval": None, "fire": fire}
 
 
-@pytest.fixture(scope="module")
-def built():
-    out = full.patch(STOCK.read_bytes())
+@pytest.fixture(scope="module", params=full.VERSIONS)
+def built(request):
+    global V, CA, TAG
+    V, CA, TAG = request.param, IMAGE[request.param], b"ca%04d" % request.param
+    out = full.patch(STOCK.read_bytes(), V)
     CA.write_bytes(out)
     return out
 
 
 def test_build_changes_only_the_hooks_the_tag_the_header_and_the_wrapper(built):
     stock = STOCK.read_bytes()
-    assert full.patch(stock) == built
+    assert full.patch(stock, V) == built and (V != 2 or hashlib.sha256(built).hexdigest() == CA2_SHA256)
+    sites = SITES | LOG_SITE if V == 3 else SITES
     tags = (0x1D, off(0x827EB8), off(0x82D6F4), off(0x82F0E8))
-    assert all(stock[t:t + 6] == b"260420" and built[t:t + 6] == b"ca0002" for t in tags)
-    assert all(stock[off(s):off(s) + 4].hex() == code for s, code in SITES.items())
-    allowed = {i for t in tags for i in range(t, t + 6)} | {i for s in SITES for i in range(off(s), off(s) + 4)}
+    assert all(stock[t:t + 6] == b"260420" and built[t:t + 6] == TAG for t in tags)
+    assert all(stock[off(s):off(s) + 4].hex() == code for s, code in sites.items())
+    allowed = {i for t in tags for i in range(t, t + 6)} | {i for s in sites for i in range(off(s), off(s) + 4)}
     allowed |= set(range(4, 0x10))                                  # wrapper: length twice, sum32
     allowed |= set(range(ca1.WRAP + 8, ca1.WRAP + 12))              # header: payload length
     allowed |= set(range(ca1.WRAP + 0x174, ca1.WRAP + 0x194))       # header: SHA-256
@@ -52,13 +60,16 @@ def test_build_changes_only_the_hooks_the_tag_the_header_and_the_wrapper(built):
     assert hashlib.sha256(body[0xC:0x174] + body[0x194:0x2F0] + body[0x3F0:]).digest() == body[0x174:0x194]
     end = ca1.BASE + len(body)
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
-    for site in list(SITES)[:4]:                                    # each call goes into the appended code
+    for site in sites.keys() - {0x8267C0, 0x826730}:                # each call goes into the appended code
         ins = next(md.disasm(built[off(site):off(site) + 4], site))
         assert ins.mnemonic == "bl" and NEW <= int(ins.op_str[1:], 16) < end, hex(site)
     cb, bss = (struct.unpack_from("<I", built, off(s))[0] for s in (0x8267C0, 0x826730))
     assert cb & 1 and NEW <= cb < end and 0x20898C + bss == full.CRASH == 0x20E7FC            # zero-fill ends where CRASH starts
     assert full.LOG + 88 == 0x20E8A0 <= 0x20EC00
-    assert built[off(full.patch.spin):off(full.patch.spin) + 4] == b"\xfe\xe7" * 2
+    assert built[off(full.FAULT_SPIN):off(full.FAULT_SPIN) + 4] == b"\xfe\xe7" * 2 and full.FAULT_SPIN == ringprobe.R09_FAULT_SPIN
+    if V == 3:                                                      # the code up to the end of the fault hook: ca0002's
+        two = IMAGE[2].read_bytes()                                 # but two call targets and one compare
+        assert sum(built[i] != two[i] for i in range(off(NEW), off(full.FAULT_SPIN) + 4)) <= 9
     assert len(stock) == off(NEW) and 0 < len(built) - len(stock) <= 9876 and len(built) <= 0x24050
 
 
@@ -90,12 +101,15 @@ def reads(built):
     pytest.param(ca1.test_the_roms_own_integrity_check_passes_on_the_built_image_only, marks=stock_tests.needs_rom)])
 def test_ca0001_checks_hold_on_the_built_image(built, reads, tmp_path, monkeypatch, check):
     monkeypatch.setattr(ca1, "CA", CA)
-    have = {"built": built, "reads": reads, "tmp_path": tmp_path}
+    # the dump test reads 0x847000..0x848000 and takes the image to end inside it: ca0003 ends at 0x8483A0
+    dump = check is ca1.test_a_4_kb_dump_arrives_complete_and_in_order
+    assert len(built) <= off(0x848000) or V == 3
+    have = {"built": built[:off(0x848000)] if dump else built, "reads": reads, "tmp_path": tmp_path}
     check(*(have[p] for p in inspect.signature(check).parameters))
 
 
 def test_version_command_shows_the_tag(built):
-    assert run(CA, [(3000, VERSION)], 4000).notified[-1][:15] == b"\x933.10.22_ca0002"
+    assert run(CA, [(3000, VERSION)], 4000).notified[-1][:15] == b"\x933.10.22_" + TAG
 
 
 def test_startup_zeroes_the_patch_ram_and_still_loads_the_overlay(built):
@@ -109,13 +123,14 @@ def test_startup_zeroes_the_patch_ram_and_still_loads_the_overlay(built):
     assert not any(ours.uc.mem_read(full.SEQ, full.CRASH - full.SEQ))                  # (TAP_STATE holds the last sample)
     assert struct.unpack("<4I", ours.uc.mem_read(full.CRASH, 16))[:2] == (patch_fw.BOOT_MAGIC, 1)
     assert not any(ours.uc.mem_read(full.REC, 60))
-    assert bytes(ours.uc.mem_read(full.LOG, 88)) == b"\xee" * 88                       # kept for the motion log: not touched
+    log = bytes(ours.uc.mem_read(full.LOG, 88))                                        # ca0002: not touched; ca0003: zeroed
+    assert log == b"\xee" * 88 if V == 2 else not any(log[16:])                        # at the boot ([0:16]: the last sample's)
 
 
 def test_every_other_sub_type_answers_as_stock(built):
     # Not a1 01 / a1 06: on the R09 they zero the factory calibration.  07 / 08 are the stock R09's own commands, a1 05
     # its own packet (in every raw mode); 0a..0f are not in this image.  While 07 runs (mode byte 0) we send nothing.
-    subs = (0x00, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x17, 0xFE)
+    subs = [s for s in (0x00, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x17, 0xFE) if V == 2 or s not in (0x0D, 0x0E)]
     cmds = [(3000 + 100 * i, bytes([0xA1, s])) for i, s in enumerate(subs)]
     cmds += [(4500, bytes([0xA1, 3])), (5000, bytes.fromhex("a1073412")), (8200, bytes([0xA1, 8])),
              (9000, bytes([0xA1, 4])), (12200, bytes([0xA1, 5])), (13000, bytes([0xA1, 2]))]
@@ -262,7 +277,7 @@ def test_crash_record_survives_the_restart(built):
     assert reset[0] == 3 and w[:3] == (patch_fw.REC_MAGIC, 2, 2)                          # a reset in boot 2
     assert [w[4], w[5]] == [int(x, 16) for x in wdg[16:-1].split(", ")[:2]] and "check ok" in ringprobe.decode(data[3])
     if e.rom: assert [first[2], fault[2], reset[2]] == [stock_reason(), 1, 0xD3]         # reset_reason_get(): the watchdog, then 08
-    assert e.notified[-1][:15] == b"\x933.10.22_ca0002"
+    assert e.notified[-1][:15] == b"\x933.10.22_" + TAG
 
 
 def stock_reason():
@@ -282,11 +297,11 @@ WORDS = {"pc": 0x10001234, "lr": 0x0826ABCD, "sp": 0x215F00 - 32, "exc": 0xFFFFF
 @pytest.mark.parametrize("sel, name", [(0, "pc"), (1, "lr"), (8, "sp"), (9, "exc"), (10, "tcb"), (13, "r4"), (20, "r11"),
                                        (7, "xpsr"), (12, "dead"), (12, "ldr"), (11, "before"), (99, "pc"), (0, "bad"),
                                        (8, 0x23F000 - 32), (0, "msp"), (8, "msp"), (15, "zero")])
-def test_fault_hook_leaves_the_selected_word_in_the_latch(built, monkeypatch, sel, name):
+def test_fault_hook_leaves_the_selected_word_in_the_latch(built, sel, name):
     # FW16g, the RY02 test: a1 13 picks the word; a fault (thread mode on PSP, or the handler entered on MSP with a
     # hand-made frame); the hook records and spins, the watchdog resets the chip, a1 12 after the boot reads pc = the
     # spin, lr = the word; the selector is 0 again.  The hook never faults itself.
-    spin = full.patch.spin
+    spin = full.FAULT_SPIN
     msp = name == "msp"
     expect = (0x08266789 if sel == 0 else FRAME_MSP) if msp else WORDS.get(name, name)
     sp = 0x23F000 if name in ("bad", 0x23F000 - 32) else 0x215F00       # emulator RAM, past the chip's 88 KB
@@ -312,7 +327,6 @@ def test_fault_hook_leaves_the_selected_word_in_the_latch(built, monkeypatch, se
     assert rec[:2] == (patch_fw.REC_MAGIC, 1) and rec[13] == (0xFFFFFFF1 if msp else 0xFFFFFFFD)
     v = {}
     for n, reg in zip(a1(e, 0x12), (0x1C0, 0x1CC, 0x14)): v.update(zip(range(reg, reg + 2 * n[2], 2), struct.unpack_from(f"<{n[2]}H", n, 3)))
-    monkeypatch.setattr(ringprobe, "FAULT_SPIN", spin)                  # ringprobe.py holds the RY02's address only
     assert f"HardFault, word <selector name unknown after reset> = {expect:#010x}" in ringprobe.decode_aon(v)
     assert not any(ev["text"].startswith("WDG_Config(0x1, 0x0, 0x0") and ev["t"] > hang for ev in e.trace)   # no self-test
 
@@ -362,7 +376,7 @@ def test_update_installs_the_built_image_the_vendors_way_and_stock_again(built):
                       30000)
     assert e.resets == 2 and e.ota["state"] == 5 and flags == [0xFFFF] + INSTALLED * 2
     got = words(e)
-    assert got[0][:15] == b"\x933.10.22_ca0002" and got[1] == ringprobe.pkt(ON) and got[-3] == ringprobe.pkt(OFF)
+    assert got[0][:15] == b"\x933.10.22_" + TAG and got[1] == ringprobe.pkt(ON) and got[-3] == ringprobe.pkt(OFF)
     assert all(n[:2] == SAMPLES for n in got[2:-3]) and len(got) > 10                   # the patch ran
     assert got[-2][:15] == b"\x933.10.22_260420" and got[-1] == ca1.A1FF                # the way back: stock again
     app = bytes(e.uc.mem_read(ca1.BASE, len(stock) - ca1.WRAP))
@@ -373,7 +387,7 @@ def test_update_installs_the_built_image_over_ca0001(built):
     e, flags = update(ca1.CA, [(2500, VERSION), (3000, built), (14000, VERSION), (14200, bytes([0xA1, 0x11]))], 16000)
     assert e.resets == 1 and e.ota["state"] == 5 and flags == [0xFFFF] + INSTALLED
     got = words(e)
-    assert got[0][:15] == b"\x933.10.22_ca0001" and got[1][:15] == b"\x933.10.22_ca0002" and [n[2] for n in a1(e, 0x11)] == list(range(6))
+    assert got[0][:15] == b"\x933.10.22_ca0001" and got[1][:15] == b"\x933.10.22_" + TAG and [n[2] for n in a1(e, 0x11)] == list(range(6))
     assert bytes(e.uc.mem_read(ca1.BASE + 4, len(built) - ca1.WRAP - 4)) == built[ca1.WRAP + 4:]
 
 
@@ -408,7 +422,303 @@ def test_after_a_fault_the_ring_restarts_answers_holds_the_record_and_takes_an_u
     assert e.resets == 2 and e.ota["state"] == 5 and flags == [0xFFFF] + INSTALLED
     assert any(ev["text"].startswith("HANG (HardFault: b .") for ev in e.trace)
     got = words(e)
-    assert got[0][:15] == b"\x933.10.22_ca0002" and got[-1][:15] == b"\x933.10.22_260420"
+    assert got[0][:15] == b"\x933.10.22_" + TAG and got[-1][:15] == b"\x933.10.22_260420"
     rec = records(e)[1][0]
     assert rec[0] == 2 and rec[3:6] == (patch_fw.REC_MAGIC, 1, 1) and rec[13] == 0x10000000     # boot 2, the fault's pc
     assert ringprobe.pkt(ON) in got and ringprobe.pkt(OFF) in got and len(a1(e, 0x14)) > 10     # and it streams
+
+
+# ---- ca0003: the motion log (FW8).  The RY02's tests (test_ringemu.py) with the R09's area, 32 pages, and the image's own
+# minute tick: the clock is set to 06:00:00 at 2 s, so the ticks come at 62 s and every 60 s after.
+CA3 = IMAGE[3]
+AREA, AREA_END, SIX = full.AREA, 0x880000, 790668000       # SIX: cmdmap.SET_TIME
+LOG0D, LOG0E = bytes([0xA1, 0x0D]), bytes([0xA1, 0x0E])
+WIPE = LOG0E + b"WIPE"
+STILL_MINUTE, log_page, fetch = stock_tests.STILL_MINUTE, stock_tests.log_page, stock_tests.fetch
+in_area = lambda op: AREA <= op[2] < AREA_END
+count = lambda page: next((i for i in range(62) if page[8 + 4 * i:12 + 4 * i] == b"\xff" * 4), 62)
+status = lambda n: struct.unpack("<IIB", n[2:11])           # a1 0e: oldest seq, next seq, state
+
+
+@pytest.fixture(scope="module")
+def ca3():
+    out = full.patch(STOCK.read_bytes(), 3)
+    CA3.write_bytes(out)
+    return out
+
+
+def watch_flash(e):
+    """e.ops: every write and erase the image asks the ROM's flash functions for, as (ms, kind, address, length)."""
+    e.ops = []
+    for name, op in (("rom_flash_write_locked", lambda: ("write", e.arg(0), e.arg(1))),
+                     ("rom_flash_auto_write_locked", lambda: ("write", e.arg(0), 4)),
+                     ("rom_flash_erase_locked", lambda: ("erase", e.arg(1) & ~0xFFF, 0x1000))):
+        setattr(e, name, lambda op=op, f=getattr(e, name): (e.ops.append((e.now, *op())), f())[1])
+
+
+def log_ring(cmds=(), pages=None, image=CA3):
+    """A still ring (tap-wait all along: no samples, the closer alone runs), the clock set at 2 s, pages preloaded into
+    the log area -> emu, not booted."""
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=image, kernel="model")
+    e.still = True
+    for p, page in (pages or {}).items(): e.uc.mem_write(AREA + 256 * p, page)
+    e.command(2000, cmdmap.SET_TIME)
+    for t, c in cmds: e.command(t, c)
+    watch_flash(e)
+    return e
+
+
+def go(e, ms, resets=0):
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(ms)
+    assert e.resets == resets and not e.hung and not any(ev["text"].startswith(("CRASH", "HANG")) for ev in e.trace)
+    assert all(sum(n[:15]) & 0xFF == n[15] for n in e.notified)
+    return e
+
+
+@stock_tests.model_kernel
+def test_motion_log_builds_a_record_every_minute(ca3):
+    # FW8b, the RY02 test: an hour of scripted motion, a1 15 / 16 for a stretch of tap-wait; each minute's record read
+    # back with a1 10 and compared with MotionLog fed the exact batches and closes the firmware ran.
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=CA3, kernel="model")
+    flat, side = [(0, 0, 1000)], [(-1000, 0, 0)]
+    down, ahead = [(0, -1000, 0), (0, -200, 0)], [(1000, 0, 0), (200, 0, 0)]      # |a| 125 / 25 steps: never still
+    plan = {0: flat, 10: down, 20: None, 25: flat, 30: flat, 40: side, 50: ahead}  # from minute: pattern (None: the fake spin)
+    for r in range(25, 30): plan[r], plan[r + 0.5] = flat, down                     # mixed: half flat, half down
+    for m, rec in plan.items(): e.hw[f"rec{m}"] = at(int(m * 60000) + 2001, lambda rec=rec: setattr(e, "recording", rec))
+    e.command(2000, cmdmap.SET_TIME)
+    e.command(12000, ON)
+    e.command(30 * 60000 + 20000, OFF)                                              # minutes 32..40: tap-wait
+    e.command(40 * 60000 + 3000, ON)
+    for r in range(1, 61): e.command(r * 60000 + 2500, bytes([0xA1, 0x10]) + struct.pack("<IB", full.LOG + 0x50, 8))
+    events = []
+    def batch(uc, a, size, _):
+        sp, n = e.r(ringemu.UC_ARM_REG_SP), e.r(ringemu.UC_ARM_REG_R4)
+        raw = struct.unpack(f"<{n // 2}h", e.uc.mem_read(sp + 0x11, n))
+        events.append(("batch", [tuple(c >> 6 for c in raw[i:i + 3]) for i in range(0, len(raw), 3)]))
+    e.uc.hook_add(ringemu.UC_HOOK_CODE, batch, begin=full.HOOK, end=full.HOOK)
+    after_close = full.CLOCK_CALL + 4
+    e.uc.hook_add(ringemu.UC_HOOK_CODE, lambda uc, a, size, _: events.append(("close", e.r32(full.CLOCK))), begin=after_close, end=after_close)
+    go(e, 60 * 60000 + 3000)
+    ref, want = stock_tests.MotionLog(), []
+    for kind, arg in events:
+        if kind == "batch": ref.batch(arg)
+        elif (rec := ref.close(arg)): want.append(rec)
+    assert [t for t, _ in want] == [SIX + 60 * i for i in range(60)]
+    got = [struct.unpack("<II", n[3:11])[::-1] for n in e.notified if n[:3] == bytes([0xA1, 0x10, 8])]
+    assert got == want                                                              # 60 records, each read after its close
+    rec = {i + 1: r for i, (_, r) in enumerate(want)}
+    field = lambda r, lo, bits: rec[r] >> lo & (1 << bits) - 1
+    # Record r is minute r - 1 of the plan (the tick comes 1 ms before the plan's change).  Not as on the RY02: this
+    # image's batches give 59 or 60 full seconds of samples a minute, so "sampled" is 59 or 60 and a moving minute's
+    # "still" 1 or 0.
+    still, sampled, rest = (lambda r: field(r, 0, 6)), (lambda r: field(r, 6, 6)), (lambda r: rec[r] >> 12)
+    assert all(sampled(r) in (59, 60) for r in (*range(2, 31), *range(41, 61)))
+    for r in range(2, 11): assert (still(r), rest(r)) == (60, 4)                  # flat: still, +z, no jerk, no level
+    for r in range(42, 51): assert (still(r), rest(r)) == (60, 1)                 # on its side: -x
+    for r in range(32, 41): assert rec[r] == STILL_MINUTE                         # tap-wait: no samples
+    # |a| 125 / 25 in turn: jerk 1500 pairs x 100 x 348 >> 20 = 49; every window d = 1560000, level isqrt(60 x 390000) x 677 >> 16 = 49
+    for r, axis in [*((r, 3) for r in range(11, 21)), *((r, 0) for r in range(51, 61))]:
+        assert (still(r), rest(r)) == (60 - sampled(r), axis | 49 << 4 | 49 << 12), (r, hex(rec[r]))
+    assert all(20 <= still(r) <= 40 for r in range(26, 31))                       # half still
+    assert 40 <= sampled(1) < 60 and 15 <= sampled(31) < 40                       # partly sampled: a1 15 at 12 s, a1 16 at 30:20
+    stored = bytes(e.uc.mem_read(AREA, 256))                                        # and the same 60 in flash, one page
+    assert stored == log_page(0, SIX, [r for _, r in want]) + b"\xff" * 8
+
+
+def test_motion_log_survives_a_reset_and_a_gap_starts_a_page(ca3):
+    # FW8c, the RY02 test: 20 records, a chip reset (08: the boot starts a new page; the clock is kept through it), the
+    # clock set to 06:30, then to 08:00: four pages, seqs running on; a1 0e right after the reset sees the 20 in flash.
+    e = log_ring(cmds=[(1230000, bytes([0x08])), (1245000, LOG0E), (1300000, stock_tests.set_time(6, 30)),
+                       (2450000, stock_tests.set_time(8, 0))])
+    got, heads = fetch(e, 51 * 60000)
+    go(e, 53 * 60000, resets=1)
+    assert not [op for op in e.ops if op[1] == "erase" and in_area(op)]
+    assert status(a1(e, 0x0E)[0]) == (0, 20, 0)                                 # oldest 0, next 20, logging
+    pages = [bytes(e.uc.mem_read(AREA + 256 * p, 256)) for p in range(full.PAGES)]
+    kept = [(int.from_bytes(pg[1:4], "little"), struct.unpack_from("<I", pg, 4)[0], count(pg)) for pg in pages[:4]]
+    assert kept == [(0, SIX, 20), (20, SIX + 1200, 2), (22, SIX + 1800, 20), (42, SIX + 7200, 12)]
+    assert all(pg[0] == 0x4D and pg[8 + 4 * n:] == b"\xff" * (248 - 4 * n) for pg, (_, _, n) in zip(pages, kept))
+    assert all(pg == b"\xff" * 256 for pg in pages[4:])
+    want = [(s0 + i, t0 + 60 * i, STILL_MINUTE) for s0, t0, n in kept for i in range(n)]
+    assert len(got) >= 50 and got == want[:len(got)]                            # fetched from 51 min: page 3 still growing
+    assert [h[:2] for h in heads] == [(0, 0), (20, 20), (22, 22), (42, 42), (len(got), len(got))]   # a page per request
+    assert heads[-1][2:] == (0, 0)                                              # from = next: n = 0
+
+
+def quiet_hours(image, cmds=(), pages=None, ms=80 * 60000):
+    e = log_ring(cmds, pages, image)
+    return e, go(e, ms)
+
+
+def test_motion_log_wraps_keeping_the_newest_and_leaves_the_stock_flash_alone(ca3):
+    # FW8c, the RY02 test on 32 pages: pages 0..30 preloaded full (seq 0..1921, as 31 x 62 minutes before 06:00); the
+    # firmware fills page 31, then page 0 erases sector 0 once.  The phone fetches everything from 0: the oldest 16 pages
+    # are gone, the rest comes back in one seq run.  Flash safety: every write and erase outside the log area is the stock
+    # run's, and the settings and history area 0x872000..0x87E000 ends byte-identical to it.
+    base = SIX - 60 * 31 * 62
+    rec = lambda s: s * 2654435761 & 0x7FFF7FFF                                 # any record but blank; bit 15 is never set
+    pages = {p: log_page(62 * p, base + 60 * 62 * p, [rec(62 * p + i) for i in range(62)]) for p in range(31)}
+    e = log_ring([(30 * 60000, LOG0E), (75 * 60000, LOG0E), (75 * 60000 + 500, LOG0D + struct.pack("<I", 1000)),
+                  (75 * 60000 + 1000, LOG0D + struct.pack("<I", 99999))], pages)
+    got, heads = fetch(e, 76 * 60000)
+    go(e, 80 * 60000)
+    stock = go(log_ring(image=STOCK), 80 * 60000)
+    ours = [op for op in e.ops if in_area(op)]
+    assert [op[1:] for op in e.ops if not in_area(op)] == [op[1:] for op in stock.ops] and stock.ops
+    assert [op[2:] for op in ours if op[1] == "erase"] == [(AREA, 0x1000)]      # sector 0, once
+    assert all(op[3] in (4, 12) and op[2] + op[3] <= AREA_END for op in ours if op[1] == "write") and len(ours) >= 77
+    history = lambda emu: bytes(emu.uc.mem_read(0x872000, AREA - 0x872000))
+    assert history(e) == history(stock) and history(e) != b"\xff" * (AREA - 0x872000)
+    assert bytes(stock.uc.mem_read(AREA, 0x2000)) == b"\xff" * 0x2000           # stock leaves the log area blank
+    assert status(a1(e, 0x0E)[0]) == (0, 31 * 62 + 29, 0)                       # before the wrap: 29 records in page 31
+    oldest, nxt, state = status(a1(e, 0x0E)[1])                                 # after: the oldest seq jumped by 16 pages
+    assert oldest == 16 * 62 and state == 0 and 31 * 62 + 62 < nxt < 31 * 62 + 62 + 16
+    tx = a1(e, 0x0D)
+    assert tx[0][2:12] == bytes([0x80]) + struct.pack("<IIB", 1000, base + 60 * 1000, 62 - 8)  # from inside page 16
+    assert [n[2] for n in tx[1:19]] == [3] * 18 and tx[1][3:7] == struct.pack("<I", rec(1000))
+    assert tx[19][2:12] == bytes([0x80]) + struct.pack("<IIB", 99999, 0, 0)     # from >= next: n = 0
+    assert [s for s, t, r in got] == list(range(oldest, len(got) + oldest)) and got[-1][0] >= nxt - 1
+    assert heads[0][:2] == (0, oldest)                                          # from older than kept: the oldest record
+    assert got[:15 * 62] == [(s, base + 60 * s, rec(s)) for s in range(oldest, 31 * 62)]
+    new = got[15 * 62:]
+    assert all(r == STILL_MINUTE for s, t, r in new) and [t for s, t, r in new] == [SIX + 60 * i for i in range(len(new))]
+    assert len(got) >= 992                                                      # 16 pages: what the area always holds
+    assert bytes(e.uc.mem_read(AREA, 4)) == bytes([0x4D]) + (31 * 62 + 62).to_bytes(3, "little")
+    assert bytes(e.uc.mem_read(AREA + 256, 0xF00)) == b"\xff" * 0xF00           # rest of sector 0 erased
+
+
+def test_motion_log_answers_busy_while_the_send_ring_is_full(ca3):
+    # FW8c, the RY02 test: one full page; the link takes no notification from 10 s to 13 s.  The first a1 0d queues its
+    # 22 packets, the second finds them waiting and answers busy; both go out in order once the link takes them again.
+    t0 = SIX - 3720
+    e = log_ring([(10000, LOG0D + bytes(4)), (11000, LOG0D + bytes(4))], {0: log_page(0, t0, list(range(1, 63)))})
+    stock_call = e.rom_SystemCall_Stack
+    def blocked():
+        if e.arg(0) == 0x3108 and 9500 < e.now < 13000:
+            e.uc.mem_write(e.arg(7), bytes(1))
+            return 0
+        return stock_call()
+    e.rom_SystemCall_Stack = blocked
+    # the stack's "send data complete": 0x82DB7E, the RY02's 0x82A5CE (the routine before QUEUE_PACKET), sends on
+    e.hw["credits"] = {"at": 13000, "interval": 500, "fire": lambda: e.spawn("ble:done", 0x82DB7E | 1), "keep": True}
+    go(e, 16000)
+    tx = a1(e, 0x0D)
+    assert [n[2] for n in tx] == [0x80] + [3] * 20 + [2, 0xFE]
+    assert tx[0][3:12] == struct.pack("<IIB", 0, t0, 62)
+    assert b"".join(n[3:3 + 4 * n[2]] for n in tx[1:-1]) == struct.pack("<62I", *range(1, 63))
+    assert not e.ops or min(op[0] for op in e.ops) < 100                        # reading writes nothing (boot: stock's erases)
+
+
+def test_the_half_hour_temperature_still_stores_while_the_log_is_in_use(ca3, monkeypatch):
+    # The stock test's scenario over two slots (13:30 and 14:00, worn), on stock and on ca0003 with the log storing every
+    # minute and the phone reading it: the same day record, the same writes and erases outside the log area, the same
+    # bytes in 0x872000..0x87E000 (the temperature sector 0x87D000 among them), and in the log area only our writes.
+    ms = 33_500 + 1_800_000 + 30_000
+    def scenario(image):
+        monkeypatch.setattr(stock_tests, "R09", image)
+        box = []
+        def setup(e):
+            watch_flash(e)
+            e.command(ms - 12000, LOG0E)
+            box.extend(fetch(e, ms - 10000))
+        e, day = stock_tests.r09_half_hour(33.0, ms, setup)
+        assert e.resets == 0 and not e.hung
+        return e, day, box
+    (stock, day0, _), (e, day, (got, heads)) = scenario(STOCK), scenario(CA3)
+    assert day == day0 and len(day) == 56 and day[8 + 27] == 0xA6 and day[8 + 28] == 0xA6
+    rest = lambda emu: [n for n in emu.notified if n[0] != 0xA1]                # a1: ours answers, stock says a1 ff
+    assert rest(e) == rest(stock) and len(rest(e)) >= 4
+    assert [op[1:] for op in e.ops if not in_area(op)] == [op[1:] for op in stock.ops]
+    assert any(0x87D000 <= op[2] < AREA for op in stock.ops)                    # the temperature sector was written
+    low = lambda emu: bytes(emu.uc.mem_read(0x872000, AREA - 0x872000))
+    assert low(e) == low(stock) and low(e)[0xB000:] != b"\xff" * 0x1000
+    ours = [op for op in e.ops if in_area(op)]                                  # a write a record: page 0 holds the
+    assert all(op[1] == "write" and op[2] < AREA + 512 for op in ours) and len(ours) == 31     # 30 s to 13:30, page 1 the minutes
+    assert bytes(stock.uc.mem_read(AREA, 0x2000)) == b"\xff" * 0x2000
+    half = struct.unpack("<I", e.uc.mem_read(AREA + 256 + 4, 4))[0]
+    assert status(a1(e, 0x0E)[0]) == (0, 31, 0) and half % 1800 == 0
+    assert [(s, t) for s, t, _ in got] == [(0, half - 30)] + [(i + 1, half + 60 * i) for i in range(30)]
+
+
+RND = random.Random(9)
+noise = lambda n: bytes(RND.randrange(256) for _ in range(n))
+FILLS = {
+    "random": noise(0x2000),
+    "zeros": bytes(0x2000),
+    "a page header, then garbage": log_page(7, SIX - 3600, []) + noise(0x2000 - 8),
+    "the RY02 test's 16 foreign bytes": bytes(range(1, 17)) + b"\xff" * (0x2000 - 16),
+    "a header on every page, garbage records": b"".join(log_page(62 * p, SIX - 600000 + 3720 * p, []) + noise(248) for p in range(32)),
+    "one good page, the next one dirty past its first word": (log_page(0, SIX - 7200, [STILL_MINUTE] * 62) + b"\xff" * 16 + b"\x12").ljust(0x2000, b"\xff"),
+    "a page of ours with a hole in it": (log_page(0, SIX - 7200, [STILL_MINUTE]) + b"\xff" * 4 + struct.pack("<I", STILL_MINUTE)).ljust(0x2000, b"\xff"),
+}
+
+
+@pytest.mark.parametrize("name", FILLS)
+def test_a_log_area_that_is_not_blank_or_ours_is_left_alone_until_wiped(ca3, name):
+    # Not on the RY02 (STORE's CHECK, a1 0e "WIPE").  Whatever 0x87E000..0x880000 holds at the first boot: the ring
+    # boots, answers, streams, takes an update; the first store reads the area, finds it neither blank nor ours, and the
+    # log stops (state 1) with no write and no erase; a1 0d answers what a scan of the bytes gives, in bounded packets.
+    # a1 0e "WIPE" erases the two sectors, and the log runs from seq 0.
+    fill, seen = FILLS[name], []
+    def setup(e):
+        e.still = True
+        e.uc.mem_write(AREA, fill)
+        watch_flash(e)
+        e.hw["seen"] = at(219000, lambda: seen.append(bytes(e.uc.mem_read(AREA, 0x2000))))
+    stock = STOCK.read_bytes()
+    e, flags = update(CA3, [(2000, cmdmap.SET_TIME), (30000, LOG0E), (200000, LOG0E), (201000, LOG0D + bytes(4)), (202000, LOG0D + b"\x07\0\0\0"),
+                            (205000, ON), (215000, OFF), (220000, WIPE), (370000, LOG0E), (371000, LOG0D + bytes(4)),
+                            (380000, stock), (392000, VERSION)], 395000, setup)
+    assert e.resets == 1 and e.ota["state"] == 5 and flags == [0xFFFF] + INSTALLED and not e.hung
+    assert not any(ev["text"].startswith("HANG") for ev in e.trace) and words(e)[-1][:15] == b"\x933.10.22_260420"
+    assert seen == [fill] and not [op for op in e.ops if in_area(op) and op[0] < 220000]
+    first, stopped, wiped, running = (status(n) for n in a1(e, 0x0E))
+    assert first[2] == 0 and stopped[2] == 1                    # state 0 until the first store after a boot looks
+    assert wiped == (0, 0, 0) and running == (0, 3, 0)          # the ticks at 242, 302 and 362 s close 06:03, 06:04, 06:05
+    reads = a1(e, 0x0D)
+    assert 3 <= len(reads) <= 3 * 22 and sum(n[2] == 0x80 for n in reads) == 3
+    recs = struct.unpack("<3I", e.uc.mem_read(AREA + 8, 12))            # 06:03 has the 10 s that streamed
+    assert 8 <= recs[0] >> 6 & 63 <= 11 and recs[1:] == (STILL_MINUTE,) * 2
+    assert reads[-2][2:12] == bytes([0x80]) + struct.pack("<IIB", 0, SIX + 180, 3) and reads[-1][2:15] == bytes([3]) + struct.pack("<3I", *recs)
+    assert len(a1(e, 0x14)) > 10 and ringprobe.pkt(ON) in e.notified and ringprobe.pkt(OFF) in e.notified
+    ours = [op for op in e.ops if in_area(op)]
+    assert [op[1:] for op in ours] == [("erase", AREA, 0x1000), ("erase", AREA + 0x1000, 0x1000), ("write", AREA, 12),
+                                       ("write", AREA + 12, 4), ("write", AREA + 16, 4)]
+    assert bytes(e.uc.mem_read(AREA, 0x2000)) == log_page(0, SIX + 180, recs).ljust(0x2000, b"\xff")
+
+
+def test_wipe_needs_its_four_letters(ca3):
+    # a1 0e alone, or with any other bytes, only reports; a1 0d never erases.
+    pages = {0: log_page(0, SIX - 7200, [STILL_MINUTE] * 5)}
+    e = go(log_ring([(10000, LOG0E), (11000, LOG0E + b"WIPF"), (12000, LOG0E + b"\0WIPE"), (13000, LOG0D + b"WIPE")], pages), 15000)
+    assert [status(n) for n in a1(e, 0x0E)] == [(0, 5, 0)] * 3 and not [op for op in e.ops if in_area(op)]
+    assert bytes(e.uc.mem_read(AREA, 0x2000)) == pages[0].ljust(0x2000, b"\xff")
+
+
+def test_the_log_survives_restarts_and_updates(ca3):
+    # ca0002 -> ca0003 by update; records; stock 3.10.22 over it (stock never touches the area); ca0003 again; a chip
+    # reset.  As the RY02 design says: every record stored in flash survives and keeps its seq, the minute that was
+    # open at a restart is lost (its sums are RAM), and each boot of ca0003 starts a new page.
+    stock, box = STOCK.read_bytes(), []
+    def setup(e):
+        e.still = True
+        watch_flash(e)
+        box.extend(fetch(e, 700000))
+    steps = [(2000, cmdmap.SET_TIME), (2500, VERSION), (3000, ca3), (14000, VERSION), (200000, LOG0E), (210000, stock),
+             (222000, VERSION), (223000, LOG0E), (300000, ca3), (312000, VERSION), (313000, LOG0E), (500000, bytes([0x08])),
+             (510000, LOG0E), (690000, LOG0E)]
+    e, flags = update(IMAGE[2], steps, 720000, setup)
+    assert e.resets == 4 and e.ota["state"] == 5 and flags == [0xFFFF] + INSTALLED * 3 and not e.hung
+    assert [n[:15] for n in e.notified if n[0] == 0x93 and any(n[1:15])] == [b"\x933.10.22_" + t for t in (b"ca0002", b"ca0003", b"260420", b"ca0003")]
+    got, heads = box
+    before, back, after_reset, end = (status(n) for n in a1(e, 0x0E))           # stock in between answers a1 ff
+    assert (before, back, after_reset, end) == ((0, 3, 0), (0, 3, 0), (0, 6, 0), (0, 9, 0)) and len(a1(e, 0xFF)) == 1
+    pages = [bytes(e.uc.mem_read(AREA + 256 * p, 256)) for p in range(4)]
+    assert [(int.from_bytes(pg[1:4], "little"), count(pg)) for pg in pages] == [(0, 3), (3, 3), (6, 3), (0xFFFFFF, 0)]
+    assert [s for s, t, r in got] == list(range(9)) and all(r == STILL_MINUTE for s, t, r in got)
+    assert all(b[1] > a[1] for a, b in zip(got, got[1:]))                       # minutes in order; gaps where it restarted
+    stock_ran = [op for op in e.ops if 222000 <= op[0] < 300000]
+    assert not [op for op in e.ops if in_area(op) and op[1] == "erase"] and not [op for op in stock_ran if in_area(op)]
+    assert all(op[1] == "write" and op[3] in (4, 12) for op in e.ops if in_area(op))
