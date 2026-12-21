@@ -38,7 +38,8 @@ import com.nsheremet.circa.Prefs.apiToken
 import com.nsheremet.circa.Prefs.autoReadings
 import com.nsheremet.circa.Prefs.lastAutoReadingMs
 import com.nsheremet.circa.Prefs.rememberRing
-import com.nsheremet.circa.Prefs.lastMotionSeq
+import com.nsheremet.circa.Prefs.motionSeq
+import com.nsheremet.circa.Prefs.setMotionSeq
 import com.nsheremet.circa.Prefs.lastTempMs
 import com.nsheremet.circa.ui.runLiveHr
 import kotlinx.coroutines.coroutineScope
@@ -100,6 +101,9 @@ internal fun autoReadingSkip(on: Boolean, lastMs: Long, nowMs: Long, battery: Ba
     !worn -> "ring not worn"
     else -> null
 }
+
+/** The build number of our R09 firmware (`RT09_3.10.22_caNNNN`), else null: on stock R09 firmware `A1 01` / `06` wipe calibration, so no A1 packet goes to an R09 without it. */
+internal fun r09Build(fw: String?): Int? = fw?.let { Regex("RT09_3\\.10\\.22_ca(\\d{4})").matchEntire(it) }?.groupValues?.get(1)?.toInt()
 
 /** The ring order of a run: the active ring, then every other known ring in list order. */
 internal fun ringOrder(active: String, known: List<String>): List<String> = listOf(active) + known.filter { it != active }
@@ -251,10 +255,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
             // ── Hardware / firmware version ───────────────────────────────
             // Tells the ring variants apart (R02_V3.0, RY02_V3.0, RT02R_V3.1 ...); logged once per ring per app start.
-            // Read every sync: the A1 commands exist only in our RY02 firmware; an unread string counts as not RY02.
+            // Read every sync: the A1 commands exist only in our firmware (RY02, R09 ca000N); an unread string counts as neither.
             val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV)
             val ry02 = fw?.startsWith("RY02") == true
             val r09 = fw?.take(4)?.endsWith("09") == true   // RT09, RY09: the skin-temperature ring
+            val build = r09Build(fw)                          // from this connection's read only, never a stored version
+            val hasWear = ry02 || (build ?: 0) >= 4
+            val hasMotion = ry02 || (build ?: 0) >= 3
             val bleName = runCatching { applicationContext.getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice(address.uppercase()).name }.getOrNull()
             applicationContext.rememberRing(address, bleName, fw)
             if (ringVersionLogged != address) {
@@ -382,29 +389,29 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val sleepSessions = collectSleep(conn)
 
             // ── Wear state (patched firmware; older firmware answers A1 FF, no answer is the same) ──
-            if (ry02) conn.writePacket(ColmiProtocol.wearRequest())
-            val wear = if (!ry02) null else withTimeoutOrNull(3_000) {
+            if (hasWear) conn.writePacket(ColmiProtocol.wearRequest())
+            val wear = if (!hasWear) null else withTimeoutOrNull(3_000) {
                 var p: ByteArray
                 do p = conn.notifyV1.receive() while (p.size < 2 || p[0] != ColmiProtocol.CMD_RAW_STREAM || (p[1] != 0x0F.toByte() && p[1] != 0xFF.toByte()))
                 ColmiProtocol.parseWearPacket(p)
             }
             log(when {
-                !ry02 -> "Ring: no wear state (not an RY02 firmware)"
+                !hasWear -> "Ring: no wear state (${if (r09) "R09 needs our build ca0004 or later" else "not an RY02 firmware"})"
                 wear == null -> "Ring: no wear state (firmware without it)"
                 wear.worn == null -> "Ring: wear state unknown (no measurement since the ring started)"
                 else -> "Ring: ${if (wear.worn) "worn" else "not worn"} since ${wear.sinceMs?.let { java.util.Date(it) } ?: "unknown time"}"
             })
 
             // ── Motion log (patched firmware ca0008; older firmware answers A1 FF, no answer is the same) ──
-            if (ry02) conn.writePacket(ColmiProtocol.motionInfoRequest())
-            val motionInfo = if (!ry02) null else withTimeoutOrNull(3_000) {
+            if (hasMotion) conn.writePacket(ColmiProtocol.motionInfoRequest())
+            val motionInfo = if (!hasMotion) null else withTimeoutOrNull(3_000) {
                 var p: ByteArray
                 do p = conn.notifyV1.receive() while (p.size < 2 || p[0] != ColmiProtocol.CMD_RAW_STREAM || (p[1] != 0x0E.toByte() && p[1] != 0xFF.toByte()))
                 ColmiProtocol.parseMotionInfo(p)
             }
             val motion = mutableListOf<Pair<Long, Int>>()   // (minute ms, record)
             var motionSeq: Long? = null                      // the new watermark, saved after the push
-            if (!ry02) log("Ring: no motion log (not an RY02 firmware)")
+            if (!hasMotion) log("Ring: no motion log (${if (r09) "R09 needs our build ca0003 or later" else "not an RY02 firmware"})")
             else if (motionInfo == null) log("Ring: no motion log (firmware without it)")
             else {
                 suspend fun nextMotion(): ByteArray? = withTimeoutOrNull(3_000) {
@@ -412,7 +419,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     do p = conn.notifyV1.receive() while (p.size < 16 || p[0] != ColmiProtocol.CMD_RAW_STREAM || p[1] != 0x0D.toByte())
                     p
                 }
-                var w = applicationContext.lastMotionSeq
+                var w = applicationContext.motionSeq(address, ry02)
                 if (motionInfo.next < w) w = motionInfo.oldest   // area wiped or another ring
                 var busy = 0
                 var pages = 0
@@ -488,7 +495,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 store.markSent(chunk)
                 sent += chunk.size
             }
-            motionSeq?.let { ctx.lastMotionSeq = it }
+            motionSeq?.let { ctx.setMotionSeq(address, it) }
             temps.maxOfOrNull { it.timestampMs }?.let { ctx.lastTempMs = it }
             if (sent == 0) {
                 Log.i(TAG, "No new metrics to push")

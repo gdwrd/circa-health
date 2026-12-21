@@ -195,10 +195,14 @@ object Prefs {
         get() = prefs(this).getLong(KEY_LAST_AUTO_MS, 0L)
         set(v) = prefs(this).edit().putLong(KEY_LAST_AUTO_MS, v).apply()
 
-    /** Next motion-log seq to fetch from the ring (A1 0D); advanced after the push that carried the records. */
-    var Context.lastMotionSeq: Long
-        get() = prefs(this).getLong(KEY_LAST_MOTION_SEQ, 0L)
-        set(v) = prefs(this).edit().putLong(KEY_LAST_MOTION_SEQ, v).apply()
+    /** Next motion-log seq to fetch from [address] (A1 0D); advanced after the push that carried the records. */
+    fun Context.motionSeq(address: String, ry02: Boolean): Long = prefs(this).let {
+        motionSeqOf(if (it.contains(KEY_LAST_MOTION_SEQ + "_" + address)) it.getLong(KEY_LAST_MOTION_SEQ + "_" + address, 0L) else null, it.getLong(KEY_LAST_MOTION_SEQ, 0L), ry02)
+    }
+    fun Context.setMotionSeq(address: String, seq: Long) = prefs(this).edit().putLong(KEY_LAST_MOTION_SEQ + "_" + address, seq).apply()
+
+    /** A ring's own watermark, else the one kept before watermarks were per ring: only an RY02 had a log then, so an R09 starts at 0. */
+    internal fun motionSeqOf(own: Long?, legacy: Long, ry02: Boolean): Long = own ?: if (ry02) legacy else 0L
 
     /** Newest skin-temperature slot pushed (R09); advanced after the push that carried it. */
     var Context.lastTempMs: Long
