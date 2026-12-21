@@ -15,8 +15,8 @@ android {
         applicationId = "com.nsheremet.circa"
         minSdk = 31          // BLUETOOTH_CONNECT requires API 31
         targetSdk = 35
-        versionCode = 74
-        versionName = "5.6.1"
+        versionCode = 75
+        versionName = "5.7.0"
     }
 
     // Release signing: reads keystore.properties (gitignored) if present, else unsigned.
