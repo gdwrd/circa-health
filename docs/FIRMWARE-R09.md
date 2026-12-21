@@ -221,7 +221,10 @@ RAM:
   (`0x82669E`). `.bss` is filled from `0x20898C` for `0x5D90` bytes (literal `0x826730`); the overlay `BootOnce` is
   copied to `0x20E71C`..`0x20E7E4` afterwards (table `0x2084B0`, loader `0x8269E4`).
 - Free for patches: **`0x20E7E4`..`0x20EC00`, 1052 bytes** (RY02: `0x20DCF8` and up, 3848 bytes). The RY02 patch set
-  uses 188 bytes (`0x20DCF8`..`0x20DDB4`). The range read all zero after 20 s in the emulator.
+  uses 188 bytes (`0x20DCF8`..`0x20DDB4`). In the emulator the range reads all zero after 20 s.
+  **On the ring it does not** (RAM read 2026-12-21, `ca0001` running): 1041 of the 1052 bytes are set and none looks like
+  a pointer: power-up noise that nothing has written. Patch RAM is never zero by itself; a patch clears what it uses
+  (the builds do: `test_patch_ram_starts_from_the_rings_power_up_noise`).
 - Same layout rule as on the RY02: patch RAM that must start at 0 goes right after `0x20E7E4` and the `.bss` length
   literal is raised to cover it (the overlay is copied over its own part later); the crash block and the log block sit
   above the fill.
@@ -586,7 +589,9 @@ measurement and starts the chip again 0.7 s later by itself.
 
 ## 9. Before the first flash (R09-16)
 
-Nothing here has touched a ring. Every claim is an emulator result unless it says "ring" or names a source.
+Written before any ring was touched. Since then (R09-17) the owner's R09 runs `ca0001`, and its flash and memory were
+read (`emu/firmware/flash_r09.bin`, `emu/firmware/dump_r09_20261221/`, local files). A claim is an emulator result
+unless it says "ring" or names a source; R09-20 marked what the ring has since shown.
 
 ### 9.1 The files
 
@@ -618,18 +623,30 @@ Rebuild and compare: `python emu/patch_r09.py`, `python emu/patch_r09_full.py` (
   byte-equal to a stock run; the watchdog is kicked as in stock.
 - **The stock firmware itself** runs a worn night (heart rate, HRV, stress, SpO2, steps, sleep, temperature, battery,
   charger) and answers the phone as the real ring did in the two captures (`emu/testdata/r09/`).
+- **On the ring's own flash (R09-20).** Started from the dump, under the model kernel and under the ROM's kernel with
+  the ring's own upper stack: `ca0001` starts without a reset and gives the ring's version texts (`93`, and
+  characteristics 2A26 / 2A27 through the ring's stack), the ring's `16 01` answer, its three stored days (`BC 25`),
+  and memory reads (`A1 10`) of ROM, flash and RAM return the bytes read from the ring. From there the emulated
+  update installs stock, `ca0001`, `ca0002`, `ca0003` and `ca0004`: each restarts once and answers, the app copy ends
+  with flag `0x0901` and the staged copy with `0x0801`, as on the ring, with blank flash behind both. Re-installing
+  `ca0001` gives the ring's flash back byte for byte, but for the 4 KB block `0x84C000` where the image saves its
+  settings. `ca0002`..`ca0004` start from the ring's free-RAM bytes as from zeros. Nothing found speaks against
+  installing `ca0002`, `ca0003` or `ca0004`.
 - Numbers at this point: `emu/test_ringemu.py` 102 passed, 1 skipped; `emu/test_r09_patch.py` + `emu/test_r09_full.py`
-  183 passed.
+  199 passed with the ring's dump files in place, 183 passed and 16 skipped without them.
 
 ### 9.3 What is a model, not the ring
 
 | What | In the emulator | Why it matters for a flash |
 |---|---|---|
-| The boot step that copies the staged image | a Python model with the conditions read in the ROM (`Emu.rom_boot_copy`); the R09's ROM patch and boot code are not dumped | it is the step that replaces the running firmware; power loss inside it is unknown |
-| That a real RT09 takes an image we changed | the ROM's check passes on our digest; one public report of a modified image flashed and rolled back on a worn R09 (`emu/R09-hardware.md` 4); never tried here | the first flash is the test. A wrong digest costs nothing: the old firmware stays |
-| The Bluetooth stack | a stand-in; "advertises" means "registered its services" | on the ring the pass condition is: it advertises, connects, answers, and takes another update |
-| Flash outside the app image | blank, with a made-up config block; the layout is a guess (below) | where the settings live decides what must never be overwritten |
-| Factory calibration, proximity and wear thresholds, ADC calibration | made up to fit the firmware's rules | no patch depends on them; `A1 0F` and the optical values will differ on the ring |
+| The boot step that copies the staged image | still a Python model with the conditions read in the ROM (`Emu.rom_boot_copy`). Seen on the ring: its result. The ring's flash after the real install of `ca0001` equals the emulated install's (app flag `0x0901`, staged copy `0x0801`). The ROM patch is in the dump but its RAM part is encrypted and does not run here | it is the step that replaces the running firmware; power loss inside it is unknown |
+| That a real RT09 takes an image we changed | **seen on the ring**: it took `ca0001` from the phone (R09-17) and runs it | a wrong digest costs nothing: the old firmware stays |
+| The Bluetooth stack | default: a stand-in; "advertises" means "registered its services". With `RINGEMU_STACK=real` the ring's own upper stack runs from the dump (seven services, the version texts, a whole update); the lower stack (radio, link layer) and the phone stay stand-ins | on the ring the pass condition is: it advertises, connects, answers, and takes another update |
+| Flash outside the app image | **seen on the ring** (the dump); the layout guess was right in every value (below). Without the dump: blank, with a made-up config block | where the settings live decides what must never be overwritten |
+| Factory calibration, proximity and wear thresholds | with the dump: the ring's own record, loaded by the ROM's FTL code (228 bytes equal to the ring's RAM). The chip's proximity values are still invented | no patch depends on them; `A1 0F` and the optical values will differ on the ring |
+| Battery voltage | the ring has an ADC calibration table (flag `0x209CD4` = 1) and the emulator's ADC value does not fit it: from the dump `03` answers the percentage stored in flash (88; the ring itself answered 81, and its RAM held 86 when read), and `Emu.battery_mv` is not followed | no patch reads the battery |
+| Free RAM `0x20E7E4`..`0x20EC00` | zero. **On the ring: noise** (section 4). The builds were run from the ring's bytes | the crash record's magic check and the cleared patch RAM (`ca0002` and later) |
+| The heap | not compared. On the ring at the time of the read: 264 bytes of the data heap free, 104 at its lowest | no build allocates; a later patch must not |
 | The optical chip's frames in blood-oxygen and not-worn mode | written from the driver's parser | what the light copy (`ca0004`) carries in those modes |
 | RAM kept across a reset | as on the RY02 ring | the crash record (`ca0002`) |
 | Flash writes | instant; no power loss inside a page | the motion log (`ca0003`) |
@@ -639,9 +656,11 @@ Rebuild and compare: `python emu/patch_r09.py`, `python emu/patch_r09_full.py` (
 of the app image only. The ROM's settings storage (FTL: the two settings blocks and the **factory calibration**
 record) is placed by the config block, not by the app. On the RY02's dump it is the 16 KB between the end of the app
 slot and the update temp area. The R09's temp area is `0x84E000` and its update handler takes at most `0x24000`
-bytes, so the R09's app slot is `0x826000`..`0x84A000` and its FTL is probably `0x84A000`..`0x84E000`
-(`LAYOUT_RT09` in `emu/ringemu.py`). No build reaches it: `ca0004` ends at `0x848504` and the builders refuse a file
-over `0x24050` bytes. A later patch must not grow past `0x84A000`. The ring's config block (`0x801400`) settles it.
+bytes, so the R09's app slot is `0x826000`..`0x84A000` and its FTL is `0x84A000`..`0x84E000` (`LAYOUT_RT09` in `emu/ringemu.py`). **The
+ring's config block and image table say the same** (R09-20; value by value in `emu/R09.md`). No build reaches the
+FTL: `ca0004` ends at `0x848504` and the builders refuse a file over `0x24050` bytes. A later patch must not grow
+past `0x84A000`. On the ring `0x847A4C`..`0x84A000` (behind `ca0001`) and `0x87E000`..`0x880000` (the motion log's
+area) are blank.
 
 ### 9.4 What a failed install costs
 
@@ -683,8 +702,8 @@ already compares the file's hardware text with the ring's and wants 30 % battery
 
 4. With `emu/firmware/flash_r09.bin` in place every R09 run of `ringemu.py` starts from the ring's own flash
    (`emu/README.md`, "Starting from a flash dump"). Compare it with the ring (`16 01`, `03`, `BC 25`), correct
-   `LAYOUT_RT09` from read c, run `ca0002`..`ca0004` from the dump. The tests ignore the file by design; a run of
-   them on the dump is the next emulator item (R09-20).
+   `LAYOUT_RT09` from read c, run `ca0002`..`ca0004` from the dump. **Done (R09-20)**: 9.2's last point; the tests are
+   the `on_the_ring` ones at the end of `emu/test_r09_full.py` (skipped without the local files).
 5. `ca0002`. Pass: as step 2, and `python emu/ringprobe.py crash` answers with a boot count. This is the first build
    whose startup differs from stock: do not install it before step 4.
 6. `ca0003`, only if read d showed blank flash up to `0x84A000` and read e was all `FF`. (If the log's area is not

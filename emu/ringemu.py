@@ -38,8 +38,7 @@ HDR_SIZE = 0x400                            # Realtek image header in front of t
 OTA_TMP, OTA_TMP_SIZE = 0x84D000, 0x25000   # where the firmware itself stages an update (seen in its flash writes); size is a guess
 # The R09 image: 0x84E000 is a constant in its update handler (0x82E286; seen in its flash writes).  Size: the handler
 # refuses a file over 0x24050 bytes (0x82E1C8), so the image may end at 0x872000, where its history area starts.
-# guess: the R09's ROM names the same address as its temp bank (the image has its integrity check run there, 0x826F46;
-# only a flash dump of an R09 could show the ROM's answer, but Colmi's own update cannot work otherwise).
+# The R09's config block names the same address and size as its temp bank (firmware/flash_r09.bin, read 2026-12-21).
 OTA_TMP_RT09, OTA_TMP_SIZE_RT09 = 0x84E000, 0x24000
 APP_GLOBALS = 0x207C00                      # below this, RAM belongs to the ROM
 HEAP, HEAP_END = 0x220000, 0x240000         # our own heap, outside the chip's real 88K of RAM
@@ -135,8 +134,8 @@ FLASH_ALIAS = 0x01000000    # the ROM's flash code works on 0x01800000.., the un
 # The ROM's default flash layout (its .data, OTP struct 0x200164 + 0x280), 16 words: OTA bank 0 addr, size; bank 1 addr,
 # size; FTL addr, size; update temp area addr, size; ...  Items of the config block at 0x801400 replace it on a ring.
 LAYOUT_ROM = (0x802000, 0x53000, 0x855000, 0, 0x855000, 0x4000, 0x859000, 0x27000, 0, 0, 0, 0, 0, 0x800000, 0x801000, 0)
-# guess, by analogy with the RY02's config block (firmware/flash_ring.bin: FTL 0x849000, temp area 0x84D000): what the
-# R09's block names.  0x84E000 and its size are in the image (OTA_TMP_RT09); the FTL address is not read anywhere yet.
+# What the R09's config block names (eight 4-byte items at 0x280..0x29C in firmware/flash_r09.bin, read 2026-12-21; the
+# values guessed before that dump were the same).  The image table at 0x802000 gives the app 0x826000..0x84A000.
 LAYOUT_RT09 = (0x802000, 0x48000, 0x84A000, 0, 0x84A000, 0x4000, 0x84E000, 0x24000)
 FTL_ROM = ("ftl_init", "ftl_load", "ftl_save", "crc8EtsGen", "flash_get_bit", "flash_set_bit")   # run from the ROM over a flash dump
 REGS = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5,
@@ -260,6 +259,7 @@ class Emu:
         self.still = False          # True: the fake accelerometer lies flat and motionless
         self.lie, self.turning = (0, 0, 1000), 0    # mg while still: where gravity points; turn() changes it and moves until then (ms)
         self.link_at = 0            # real kernel, stand-in Bluetooth stack: writes wait until then (ble_write)
+        self.mtu = 23               # the phone's ATT MTU; above 23 the phone asks for it after connecting (the R09's dump was read at 247)
         self.charging = False       # R09 image: True: the charger chip reports power and a charging battery
         self.charged = False        # R09 image, on the charger: True: the chip reports "charge done" (the image then goes 99 -> 100 %)
         self.battery_mv = BATTERY_MV    # R09 image: the cell voltage the battery ADC channel reads (3000..4200)
@@ -269,6 +269,7 @@ class Emu:
         self.ppg_drained = self.ppg_bytes = 0
         self.services, self.connected, self.subscribed, self.notified = [], False, set(), []
         self.notified_v2 = []       # every notification of the second service (de5bf729): update answers, V2 "big data"
+        self.att_read = []          # real stack: the values the ring answered to the phone's att_req Read By Type requests
         self.ota, self.ota_writes, self.ota_chunk = None, 0, 200     # phone-side state of a firmware update in progress
         self.gpio_int = 0           # latched GPIO interrupt bits
         self.rtc_cnt = 0            # R09 image: the last RTC counter value read
@@ -366,6 +367,9 @@ class Emu:
             self.w32(SCS + 0xD08, 0x200000)             # VTOR, as RamVectorTableInit(0x200000) sets it
             self.w32(0x2011CC, 0x200000)                # and the table address RamVectorTableUpdate uses
             self.app_ram.update(range(0x2000E8, 0x203158))
+        if self.flash_file:     # the ROM's boot leaves the config block's Bluetooth address here, reversed (the R09's RAM dump
+            # shows it); the R09 image compares the two at boot (0x82D2FA) and on a difference rewrites the block and resets
+            self.preset(0x202CF9, self.otp_bytes(0x33, bytes(6))[::-1])
         self.w32(self.sym("platform_delay_us"), DELAY_US | 1)
         self.w32(self.sym("platform_delay_ms"), DELAY_MS | 1)
         self.preset(0x2002DC, bytes([self.uc.mem_read(0x2002DC, 1)[0] | 1]))   # OTP->stack_en; SystemInit returns at once without it
@@ -427,12 +431,13 @@ class Emu:
         The conditions are the ROM's own (read in the dump: 0x4C10, 0x3F162): "not ready" (0x80) clear and "not
         obsolete" (0x100) set.  The ROM runs no integrity check here unless ctrl_flag bit 9 is set (0x4BD4), and no
         Colmi image sets it.  shortcut: the copy is Python, and the ROM's header check (ic_type, ROM UUID: 0x8A82),
-        its size limit from the image table at 0x802000 and its bit 9 check are left out; run ROM 0x3F07E instead
-        once an R09 flash dump gives that table.  The ROM patch can hook this step (RAM pointer 0x201818): not run.
+        its size limit from the image table at 0x802000 and its bit 9 check are left out (ROM 0x3F07E does them;
+        the R09's table gives the app slot 0x24000 bytes, the limit the image's own update handler has).  The ROM patch can hook this step (RAM pointer 0x201818): not run.
         """
         ic, _, flags, image_id, _, length = struct.unpack("<BBHHHI", self.uc.mem_read(self.ota_tmp, 12))
         if image_id == 0x2793 and not flags & 0x80 and flags & 0x100:      # app image, ready, not yet used
-            self.uc.mem_write(self.app_base, bytes(self.uc.mem_read(self.ota_tmp, HDR_SIZE + length)))
+            new = bytes(self.uc.mem_read(self.ota_tmp, HDR_SIZE + length))
+            self.uc.mem_write(self.app_base, new + b"\xff" * (-len(new) % 0x1000))      # whole 4 KB sectors are erased: no tail of a longer old image
             self.uc.ctl_remove_cache(self.app_base, self.app_base + HDR_SIZE + length)    # drop the emulator's translations of the old code
             self.uc.mem_write(self.ota_tmp + 2, struct.pack("<H", flags & ~0x100))
             self.ev(f"ROM boot (modelled): installed new app image, {HDR_SIZE + length} bytes", "reset")
@@ -1393,7 +1398,7 @@ class Emu:
     def rom_flash_get_bank_size(self): return self.flash_bank(1)
     def rom_get_header_addr_by_img_id(self):
         stack = 0x80E000 * self.upper       # the RY02's; in a flash dump, wherever an image header with that id starts a 4 KB block
-        if self.upper and self.flash_file:  # shortcut: not the ROM's walk of the image table at 0x802000; run ROM get_header_addr_by_img_id when an R09 dump shows the table
+        if self.upper and self.flash_file:  # shortcut: not the ROM's walk of the image table at 0x802000 (it gives the same address on both rings' dumps), upgrade if an image moves
             stack = next((a for a in range(0x803000, 0x880000, 0x1000) if self.uc.mem_read(a + 4, 2) == b"\x9a\x27"), 0)
         return {0x2793: self.app_base, 0x279A: stack}.get(self.arg(0), 0)
     def rom_get_active_ota_bank_addr(self): return FLASH_BANKS[1][0]
@@ -1541,6 +1546,7 @@ class Emu:
         self.ev("BLE phone connected", "ble_conn")
         self.hci_event(0x3E, struct.pack("<BBHBB6sHHHB", 1, 0, c["handle"], 1, 0, bytes(6), 39, 0, self.sup_ms // 10, 0))
         self.hw["conn"] = {"at": self.now + CONN_MS, "interval": CONN_MS, "fire": self.conn_event}
+        if self.mtu > 23: self.att_req(struct.pack("<BH", 2, self.mtu))    # Exchange MTU
         self.att_req(struct.pack("<BHHH", 0x10, 1, 0xFFFF, 0x2800))     # discovery: primary services
 
     def link_down(self, reason):
@@ -1594,6 +1600,9 @@ class Emu:
             self.notified.append(msg)
             return self.ev(f"BLE notify to phone: {msg.hex(' ')}", "ble_tx", data=msg.hex())
         if att[0] == 0x1D: c["up"].append(b"\x1e")            # indication: confirm
+        # the ring looks for the phone's GATT service (the R09 does, on connecting); left unanswered, its ATT gives up
+        # after 30 s and answers nothing more.  This phone has none: attribute not found
+        if att[0] == 0x06: c["up"].append(struct.pack("<BBHB", 1, 6, 1, 0x0A))
         if att[0] == 0x11:                                  # read by group type: (start, end, service uuid)...
             n = att[1]
             for i in range(2, len(att), n):
@@ -1602,7 +1611,8 @@ class Emu:
             if self.services[-1]["end"] < 0xFFFF: c["reqs"].insert(0, struct.pack("<BHHH", 0x10, self.services[-1]["end"] + 1, 0xFFFF, 0x2800))
             else: c["found"] = True
         if att[0] == 0x01 and att[1] == 0x10: c["found"] = True   # attribute not found: discovery done
-        if att[0] in (0x01, 0x11, 0x13):
+        if att[0] == 0x09: self.att_read.append(att[4:])      # read by type: the first attribute's value
+        if att[0] in (0x01, 0x03, 0x09, 0x11, 0x13):
             c["wait"] = False
             if c["found"]: self.phone_flush()
             self.att_next()
@@ -1638,6 +1648,9 @@ class Emu:
             self.ev("BLE phone connected", "ble_conn")
             self.qsend(self.io_q, struct.pack("<HHBBH", 0, 2, 0, 2, 0))             # BT status: conn 0 is CONNECTED
             self.qsend(self.evt_q, bytes([2]))                                      # EVENT_IO_TO_APP
+            if self.mtu > 23:
+                self.qsend(self.io_q, struct.pack("<HHBxH", 0, 4, 0, self.mtu))     # BT status: conn 0's MTU
+                self.qsend(self.evt_q, bytes([2]))
             if self.real and self.rt09:     # the app task must handle CONNECTED before a write callback runs (the callbacks'
                 # task outranks it, and the reply was lost); on a ring the link is up long before the first write.  20 ms:
                 # made up.  shortcut: R09 image only, the RY02 loses that reply too but its real-kernel tests are timed

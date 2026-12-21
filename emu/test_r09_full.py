@@ -957,3 +957,119 @@ def test_measurement_stop_at_every_point_of_a_sample_batch(ca4, copy, cut):
     if cut is None:
         stock = stops_in_the_batch(STOCK, False)
         assert [n[:3] for n in rest(e)] == [n[:3] for n in rest(stock)] and len(rest(e)) > 2 * len(STEPS)
+
+
+# R09-20: the same on the flash of the user's ring.  firmware/flash_r09.bin and firmware/dump_r09_20261221/ were read off
+# the ring while it ran ca0001 (ringprobe dump, 2026-12-21); they hold its address and calibration and stay local.
+DUMP, PARTS = ringemu.HERE / "firmware" / "flash_r09.bin", ringemu.HERE / "firmware" / "dump_r09_20261221"
+CA1 = ringemu.HERE / "firmware" / "RT09_3.10.22_ca0001.bin"
+on_the_ring = pytest.mark.skipif(not (DUMP.exists() and (PARTS / "00200000.bin").exists() and ringemu.ROM_FILE and ringemu.ROM_FILE.exists()),
+                                 reason="needs the R09's flash dump, its memory dump and the ROM (local files)")
+KERNELS = pytest.mark.parametrize("kernel", ["model", "real"])     # "real": the ROM's kernel and the ring's own Bluetooth stack
+part = lambda base, a, k: (PARTS / ("%08X.bin" % base)).read_bytes()[a - base:a - base + k]
+blank = lambda flash, a, b: flash[a - 0x800000:b - 0x800000] == b"\xff" * (b - a)
+
+
+def ring(image, kernel="model"):
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=image, kernel=kernel, stack=kernel, flash=DUMP)
+    e.mtu = 247     # the phone's when the dump was read (piece size 244 in the ring's RAM); at 23 the image's V2 queue is too short for the stored days
+    return e
+
+
+@on_the_ring
+def test_ring_flash_is_laid_out_as_the_emulator_guessed():
+    d, ca = DUMP.read_bytes(), CA1.read_bytes()[ringemu.OTA_HDR:]
+    e = ring(CA1)
+    assert e.ftl_rom and e.layout[:8] == ringemu.LAYOUT_RT09                    # the config block's eight layout items
+    assert struct.unpack_from("<4I", d, 0x21A0) == (0x803000, 0xA000, 0x826000, 0x24000)    # image table: ROM patch, app
+    assert struct.unpack_from("<2I", d, 0x21E0) == (0x80E000, 0x18000)                      # upper stack
+    app, staged = (d[a:a + len(ca)] for a in (0x26000, 0x4E000))
+    assert app[4:] == staged[4:] == ca[4:] and (app[2:4], staged[2:4]) == (b"\x01\x09", b"\x01\x08")
+    # what ca0002..ca0004 add is blank on the ring: the rest of the app slot, the rest of the staging area, the motion log
+    assert blank(d, 0x826000 + len(ca), 0x84A000) and blank(d, 0x84E000 + len(ca), 0x872000) and blank(d, AREA, AREA_END)
+    assert all(len(ca) < IMAGE[v].stat().st_size - ringemu.OTA_HDR <= 0x24000 for v in full.VERSIONS)
+    flash = bytes(e.uc.mem_read(0x800000, 0x80000))                             # the emulator's ring: the dump, the file's flag
+    assert [i for i in range(0x80000) if flash[i] != d[i]] == [0x26002]
+
+
+@on_the_ring
+@KERNELS
+def test_ca0001_on_the_ring_flash_answers_as_the_ring(kernel):
+    # No reset at the start (the image compares the config block's address with the ROM's copy in RAM and rewrites the
+    # block on a difference).  Version, battery shape, the heart-rate setting of capture1.txt, the three stored days,
+    # and memory reads that return what ringprobe read from the ring at the same addresses.
+    asks = [(0x1000, 12, 0x1000), (0x802000, 12, None), (0x826400, 12, None), (OVERLAY[0], 12, 0x200000), (0x207C00, 12, 0x200000)]
+    e = ring(CA1, kernel)
+    for t, c in [(3000, VERSION), (3300, b"\x03"), (3600, b"\x16\x01")] + ca1.peeks([a[:2] for a in asks], 4000): e.command(t, c)
+    e.command(5500, bytes.fromhex("bc2501003e8102"), v2=True)
+    if kernel == "real":
+        for i, uuid in enumerate((0x2A26, 0x2A27)): e.hw["read%d" % i] = at(6000 + 300 * i, lambda u=uuid: e.att_req(struct.pack("<BHHH", 8, 1, 0xFFFF, u)))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(8000)
+    assert e.resets == 0 and not any(ev["text"].startswith(("CRASH", "HANG")) for ev in e.trace)
+    reply = lambda c: [n for n in e.notified if n[0] == c and any(n[1:15])]
+    assert [n[:15] for n in reply(0x93)] == [b"\x933.10.22_ca0001"]
+    (battery,) = reply(3)
+    assert 1 <= battery[1] <= 100 and not any(battery[2:15])                    # the ring: 03 51 00, not charging
+    assert [n[:5] for n in reply(0x16)] == [bytes.fromhex("1601010505")]        # capture1.txt, byte for byte
+    for n, (addr, k, base) in zip(a1(e, 0x10), asks, strict=True):
+        assert n[3:3 + k] == (part(base, addr, k) if base else DUMP.read_bytes()[addr - 0x800000:][:k]), hex(addr)
+    assert [n[:4] for n in e.notified_v2] == [bytes.fromhex("bc253200")] * 3    # three 50-byte day records
+    if kernel == "real":
+        assert e.att_read == [b"RT09_3.10.22_ca0001", b"RT09_V3.1"] and len(e.services) == 7
+
+
+@on_the_ring
+@KERNELS
+@pytest.mark.parametrize("name", ["stock", "ca0001", "ca0002", "ca0003", "ca0004"])
+def test_update_on_the_ring_flash_installs_restarts_and_answers(kernel, name):
+    # From the ring's flash as dumped (ca0001 installed, its staged copy marked used), the phone sends the image.  The
+    # flags go the way INSTALLED says, and both copies end as the ring's did after the real install of ca0001: the app
+    # with 0x0901, the staging area with 0x0801, blank flash behind each.  Over the ring's own stack the transfer takes
+    # 47 s: one 200-byte write per connection event.
+    d, path = DUMP.read_bytes(), STOCK if name == "stock" else ringemu.HERE / "firmware" / f"RT09_3.10.22_{name}.bin"
+    new, flags, t = path.read_bytes()[ringemu.OTA_HDR:], [], 62000 if kernel == "real" else 16000
+    e = ring(CA1, kernel)
+    e.uc.mem_write(0x826002, d[0x26002:0x26004])
+    e.hw["flags"] = {"at": 2900, "interval": 50, "keep": True,
+                     "fire": lambda: flags.append(e.uc.mem_read(0x84E002, 2)) if flags[-1:] != [e.uc.mem_read(0x84E002, 2)] else None}
+    e.ota_start(3000, path.read_bytes())
+    e.command(t, VERSION)
+    e.command(t + 500, b"\x03")
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(t + 3000)
+    assert e.resets == 1 and e.ota["state"] == 5 and not any(ev["text"].startswith(("CRASH", "HANG")) for ev in e.trace)
+    assert [f for f in (struct.unpack("<H", f)[0] for f in flags) if f != 0xFFFF] == [0x0801] + INSTALLED    # 0xFFFF: erased, in between
+    assert [n[:15] for n in e.notified if n[0] == 0x93 and n[1]] == [b"\x933.10.22_" + (b"260420" if name == "stock" else name.encode())]
+    assert [n[0] for n in e.notified if n[0] == 3] == [3]
+    flash = bytes(e.uc.mem_read(0x800000, 0x80000))
+    app, staged = (flash[a:a + len(new)] for a in (0x26000, 0x4E000))
+    assert app[4:] == staged[4:] == new[4:] and (app[2:4], staged[2:4]) == (b"\x01\x09", b"\x01\x08")
+    assert blank(flash, 0x826000 + len(new), 0x84A000) and blank(flash, 0x84E000 + len(new), 0x872000)
+    if name == "ca0001":    # the ring's own state again; 0x84C000: the settings the image saves (FTL)
+        assert {i & ~0xFFF for i in range(0x80000) if flash[i] != d[i]} <= {0x4C000}
+
+
+@on_the_ring
+@pytest.mark.parametrize("v", full.VERSIONS)
+def test_patch_ram_starts_from_the_rings_power_up_noise(v):
+    # 0x20E7E4..0x20EC00 is not zero on the ring, as it is in the emulator: almost every byte is set and nothing in it
+    # looks like a pointer (RAM nothing has written since power-up).  With those bytes in place the image starts as
+    # from zeros: its state cleared, boot 1 with no crash record, the same answers (log state too), nothing written
+    # above LOG + 88.
+    noise = part(0x200000, full.TAP_STATE, 0x20EC00 - full.TAP_STATE)
+    assert sum(1 for b in noise if b) > len(noise) * 9 // 10
+    def start(ram):
+        e = ring(IMAGE[v])
+        e.uc.mem_write(full.TAP_STATE, ram)
+        for i, c in enumerate([cmdmap.SET_TIME, VERSION, bytes([0xA1, 0x11]), LOG0E]): e.command(2000 + 500 * i, c)
+        return go(e, 6000)
+    e, clean = start(noise), start(bytes(len(noise)))
+    assert e.notified == clean.notified and e.uc.mem_read(AREA, AREA_END - AREA) == clean.uc.mem_read(AREA, AREA_END - AREA)
+    assert [n[:15] for n in e.notified if n[0] == 0x93 and n[1]] == [b"\x933.10.22_ca%04d" % v]
+    assert not any(e.uc.mem_read(full.SEQ, full.CRASH - full.SEQ))
+    assert struct.unpack("<4I", e.uc.mem_read(full.CRASH, 16))[:2] == (patch_fw.BOOT_MAGIC, 1) and records(e)[1] == [(1, 0x101) + (0,) * 16]
+    assert bytes(e.uc.mem_read(full.LOG + 88, 0x20EC00 - full.LOG - 88)) == noise[full.LOG + 88 - full.TAP_STATE:]
+    assert len(a1(e, 0x0E)) == (v >= 3)
