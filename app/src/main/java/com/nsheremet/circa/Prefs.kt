@@ -49,6 +49,8 @@ object Prefs {
     private const val KEY_RINGS           = "rings"
     private const val KEY_REPORT_PROVIDER = "report_provider"
     private const val KEY_CLOUD_MODEL     = "cloud_model_"
+    private const val KEY_RING_PICKED     = "ring_picked"
+    private const val KEY_RING_SYNC_MS    = "ring_sync_ms_"
     /** API keys live here; backup_rules.xml and data_extraction_rules.xml keep this file out of backups. */
     private const val KEYS_NAME = "cloud_keys"
 
@@ -68,6 +70,15 @@ object Prefs {
             val f = l.split('\t'); Ring(f[0], f.getOrNull(1)?.ifEmpty { null }, f.getOrNull(2)?.ifEmpty { null })
         }
         set(v) = prefs(this).edit().putString(KEY_RINGS, v.joinToString("\n") { "${it.address}\t${it.name.orEmpty()}\t${it.firmware.orEmpty()}" }).apply()
+
+    /** The user picked [ringAddress] in Settings: a sync keeps it active until it sees it worn. */
+    var Context.ringPicked: Boolean
+        get() = prefs(this).getBoolean(KEY_RING_PICKED, false)
+        set(v) = prefs(this).edit().putBoolean(KEY_RING_PICKED, v).apply()
+
+    /** Last sync of the ring at [address] whose push succeeded; 0 = never. Drives that ring's deep sync. */
+    fun Context.ringSyncMs(address: String): Long = prefs(this).getLong(KEY_RING_SYNC_MS + address, 0L)
+    fun Context.setRingSyncMs(address: String, ms: Long) = prefs(this).edit().putLong(KEY_RING_SYNC_MS + address, ms).apply()
 
     /** Records what a sync read from [address]: a null firmware (read failed) is stored as unread. */
     fun Context.rememberRing(address: String, name: String?, firmware: String?) {

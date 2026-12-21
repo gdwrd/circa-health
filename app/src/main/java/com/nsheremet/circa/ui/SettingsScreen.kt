@@ -144,6 +144,7 @@ import com.nsheremet.circa.Prefs.lastSyncMs
 import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.widget.MarkWidget
 import com.nsheremet.circa.Prefs.ringAddress
+import com.nsheremet.circa.Prefs.ringPicked
 import com.nsheremet.circa.Prefs.ringFirmware
 import com.nsheremet.circa.Prefs.rings
 import com.nsheremet.circa.Prefs.sleepNeedHours
@@ -220,6 +221,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_RESUME) {
                 lastSync = ctx.lastSyncMs
+                ring = ctx.ringAddress ?: ""   // a sync may have moved it to the ring that is worn
                 batteryOk = MainActivity.isIgnoringBatteryOptimizations(ctx)
                 notifyGranted = notifyOk()
                 usageOk = ctx.usageAccess
@@ -470,11 +472,11 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         val known = ctx.rings
         if (known.isNotEmpty()) item {
-            SettingsGroup("Rings", "Rings that have synced. Tap one to make it the ring the app talks to, then sync.") {
+            SettingsGroup("Rings", "Rings that have synced. The app follows the ring you are wearing; a ring you tap stays active until a sync sees it worn.") {
                 known.forEachIndexed { i, r ->
                     if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
                     ChevronRow(r.name ?: r.address, if (r.address == ring) "Active" else "", ringCaption(r.firmware)) {
-                        if (r.address != ring) { ring = r.address; ctx.ringAddress = ring }
+                        if (r.address != ring) { ring = r.address; ctx.ringAddress = ring; ctx.ringPicked = true }
                     }
                 }
             }
@@ -493,7 +495,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     else "Stored on this phone: ${"%,d".format(stored.first)} samples since " +
                         SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(stored.second)) + " · ${"%,d".format(stored.third)} waiting to send",
             ) {
-                FieldRow("Address", ring, "Not configured") { ring = it.trim(); ctx.ringAddress = ring.takeIf { a -> a.isNotEmpty() }; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
+                FieldRow("Address", ring, "Not configured") { ring = it.trim(); ctx.ringAddress = ring.takeIf { a -> a.isNotEmpty() }; ctx.ringPicked = true; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ButtonRow(if (scanning) "Scanning…" else "Scan for ring", enabled = !scanning, onClick = ::startScan)
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -1008,6 +1010,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                             Modifier.fillMaxWidth().clickable {
                                 ring = r.device.address
                                 ctx.ringAddress = ring
+                                ctx.ringPicked = true
                                 if (url.isNotEmpty()) SyncWorker.schedule(ctx)
                                 scanResults = null
                                 Toast.makeText(ctx, "Ring address saved", Toast.LENGTH_SHORT).show()

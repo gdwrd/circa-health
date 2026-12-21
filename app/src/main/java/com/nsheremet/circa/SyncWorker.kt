@@ -62,6 +62,10 @@ import com.nsheremet.circa.Prefs.todayJson
 import com.nsheremet.circa.Prefs.todayJsonMs
 import com.nsheremet.circa.Prefs.lastSyncMs
 import com.nsheremet.circa.Prefs.ringAddress
+import com.nsheremet.circa.Prefs.ringPicked
+import com.nsheremet.circa.Prefs.ringSyncMs
+import com.nsheremet.circa.Prefs.rings
+import com.nsheremet.circa.Prefs.setRingSyncMs
 import com.nsheremet.circa.Prefs.vmUrl
 import com.nsheremet.circa.ui.Api
 import com.nsheremet.circa.ui.reportsOff
@@ -97,6 +101,20 @@ internal fun autoReadingSkip(on: Boolean, lastMs: Long, nowMs: Long, battery: Ba
     else -> null
 }
 
+/** The ring order of a run: the active ring, then every other known ring in list order. */
+internal fun ringOrder(active: String, known: List<String>): List<String> = listOf(active) + known.filter { it != active }
+
+/** Worn = not charging (no battery reply counts as not charging) and the wear state says so, or, without one, a pulse in the last 30 min. */
+internal fun ringWorn(battery: BatteryStatus?, worn: Boolean?, hr: List<HrSample>, nowMs: Long): Boolean =
+    battery?.charging != true && (worn ?: hr.any { it.bpm > 0 && it.timestampMs > nowMs - 30 * 60_000L })
+
+/** (active ring, still hand-picked) after [worn] was seen worn: a ring picked in Settings stays active until it is seen worn itself. */
+internal fun activeAfter(active: String, picked: Boolean, worn: String): Pair<String, Boolean> = when {
+    worn == active -> active to false
+    picked -> active to true
+    else -> worn to false
+}
+
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     @SuppressLint("MissingPermission")
@@ -124,14 +142,84 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             return Result.success()
         }
 
-        // Deep sync re-reads the 7 days the ring keeps: daily from 04:00, or when the last good push is over 24 h old.
+        // Deep sync re-reads the 7 days the ring keeps: daily from 04:00 (one decision for the run), or when that ring's last good push is over 24 h old.
         // Re-sending is safe: VM dedup keeps the larger sample per series+timestamp and slot values only grow.
-        val now = System.currentTimeMillis()
         val cal = Calendar.getInstance()
         val todayKey = cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
-        val lastOk = applicationContext.lastSyncMs
+        val daily = todayKey != applicationContext.lastDeepSyncDay && cal.get(Calendar.HOUR_OF_DAY) >= 4
+
+        return try {
+            // Android 12+ refuses a foreground start from a delayed background run unless battery-exempt; sync anyway.
+            runCatching { setForeground(buildForegroundInfo("Syncing ring…")) }
+                .onFailure { if (it is CancellationException) throw it; log("Sync: no foreground") }
+
+            // The active ring first, then the others until one is worn: the worn ring becomes active unless the user picked one.
+            val ctx = applicationContext
+            val known = ctx.rings
+            val order = ringOrder(address, known.map { it.address })
+            var synced = 0
+            var sent = 0
+            var deep = false
+            for (a in order) {
+                if (order.size > 1) log("Ring: ${known.firstOrNull { it.address == a }?.name ?: a}")
+                val r = syncRing(a, vmUrl, daily, log) ?: continue
+                if (!r.pushed) { scheduleNext(ctx); return Result.success() }
+                synced++; sent += r.sent; deep = deep || r.deep
+                if (!r.worn) continue
+                val active = ctx.ringAddress ?: address
+                val (next, picked) = activeAfter(active, ctx.ringPicked, a)
+                if (next != active) {
+                    ctx.ringAddress = next
+                    log("Active ring: ${known.firstOrNull { it.address == next }?.name ?: next} (worn), was ${known.firstOrNull { it.address == active }?.name ?: active}")
+                }
+                ctx.ringPicked = picked
+                break
+            }
+            if (synced == 0) { scheduleNext(ctx); return Result.success() }
+
+            // Every sync, not only after a push: the hash skips unchanged cards, and a model that just arrived gets its first run.
+            // Before the notifications: the morning / weekly body is the start of the note written here.
+            runCatching { writeReports(applicationContext) }.onSuccess { it?.let(log) }
+                .onFailure { if (it is CancellationException) throw it; log("Reports: ${it.javaClass.simpleName}: ${it.message}") }
+            runCatching { writeWeek(applicationContext) }.onSuccess { it?.let(log) }
+                .onFailure { if (it is CancellationException) throw it; log("Week: ${it.javaClass.simpleName}: ${it.message}") }
+            if (sent > 0) runCatching { postPending() }.onSuccess { n -> if (n > 0) log("Server: showed $n notifications") }
+
+            // Widget snapshot (a failed push returned above); plain VM answers /today 404 (null), so the widget keeps "Open to sync".
+            runCatching {
+                Api.today(applicationContext)?.let {
+                    applicationContext.todayJson = it.toString()
+                    applicationContext.todayJsonMs = System.currentTimeMillis()
+                }
+                RingWidget().updateAll(applicationContext)
+            }.onFailure { log("Widget: ${it.javaClass.simpleName}: ${it.message}") }
+
+            applicationContext.lastSyncMs = System.currentTimeMillis()
+            applicationContext.staleWarned = false
+            if (deep) applicationContext.lastDeepSyncDay = todayKey
+            Log.i(TAG, "Sync complete, pushed $sent samples")
+            scheduleNext(applicationContext)
+            Result.success()
+
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e // a REPLACE enqueue cancelled this run; rescheduling would replace the new request
+            log("Sync error: ${e.javaClass.simpleName}: ${e.message}")
+            scheduleNext(applicationContext)
+            Result.success()
+        } finally {
+            runCatching { warnIfStale() } // every attempt incl. "could not connect", which is the case it exists for
+        }
+    }
+
+    private class RingSync(val worn: Boolean, val sent: Int, val deep: Boolean, val pushed: Boolean)
+
+    /** One ring's part of a run; null = it did not connect or failed mid-way (logged), so the run goes on to the next ring. */
+    @SuppressLint("MissingPermission")
+    private suspend fun syncRing(address: String, vmUrl: String, daily: Boolean, log: (String) -> Unit): RingSync? {
+        val now = System.currentTimeMillis()
+        val lastOk = applicationContext.ringSyncMs(address)
         val stale = lastOk == 0L || now - lastOk > 24 * 3_600_000L
-        val deep = stale || (todayKey != applicationContext.lastDeepSyncDay && cal.get(Calendar.HOUR_OF_DAY) >= 4)
+        val deep = stale || daily
         if (stale) log(if (lastOk == 0L) "Deep sync (no push yet)" else "Deep sync (last push ${(now - lastOk) / 3_600_000} h ago)")
         else if (deep) log("Deep sync (daily)")
         val days = if (deep) 6 else 1
@@ -139,15 +227,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
         val conn = ColmiConnection(applicationContext, address)
         return try {
-            // Android 12+ refuses a foreground start from a delayed background run unless battery-exempt; sync anyway.
-            runCatching { setForeground(buildForegroundInfo("Syncing ring…")) }
-                .onFailure { if (it is CancellationException) throw it; log("Sync: no foreground") }
             val connected = conn.connect()
             if (!connected) {
                 Log.w(TAG, "Could not connect to ring")
                 log("Ring: could not connect")
-                scheduleNext(applicationContext)
-                return Result.success()
+                return null
             }
 
             // ── Battery ───────────────────────────────────────────────────
@@ -399,8 +483,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 if (chunk.isEmpty()) break
                 if (!pusher.push(chunk)) {
                     log("Server: push FAILED for ${chunk.size} samples to $vmUrl (${pusher.lastResult}), ${store.stats().third} waiting")
-                    scheduleNext(applicationContext)
-                    return Result.success()
+                    return RingSync(worn = false, sent = sent, deep = deep, pushed = false)
                 }
                 store.markSent(chunk)
                 sent += chunk.size
@@ -419,38 +502,14 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 "" -> {}
                 else -> log("Stress reading: skipped, $skip")
             }
-            // Every sync, not only after a push: the hash skips unchanged cards, and a model that just arrived gets its first run.
-            // Before the notifications: the morning / weekly body is the start of the note written here.
-            runCatching { writeReports(applicationContext) }.onSuccess { it?.let(log) }
-                .onFailure { if (it is CancellationException) throw it; log("Reports: ${it.javaClass.simpleName}: ${it.message}") }
-            runCatching { writeWeek(applicationContext) }.onSuccess { it?.let(log) }
-                .onFailure { if (it is CancellationException) throw it; log("Week: ${it.javaClass.simpleName}: ${it.message}") }
-            if (sent > 0) runCatching { postPending() }.onSuccess { n -> if (n > 0) log("Server: showed $n notifications") }
-
-            // Widget snapshot (a failed push returned above); plain VM answers /today 404 (null), so the widget keeps "Open to sync".
-            runCatching {
-                Api.today(applicationContext)?.let {
-                    applicationContext.todayJson = it.toString()
-                    applicationContext.todayJsonMs = System.currentTimeMillis()
-                }
-                RingWidget().updateAll(applicationContext)
-            }.onFailure { log("Widget: ${it.javaClass.simpleName}: ${it.message}") }
-
-            applicationContext.lastSyncMs = System.currentTimeMillis()
-            applicationContext.staleWarned = false
-            if (deep) applicationContext.lastDeepSyncDay = todayKey
-            Log.i(TAG, "Sync complete, pushed $sent samples")
-            scheduleNext(applicationContext)
-            Result.success()
-
+            ctx.setRingSyncMs(address, System.currentTimeMillis())
+            RingSync(ringWorn(battery, wear?.worn, hrSamples, System.currentTimeMillis()), sent, deep, pushed = true)
         } catch (e: Exception) {
             if (e is CancellationException) throw e // a REPLACE enqueue cancelled this run; rescheduling would replace the new request
             log("Sync error: ${e.javaClass.simpleName}: ${e.message}")
-            scheduleNext(applicationContext)
-            Result.success()
+            null
         } finally {
             conn.disconnect()
-            runCatching { warnIfStale() } // every attempt incl. "could not connect", which is the case it exists for
         }
     }
 
