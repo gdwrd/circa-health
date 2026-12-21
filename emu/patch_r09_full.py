@@ -1,4 +1,4 @@
-"""Builds the patched Colmi R09 update files from stock RT09_3.10.22_260420: tags RT09_3.10.22_ca0002 and _ca0003.
+"""Builds the patched Colmi R09 update files from stock RT09_3.10.22_260420: tags RT09_3.10.22_ca0002, _ca0003 and _ca0004.
 
 ca0002 (no flash write, no optical hook): what ca0001 has (a1 10 memory read, a1 12 AON read) plus, ported from the RY02 set (patch_fw.py, where each is described):
 
@@ -18,8 +18,18 @@ ca0003 = ca0002 plus the RY02's motion log, the first image that writes flash:
         writes only if every page is blank or one of ours; otherwise the log stops (state 1 in a1 0e) and nothing is
         written or erased until the phone sends  a1 0e "WIPE"  (a1 0e 57 49 50 45), which erases both sectors.
 
-The code up to FAULT_SPIN is the same in both (two routines before it are reassembled in place for ca0003, same length),
-so one address decodes the watchdog latch for every R09 build.
+ca0004 = ca0003 plus the optical patches (docs/FIRMWARE-R09.md section 8), no new flash write:
+
+  FW7a  light copy: a1 0a on, a1 0b off, each echoed; while on, every read of the optical chip's queue goes to the phone
+        as  a1 0c 00 <read number> <bytes> <samples a frame> <light slots> <extras>  and then  a1 0c <n> <n bytes>
+        packets.  Off by itself at every chip stop and when the phone has left; a read is skipped whole (its number is
+        still used) while LIGHT_ROOM packets wait.
+  FW15b wear state: a1 0f answers  a1 0f <state> <clock 4 LE>  as on the RY02 (0 unknown, 1 worn, 2 not worn; the clock
+        at the last change).
+  FW17  not ported: the R09 has no such race (section 8).
+
+The code up to FAULT_SPIN is the same in all (two routines before it are reassembled in place for ca0003 and ca0004, same
+length), so one address decodes the watchdog latch for every R09 build.
 
 The assembly is the RY02 builder's own text: its sources are imported and every
 address in them is translated (MOVED, patch RAM by a fixed distance; an address this file does not know stops the
@@ -28,13 +38,13 @@ rewriting that file; this way it is not touched.  Ring-specific: CMD (the R09's 
 0 in r6, its state in r7), the packet number in FULL_ACCEL, ca0002's BOOT without the motion log's clear, the log's
 area and page count, CHECK and WIPE.
 
-Patch RAM keeps the RY02's layout, moved to the R09's free RAM 0x20E7E4..: TAP_STATE 8, SEQ 4, LIGHT 1 (unused here),
-FAULT_SEL 1, 2 spare, WEAR 8 (unused here) are zero-filled by the startup (.bss length raised); CRASH 76 above the fill;
+Patch RAM keeps the RY02's layout, moved to the R09's free RAM 0x20E7E4..: TAP_STATE 8, SEQ 4, LIGHT 1 (ca0004),
+FAULT_SEL 1, the light copy's read number 1 (ca0004), 1 spare, WEAR 8 (ca0004: state, reads seen, 2 spare, clock) are zero-filled by the startup (.bss length raised); CRASH 76 above the fill;
 LOG 88 above it (ca0003; BOOT zeroes it).  Ends at 0x20E8A0, the heap starts at 0x20EC00.
 
 The header's SHA-256 is recomputed and ctrl_flag stays 0x0981, as in patch_r09.py: the vendor's update path.
 
-Usage: python patch_r09_full.py [stock.bin]      writes both images next to the others      (needs: pip install keystone-engine)
+Usage: python patch_r09_full.py [stock.bin]      writes the images next to the others      (needs: pip install keystone-engine)
 """
 import hashlib, re, struct, sys
 from pathlib import Path
@@ -44,8 +54,8 @@ from patch_fw import HDR, WRAP, asm
 from patch_r09 import BASE, DIGEST, MAX_FILE, REPLY, REPLY_CODE, STOCK_SHA256, STOCK_TAG, UNKNOWN_CODE, UNKNOWN_SUB, digest
 
 HERE = Path(__file__).parent
-VERSIONS = (2, 3)                       # build numbers (tags ca0002, ca0003), cumulative: 2 = ca0001 + crash record,
-                                        # full-rate samples, motion-only, taps; 3 = 2 + the motion log
+VERSIONS = (2, 3, 4)                    # build numbers (tags ca0002..), cumulative: 2 = ca0001 + crash record, full-rate
+                                        # samples, motion-only, taps; 3 = 2 + the motion log; 4 = 3 + light copy, wear state
 SAMPLES, MOTION_ON, MOTION_OFF = 0x14, 0x15, 0x16      # a1 sub-types that differ from the RY02's 05, 07, 08
 HOOK = 0x83244E                         # batch read 0x8321D8: its epilogue, the RY02's bytes (ry.EPILOGUE), same frame
 RAW_MODE = 0x209CA5                     # the a1 handler's mode byte, [r7, #1]: 1, 4, 6 stock; MOTION_ONLY ours
@@ -63,6 +73,11 @@ WIPE_MAGIC = 0x45504957                 # "WIPE", the four bytes after a1 0e
 TAP_STATE = 0x20E7E4                    # first free byte above the RAM-code overlay 0x20E71C..0x20E7E4
 SHIFT = TAP_STATE - ry.TAP_STATE        # every patch RAM address keeps its RY02 offset
 SEQ, FAULT_SEL, WEAR, CRASH, REC, LOG = (a + SHIFT for a in (ry.SEQ, ry.FAULT_SEL, ry.WEAR, ry.CRASH, ry.REC, ry.LOG))
+LIGHT = ry.LIGHT + SHIFT                # ca0004: copy on; [LIGHT + 2] = number of the next queue read (FAULT_SEL is LIGHT + 1)
+FIFO_READ_CALL, BUS_READ = 0x8378AA, 0x834C76      # the queue read 0x8377AC: its one bl of the chip's bus read (reg, buf, len)
+CHIP_STOP_CALL, CHIP_WORK = 0x836CC6, 0x8382AE     # the chip stop 0x836CC2: its first bl (r0 = 2: register 7B = a5)
+DETECT_CALL, DETECT = 0x8366D0, 0x836050           # the wear detector's one call: -> 0 no change / 1 not worn / 2 worn
+WEAR_READS = 4                          # detector runs of one measurement before its unchanged state counts as seen
 MOVED = {ry.RAW_MODE: RAW_MODE, ry.CHECKSUM: CHECKSUM, ry.QUEUE_PACKET: QUEUE_PACKET, ry.CONNECTED: CONNECTED,
          ry.REPLY | 1: REPLY | 1, ry.STILL_CHECK | 1: STILL_CHECK | 1, ry.STOCK_WDG_CB | 1: STOCK_WDG_CB | 1,
          ry.CLOCK: CLOCK, ry.CLOCK_STEP: CLOCK_STEP, ry.FLASH_WRITE: FLASH_WRITE, ry.FLASH_ERASE: FLASH_ERASE,
@@ -186,6 +201,188 @@ ours:
 """
 LOG_CMD = once(ry.LOG_CMD, "    sub   sp, #20\n    mov   r0, sp\n", "    sub   sp, #20\n    bl    WIPE\n    mov   r0, sp\n")
 
+# ca0004.  Instead of the queue read's bl BUS_READ: r0 = 0xFF, r1 = the buffer (0x80 bytes on the caller's stack), r2 = r7 =
+# bytes (whole frames), r4 = the driver's device block ([4] = samples a frame), the caller's [sp + 0x14] / [sp + 0x18] =
+# light slots / extra channels a frame.  The stock call first, its result returned; the copy only after a good read.
+# Runs in the driver's task (hub), as the chip stop below.
+LIGHT_COPY = f"""
+    push  {{r3, r4, r5, r6, r7, lr}}
+    mov   r6, r1
+    bl    0x{BUS_READ:x}
+    str   r0, [sp]
+    cmp   r0, #0
+    bne   done
+    ldr   r5, =0x{LIGHT:x}
+    ldrb  r0, [r5]
+    cmp   r0, #0
+    beq   done
+    bl    0x{CONNECTED:x}
+    cmp   r0, #0
+    bne   on
+    strb  r0, [r5]
+    b     done
+on:
+    ldrb  r0, [r5, #2]
+    adds  r1, r0, #1
+    strb  r1, [r5, #2]
+    ldr   r1, =0x{TX_RING:x}
+    ldrh  r2, [r1]
+    ldrh  r1, [r1, #2]
+    subs  r1, r1, r2
+    lsls  r1, r1, #25
+    lsrs  r1, r1, #25
+    cmp   r1, #{ry.LIGHT_ROOM}
+    bhs   done
+    sub   sp, #16
+    movs  r1, #0
+    str   r1, [sp, #0]
+    str   r1, [sp, #4]
+    str   r1, [sp, #8]
+    str   r1, [sp, #12]
+    mov   r1, sp
+    strb  r0, [r1, #3]
+    strb  r7, [r1, #4]
+    ldrb  r0, [r4, #4]
+    strb  r0, [r1, #5]
+    add   r2, sp, #40
+    ldrb  r0, [r2, #0x14]
+    strb  r0, [r1, #6]
+    ldrb  r0, [r2, #0x18]
+    strb  r0, [r1, #7]
+    movs  r5, #0
+    b     send
+loop:
+    movs  r0, #0
+    str   r0, [sp, #0]
+    str   r0, [sp, #4]
+    str   r0, [sp, #8]
+    str   r0, [sp, #12]
+    subs  r2, r7, r5
+    cmp   r2, #12
+    bls   fits
+    movs  r2, #12
+fits:
+    mov   r1, sp
+    strb  r2, [r1, #2]
+    adds  r0, r1, #3
+    adds  r1, r6, r5
+    adds  r5, r5, r2
+    bl    0x{ry.MEMCPY:x}
+send:
+    mov   r1, sp
+    movs  r0, #0xa1
+    strb  r0, [r1, #0]
+    movs  r0, #0xc
+    strb  r0, [r1, #1]
+    mov   r0, sp
+    movs  r1, #15
+    bl    0x{CHECKSUM:x}
+    mov   r1, sp
+    strb  r0, [r1, #15]
+    mov   r0, sp
+    bl    0x{QUEUE_PACKET:x}
+    cmp   r5, r7
+    blo   loop
+    add   sp, #16
+done:
+    pop   {{r0, r4, r5, r6, r7, pc}}
+"""
+
+# ca0004.  Instead of the chip stop's first bl CHIP_WORK (r0 = 2, kept; it takes r0 only): every measurement end goes
+# through here, so the copy ends with it, and the next measurement's wear state starts unseen.
+LIGHT_STOP = f"""
+    ldr   r1, =0x{LIGHT:x}
+    movs  r2, #0
+    strb  r2, [r1]
+    ldr   r1, =0x{WEAR:x}
+    strb  r2, [r1, #1]
+    ldr   r3, =0x{CHIP_WORK | 1:x}
+    bx    r3
+"""
+
+# ca0004.  Instead of the one bl DETECT (r0 = the detector's state, [2] = 1 not worn / 2 worn; r1 = the device block).
+# The detector answers only a change; its state is kept from the measurement before (worn after a boot).  So: a change
+# counts at once, the unchanged state once WEAR_READS runs of this measurement left it standing.  WEAR: state (0 unknown,
+# 1 worn, 2 not worn), runs seen, 2 spare, CLOCK at the last change of state.
+WEAR_SEEN = f"""
+    push  {{r4, lr}}
+    mov   r4, r0
+    bl    0x{DETECT:x}
+    ldr   r2, =0x{WEAR:x}
+    movs  r1, r0
+    bne   decided
+    ldrb  r3, [r2, #1]
+    cmp   r3, #{WEAR_READS}
+    bhs   seen
+    adds  r3, r3, #1
+    strb  r3, [r2, #1]
+    b     out
+seen:
+    ldrb  r1, [r4, #2]
+decided:
+    subs  r3, r1, #1
+    cmp   r3, #1
+    bhi   out
+    movs  r3, #3
+    subs  r1, r3, r1
+    ldrb  r3, [r2]
+    cmp   r3, r1
+    beq   out
+    strb  r1, [r2]
+    ldr   r3, =0x{CLOCK:x}
+    ldr   r3, [r3]
+    str   r3, [r2, #4]
+out:
+    pop   {{r4, pc}}
+"""
+
+# ca0004: CMD's "debug" target for sub-types 0a..13, entered as LOG_GATE (r0 = sub-type, r7 = r5 = the request, r6 = 0,
+# sp = the zeroed reply).  0a / 0b / 0f are answered here, 0c leaves as CMD's "other" does, the rest goes to ca0003's code.
+OPT_CMD = f"""
+    cmp   r0, #0xa
+    beq   light
+    cmp   r0, #0xb
+    beq   light
+    cmp   r0, #0xf
+    beq   wear
+    cmp   r0, #0xc
+    beq   other
+    ldr   r3, =LOG_CMD
+    bx    r3
+other:
+    ldr   r7, =0x{RAW_MODE - 1:x}
+    strb  r6, [r7, #1]
+    strb  r6, [r7, #2]
+    bx    lr
+wear:
+    ldr   r1, =0x{WEAR:x}
+    mov   r3, sp
+    ldrb  r2, [r1]
+    strb  r2, [r3, #2]
+    ldr   r2, [r1, #4]
+    strb  r2, [r3, #3]
+    lsrs  r2, r2, #8
+    strb  r2, [r3, #4]
+    lsrs  r2, r2, #8
+    strb  r2, [r3, #5]
+    lsrs  r2, r2, #8
+    strb  r2, [r3, #6]
+    b     reply
+light:
+    ldr   r1, =0x{LIGHT:x}
+    movs  r2, #0xb
+    subs  r2, r2, r0
+    strb  r2, [r1]
+    strb  r6, [r1, #2]
+reply:
+    mov   r1, sp
+    movs  r2, #0xa1
+    strb  r2, [r1, #0]
+    strb  r0, [r1, #1]
+    ldr   r3, =0x{REPLY | 1:x}
+    bx    r3
+"""
+
 # Called from the a1 handler's fall-through: r5 = the request, r6 = 0, r7 = 0x209CA4 (mode byte at +1), r1 = 0xFF, sp = the
 # zeroed reply, the handler's lr already pushed.  r0 is the charging flag when charging, so the sub-type is loaded again.
 # Other sub-types run the two displaced instructions and go on to a1 ff.  DEBUG_CMD wants the request in r7; the
@@ -288,10 +485,17 @@ def patch(stock: bytes, version: int) -> bytes:
         redirect(CLOCK_CALL, asm(f"bl 0x{CLOCK_STEP:x}", CLOCK_CALL), r09(ry.CLOSER).replace("ISQRT", isqrt).replace("STORE", store))
         log_cmd = append(LOG_GATE + r09(LOG_CMD).replace("WIPE", hex(append(WIPE))).replace("DEBUG_CMD", debug)
                          .replace("SCAN", scan_log).replace("PAGE_INFO", page_info))
-        retarget(cmd, CMD.replace("DEBUG_CMD", debug),
-                 once(CMD, "cmp   r0, #0x10\n    blo   other", "cmp   r0, #0xd\n    blo   other").replace("DEBUG_CMD", hex(log_cmd | 1)))
+        cmd3 = once(CMD, "cmp   r0, #0x10\n    blo   other", "cmp   r0, #0xd\n    blo   other").replace("DEBUG_CMD", hex(log_cmd | 1))
+        retarget(cmd, CMD.replace("DEBUG_CMD", debug), cmd3)
+    if version >= 4:                                    # FW7a, FW15b: three calls and the command gate, appended last
+        redirect(FIFO_READ_CALL, asm(f"bl 0x{BUS_READ:x}", FIFO_READ_CALL), LIGHT_COPY)
+        redirect(CHIP_STOP_CALL, asm(f"bl 0x{CHIP_WORK:x}", CHIP_STOP_CALL), LIGHT_STOP)
+        redirect(DETECT_CALL, asm(f"bl 0x{DETECT:x}", DETECT_CALL), WEAR_SEEN)
+        opt = append(OPT_CMD.replace("LOG_CMD", hex(log_cmd | 1)))
+        retarget(cmd, cmd3, once(CMD, "cmp   r0, #0x10\n    blo   other", "cmp   r0, #0xa\n    blo   other").replace("DEBUG_CMD", hex(opt | 1)))
     # the startup's zero-fill runs on over the overlay's place (copied in afterwards) and TAP_STATE .. WEAR; CRASH stays
     assert TAP_STATE == BSS + BSS_STOCK + 200 and CRASH == WEAR + 8 and REC + 60 <= LOG and LOG + 88 <= 0x20EC00
+    assert FAULT_SEL == LIGHT + 1 and WEAR == LIGHT + 4
     put(BSS_LEN, struct.pack("<I", BSS_STOCK), struct.pack("<I", CRASH - BSS))
     assert len(img) <= MAX_FILE
     struct.pack_into("<I", img, WRAP + 8, len(img) - WRAP - HDR)        # Realtek header: payload length

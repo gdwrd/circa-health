@@ -1,12 +1,13 @@
-"""The patched R09 images of patch_r09_full.py (tags RT09_3.10.22_ca0002 and _ca0003) in the emulator.  Every test
-that takes `built` runs on both: stock behaviour kept, what ca0001 does, the RY02 tests of FW1, FW12, FW4 (auto-off),
+"""The patched R09 images of patch_r09_full.py (tags RT09_3.10.22_ca0002, _ca0003 and _ca0004) in the emulator.  Every
+test that takes `built` runs on each: stock behaviour kept, what ca0001 does, the RY02 tests of FW1, FW12, FW4 (auto-off),
 FW6 and FW16, the install through the stock update and the ways back.  The tests that take `ca3` are the motion log's
 (ca0003 only): the RY02 tests of FW8, what the log does to the rest of the flash, what it does with a log area that is
-not blank, and the log across restarts and updates.  Nothing here touches a ring.
+not blank, and the log across restarts and updates.  The tests that take `ca4` are the optical patches' (ca0004 only):
+light copy, wear state, and a measurement stop at every point of a sample batch.  Nothing here touches a ring.
 
 Run: python -m pytest -q -p no:faulthandler test_r09_full.py
 """
-import contextlib, csv, hashlib, inspect, io, random, struct
+import contextlib, csv, hashlib, inspect, io, math, random, struct
 
 import pytest
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_MCLASS
@@ -27,6 +28,7 @@ OVERLAY = (0x20E71C, 0x20E7E4)              # the RAM-code overlay, copied in af
 SITES = {0x83244E: "73b0f0bd", 0x8280A2: "7e70be70", 0x832E76: "00f0c4fa", 0x8269B8: "ecf703dc",    # four calls,
          0x8267C0: "07658200", 0x826730: "905d0000"}                                                # two literals
 LOG_SITE = {0x82731A: "fff74aff"}           # ca0003: qc_app's call of the clock step
+OPT_SITES = {0x8378AA: "fdf7e4f9", 0x836CC6: "01f0f2fa", 0x8366D0: "fff7befc"}    # ca0004: queue read, chip stop, wear detector
 VERSION = bytes([0x93])
 low6 = lambda b: bytes(v & 0xC0 if i % 2 == 0 else v for i, v in enumerate(b))     # FW12 counter bits out
 seq_of = lambda n: (n[3] & 63) | (n[5] & 63) << 6 | (n[7] & 63) << 12
@@ -45,7 +47,7 @@ def built(request):
 def test_build_changes_only_the_hooks_the_tag_the_header_and_the_wrapper(built):
     stock = STOCK.read_bytes()
     assert full.patch(stock, V) == built and (V != 2 or hashlib.sha256(built).hexdigest() == CA2_SHA256)
-    sites = SITES | LOG_SITE if V == 3 else SITES
+    sites = SITES | (LOG_SITE if V >= 3 else {}) | (OPT_SITES if V >= 4 else {})
     tags = (0x1D, off(0x827EB8), off(0x82D6F4), off(0x82F0E8))
     assert all(stock[t:t + 6] == b"260420" and built[t:t + 6] == TAG for t in tags)
     assert all(stock[off(s):off(s) + 4].hex() == code for s, code in sites.items())
@@ -67,7 +69,7 @@ def test_build_changes_only_the_hooks_the_tag_the_header_and_the_wrapper(built):
     assert cb & 1 and NEW <= cb < end and 0x20898C + bss == full.CRASH == 0x20E7FC            # zero-fill ends where CRASH starts
     assert full.LOG + 88 == 0x20E8A0 <= 0x20EC00
     assert built[off(full.FAULT_SPIN):off(full.FAULT_SPIN) + 4] == b"\xfe\xe7" * 2 and full.FAULT_SPIN == ringprobe.R09_FAULT_SPIN
-    if V == 3:                                                      # the code up to the end of the fault hook: ca0002's
+    if V >= 3:                                                      # the code up to the end of the fault hook: ca0002's
         two = IMAGE[2].read_bytes()                                 # but two call targets and one compare
         assert sum(built[i] != two[i] for i in range(off(NEW), off(full.FAULT_SPIN) + 4)) <= 9
     assert len(stock) == off(NEW) and 0 < len(built) - len(stock) <= 9876 and len(built) <= 0x24050
@@ -103,7 +105,7 @@ def test_ca0001_checks_hold_on_the_built_image(built, reads, tmp_path, monkeypat
     monkeypatch.setattr(ca1, "CA", CA)
     # the dump test reads 0x847000..0x848000 and takes the image to end inside it: ca0003 ends at 0x8483A0
     dump = check is ca1.test_a_4_kb_dump_arrives_complete_and_in_order
-    assert len(built) <= off(0x848000) or V == 3
+    assert len(built) <= off(0x848000) or V >= 3
     have = {"built": built[:off(0x848000)] if dump else built, "reads": reads, "tmp_path": tmp_path}
     check(*(have[p] for p in inspect.signature(check).parameters))
 
@@ -129,8 +131,9 @@ def test_startup_zeroes_the_patch_ram_and_still_loads_the_overlay(built):
 
 def test_every_other_sub_type_answers_as_stock(built):
     # Not a1 01 / a1 06: on the R09 they zero the factory calibration.  07 / 08 are the stock R09's own commands, a1 05
-    # its own packet (in every raw mode); 0a..0f are not in this image.  While 07 runs (mode byte 0) we send nothing.
-    subs = [s for s in (0x00, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x17, 0xFE) if V == 2 or s not in (0x0D, 0x0E)]
+    # its own packet (in every raw mode); 0d / 0e are ca0003's, 0a / 0b / 0f ca0004's.  While 07 runs (mode byte 0) we send nothing.
+    ours = {2: (), 3: (0x0D, 0x0E), 4: (0x0A, 0x0B, 0x0D, 0x0E, 0x0F)}[V]
+    subs = [s for s in (0x00, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x17, 0xFE) if s not in ours]
     cmds = [(3000 + 100 * i, bytes([0xA1, s])) for i, s in enumerate(subs)]
     cmds += [(4500, bytes([0xA1, 3])), (5000, bytes.fromhex("a1073412")), (8200, bytes([0xA1, 8])),
              (9000, bytes([0xA1, 4])), (12200, bytes([0xA1, 5])), (13000, bytes([0xA1, 2]))]
@@ -722,3 +725,235 @@ def test_the_log_survives_restarts_and_updates(ca3):
     stock_ran = [op for op in e.ops if 222000 <= op[0] < 300000]
     assert not [op for op in e.ops if in_area(op) and op[1] == "erase"] and not [op for op in stock_ran if in_area(op)]
     assert all(op[1] == "write" and op[3] in (4, 12) for op in e.ops if in_area(op))
+
+
+# ---- ca0004: the optical patches (FW7a light copy, FW15b wear state; FW17 has nothing to port, docs/FIRMWARE-R09.md 8)
+CA4 = IMAGE[4]
+LIGHT_ON, LIGHT_OFF, WEAR_ASK = bytes([0xA1, 0x0A]), bytes([0xA1, 0x0B]), bytes([0xA1, 0x0F])
+HR, HR_OFF, SPO2 = bytes([0x69, 1]), bytes([0x6A, 1]), bytes([0x69, 3])
+
+
+@pytest.fixture(scope="module")
+def ca4():
+    out = full.patch(STOCK.read_bytes(), 4)
+    CA4.write_bytes(out)
+    return out
+
+
+def framed_chip(e):
+    """ringemu's chip model queues its 16-byte heart-rate frame whatever the driver set up.  This one queues the frame
+    the driver's own read expects (0x8377AC): 5 samples of each enabled light slot (registers 40 and 44, bit 7), then
+    the model's three extra words (1000, 1000, proximity).  Heart rate: the model's bytes; blood oxygen and raw: 26
+    bytes; the driver's not-worn set-up (both light slots off): 6.  Without it a ring found not worn never reads its
+    proximity word again.  A model of the chip as the driver reads it, not of a measured chip."""
+    stock, st = e.vc30_frame, {"w": 0, "fifo": bytearray(0x80)}
+    def frame(regs):
+        k, slots = e.vc30_k, [r for r in (0x40, 0x44) if regs.get(r, 0) & 0x80]
+        if k == 0: st["w"] = 0
+        light = [int(20000 + 600 * math.sin(2 * math.pi * ringemu.PULSE_BPM / 60 * (5 * k + i) / 25)) + 256 * s
+                 for i in range(5) for s in range(len(slots))]
+        for b in struct.pack(f">{len(light) + 3}H", *light, 1000, 1000, ringemu.VC30_PROX[e.on_finger]):
+            st["fifo"][st["w"]] = b
+            st["w"] = (st["w"] + 1) % 0x80
+        stock(regs)
+        e.vc30_fifo[:] = st["fifo"]
+        regs[4] = st["w"]
+    e.vc30_frame = frame
+
+
+def optical(image, cmds, ms, setup=lambda e: None, kernel="model"):
+    """A ring with the framed chip -> emu; e.reads: every read of the chip's queue as (ms, bytes); e.tx: a1 packets as (ms, packet)."""
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=image, kernel=kernel)
+    framed_chip(e)
+    for t, c in cmds: e.command(t, c)
+    setup(e)
+    go(e, ms)
+    e.reads = [(ev["t"], bytes.fromhex(ev["rx"])) for ev in e.trace if ev["kind"] == "bus" and ev.get("dev") == ringemu.VC30 and ev["tx"] == "ff"]
+    e.tx = [(ev["t"], bytes.fromhex(ev["data"])) for ev in e.trace if ev["kind"] == "ble_tx" and ev["data"][:2] == "a1"]
+    return e
+
+
+def copies(tx):
+    """The a1 0c packets put together as the phone does: [[read number, bytes, samples a frame, slots, extras, data]].
+    A head (n = 0) opens a read, the packets after it carry 1..12 bytes each; every read must be complete."""
+    out = []
+    for t, n in tx:
+        if n[1] != 0x0C: continue
+        if n[2] == 0:
+            assert not any(n[8:15])
+            out.append([*n[3:8], b""])
+        else:
+            assert 1 <= n[2] <= 12 and not any(n[3 + n[2]:15])
+            out[-1][5] += n[3:3 + n[2]]
+    assert all(len(r[5]) == r[1] for r in out)
+    return out
+
+
+rest = lambda e: [n for n in e.notified if n[0] != 0xA1]
+
+
+@pytest.mark.parametrize("ask, frame, slots", [(HR, 16, 1), (SPO2, 52, 2)])
+def test_light_copy_sends_every_queue_read_once_in_order(ca4, ca3, ask, frame, slots):
+    # FW7a, the RY02 test: a live measurement, a1 0a at 5 s, a1 0b at 20 s (50 ms off the chip's 200 ms grid, as every command here).  Every read of the chip's queue between the
+    # two arrives whole, numbered from 0, with its frame's shape; nothing before or after.  The measurement itself is the
+    # same run on ca0003: the same packets.
+    ringemu.PULSE_BPM = 60
+    cmds = [(3000, ask), (5050, LIGHT_ON), (20050, LIGHT_OFF)]
+    e, before = optical(CA4, cmds, 36000), optical(CA3, cmds, 36000)
+    got = copies(e.tx)
+    assert [n[1] for t, n in e.tx if n[1] != 0x0C] == [0x0A, 0x0B] and e.tx[0][1] == ringprobe.pkt(LIGHT_ON)     # echoed
+    fed = [rx for t, rx in e.reads if 5050 < t < 20050]
+    assert [r[0] for r in got] == list(range(len(got))) and [r[5] for r in got] == fed
+    assert len(fed) >= 15 * 5 * 16 // frame - 2 and all(r[1:5] == [frame, 5, slots, 3] for r in got)
+    assert all(5050 < t < 20050 for t, n in e.tx if n[1] == 0x0C) and any(t > 20050 for t, rx in e.reads)
+    assert rest(e) == rest(before) and [n for n in before.notified if n[0] == 0xA1] == [ca1.A1FF] * 2
+    if ask == HR:
+        readings = [n[3] for n in e.notified if n[:2] == HR and n[3]]
+        assert readings and all(abs(r - 60) <= 2 for r in readings), readings
+
+
+def plug(e, on):
+    e.charging = on
+    e.raise_pin(13)
+
+
+ENDS = {    # how the measurement ends: commands, events (ms, what), when it has ended by
+    "6a 01": ([(8050, HR_OFF)], [], 8500),
+    "the 30.5 s limit": ([], [], 34000),
+    "found not worn": ([], [(8000, lambda e: setattr(e, "on_finger", False)), (9500, lambda e: setattr(e, "on_finger", True))], 9000),
+    "the charger": ([], [(8000, lambda e: plug(e, True)), (9500, lambda e: plug(e, False))], 8500),
+    "the raw stream's start": ([(8050, bytes([0xA1, 4])), (9050, bytes([0xA1, 5]))], [], 9500),
+}
+
+
+@pytest.mark.parametrize("how", ENDS)
+def test_light_copy_ends_with_the_measurement(ca4, how):
+    # FW7a, the RY02 test (there: a copy left on over the stock stop killed the ring).  Live heart rate at 3 s, a1 0a at
+    # 4 s; the measurement ends; the next one (at t2) is not copied until a1 0a (t2 + 3 s) asks again, numbered from 0.
+    cmds, events, ended = ENDS[how]
+    t2 = ended + 2000
+    e = optical(CA4, [(3000, HR), (4050, LIGHT_ON), (t2, HR), (t2 + 3050, LIGHT_ON), *cmds], t2 + 6000,
+                lambda e: e.hw.update({f"ev{t}": at(t, lambda f=f: f(e)) for t, f in events}))
+    light = [t for t, n in e.tx if n[1] == 0x0C]
+    reads = [t for t, rx in e.reads]
+    assert any(t < ended for t in light)
+    # it ended (on the charger stock stops it and starts the chip again 0.7 s later by itself: reads go on, uncopied)
+    assert how == "the charger" or max(t for t in reads if t < t2) <= ended
+    assert e.uc.mem_read(full.LIGHT, 1)[0] == 1 and not [t for t in light if ended <= t < t2 + 3050]
+    assert sum(t2 < t < t2 + 3000 for t in reads) >= 5                                    # measuring again, not copied
+    again = copies([(t, n) for t, n in e.tx if t > t2])
+    assert again and [r[0] for r in again] == list(range(len(again)))
+    assert [r[5] for r in again] == [rx for t, rx in e.reads if t > t2 + 3050]
+    assert [n[1] for t, n in e.tx if n[1] in (0x0A, 0x0B)] == [0x0A, 0x0A]
+
+
+def test_light_copy_ends_when_the_phone_leaves(ca4):
+    # FW7a, the RY02 test.  The stock R09 goes on measuring when the link drops (to its 30.5 s limit): the copy's own check ends it.
+    e = optical(CA4, [(3000, HR), (4050, LIGHT_ON)], 12000, lambda e: e.hw.update(leave=at(8000, e.ble_disconnect)))
+    assert any(n[1] == 0x0C and t < 8000 for t, n in e.tx) and any(t > 9000 for t, rx in e.reads)
+    assert e.uc.mem_read(full.LIGHT, 1)[0] == 0
+
+
+def test_light_copy_skips_whole_reads_on_a_slow_link(ca4):
+    # FW7a, the RY02 test: a link that takes 4 notifications a second, the copy makes 15.  The send ring never wraps,
+    # the stock readings arrive, and what is copied is whole reads: the phone sees the missing ones as gaps in the numbers.
+    ringemu.PULSE_BPM = 60
+    sent, waiting = {}, [0]
+    def setup(e):
+        stock_call = e.rom_SystemCall_Stack
+        def slow_link():
+            if e.arg(0) == 0x3108 and e.now > 5050:
+                if sent.get(e.now // 500, 0) >= 2:
+                    e.uc.mem_write(e.arg(7), bytes(1))
+                    return 0
+                sent[e.now // 500] = sent.get(e.now // 500, 0) + 1
+            return stock_call()
+        e.rom_SystemCall_Stack = slow_link
+        e.hw["credits"] = {"at": 5000, "interval": 500, "fire": lambda: e.spawn("ble:done", 0x82DB7E | 1), "keep": True}
+        def queued(uc, a, size, _):
+            r, w = struct.unpack("<HH", uc.mem_read(full.TX_RING, 4))
+            waiting[0] = max(waiting[0], (w - r) % 128)
+        e.uc.hook_add(ringemu.UC_HOOK_CODE, queued, begin=full.QUEUE_PACKET, end=full.QUEUE_PACKET)
+    e = optical(CA4, [(3000, HR), (5050, LIGHT_ON)], 36000, setup)
+    got = copies(e.tx)
+    numbers = [r[0] for r in got]
+    assert waiting[0] <= patch_fw.LIGHT_ROOM + 3 and len(got) > 20 and numbers == sorted(numbers) and numbers[-1] > 2 * len(got)
+    fed = [rx for t, rx in e.reads if t > 5050]
+    assert all(r[5] == fed[r[0]] for r in got)                                  # each one the read its number says
+    readings = [n[3] for n in e.notified if n[:2] == HR and n[3]]
+    assert readings and all(abs(r - 60) <= 2 for r in readings), readings
+
+
+def test_with_the_copy_off_ca0004_sends_what_ca0003_sends(ca4, ca3):
+    # No a1 0a, no a1 0f: live heart rate, blood oxygen, the stock raw stream, ours, the log's status; taken off and put back.
+    cmds = [(2000, cmdmap.SET_TIME), (3000, HR), (9000, HR_OFF), (10000, SPO2), (18000, bytes([0x6A, 3])), (20000, bytes([0xA1, 4])),
+            (24000, bytes([0xA1, 5])), (25000, ON), (27000, OFF), (28000, LOG0E), (29000, bytes([0xA1, 0x0C])), (30000, HR)]
+    setup = lambda e: e.hw.update(off=at(33000, lambda: setattr(e, "on_finger", False)), on=at(36000, lambda: setattr(e, "on_finger", True)))
+    e, before = (optical(image, cmds, 40000, setup) for image in (CA4, CA3))
+    assert e.notified == before.notified and len(e.notified) > 60 and not a1(e, 0x0C)
+    assert [rx for t, rx in e.reads] == [rx for t, rx in before.reads]
+
+
+def test_wear_state_and_when_it_changed(ca4):
+    # FW15b, the RY02 test.  The clock is 06:00:00 at 2 s and steps a minute at a time.  Unknown until a measurement has
+    # looked (not "worn" from the driver's start value, nor in a measurement's first reads); worn; taken off at 130 s in a
+    # measurement: not worn, with the minute; put back at 200 s: the next measurement (250 s) finds it.  The hook only
+    # observes: every other packet and every queue read is stock's.
+    asks = [2500, 3350, 6000, 6500, 131000, 140000, 201000, 255000, 255500]
+    cmds = [(2000, cmdmap.SET_TIME), (3000, HR), (125000, HR), (250000, HR)] + [(t, WEAR_ASK) for t in asks]
+    setup = lambda e: e.hw.update(off=at(130000, lambda: setattr(e, "on_finger", False)), on=at(200000, lambda: setattr(e, "on_finger", True)))
+    e, stock = (optical(image, cmds, 256000, setup) for image in (CA4, STOCK))
+    got = a1(e, 0x0F)
+    assert len(got) == len(asks) and not any(any(n[7:15]) for n in got) and e.notified.count(ca1.A1FF) == 0
+    state = [(n[2], int.from_bytes(n[3:7], "little")) for n in got]
+    assert state[0] == state[1] == (0, 0)                                       # before any verdict, and 0.35 s into the first
+    assert state[2] == state[3] == (1, SIX)                                     # worn: seen within 3 s
+    assert state[4] == state[5] == state[6] and state[4][0] == 2 and 0 <= SIX + 128 - state[4][1] < 60     # off at 130 s
+    assert state[7] == state[8] and state[7][0] == 1 and 0 <= SIX + 248 - state[7][1] < 60                # on: the 250 s one
+    assert state[7][1] > state[4][1] > SIX
+    assert rest(e) == rest(stock) and stock.notified.count(ca1.A1FF) == len(asks)
+    assert [rx for t, rx in e.reads] == [rx for t, rx in stock.reads] and len(e.reads) > 100
+
+
+STEPS = range(0, 200, 25)                   # a stop request at each 25 ms of the chip's 200 ms between two queue reads
+
+
+def stops_in_the_batch(image, copy, cut=None):
+    """Real kernel: eight live measurements, 4 s apart, each ended by 6a 01 at 2 s + one of STEPS.  cut: the measurement
+    in whose queue read (hub, right after the bus read) the chip stop's own writes are made, as 0x8355D4 called from
+    another task would: the two flags to 0, the chip stopped."""
+    cmds, done = [], []
+    for i, step in enumerate(STEPS):
+        t = 3000 + 4000 * i
+        cmds += [(t, HR), (t + 2000 + step, HR_OFF)] + ([(t + 350, LIGHT_ON)] if copy else [])
+    def setup(e):
+        def mid_read(uc, a, size, _):
+            if cut is not None and not done and e.now > 3000 + 4000 * cut + 1000:
+                done.append(e.now)
+                e.uc.mem_write(0x20C101, b"\0")
+                e.uc.mem_write(0x20C014, b"\0")
+                e.hw.pop("vc30", None)
+        e.uc.hook_add(ringemu.UC_HOOK_CODE, mid_read, begin=0x8378AE, end=0x8378AE)
+    e = optical(image, cmds, 3000 + 4000 * len(STEPS), setup, kernel="real")
+    assert cut is None or done
+    return e
+
+
+@stock_tests.needs_rom
+@pytest.mark.parametrize("copy, cut", [(False, None), (True, None), (True, 3)])
+def test_measurement_stop_at_every_point_of_a_sample_batch(ca4, copy, cut):
+    # FW17 on the R09: nothing to patch (the sample handler and every protocol stop run in one task, hub; the direct
+    # chip stop writes two flags and a chip register).  The check: under the real kernel, stops swept over the batch,
+    # with and without the copy, and one made in the middle of a queue read: no fault, no hang (optical's go), every
+    # measurement ended where it was asked to, and the phone got what stock sends.
+    e = stops_in_the_batch(CA4, copy, cut)
+    for i, step in enumerate(STEPS):
+        t = 3000 + 4000 * i
+        mine = [r for r, rx in e.reads if t <= r < t + 4000]
+        assert len(mine) >= (5 if cut == i else 8) and mine[-1] <= t + 2000 + step + 30, (i, mine[-3:])
+    if copy:
+        got = copies(e.tx)
+        assert sum(r[0] == 0 for r in got) == len(STEPS) and len(got) > 6 * len(STEPS)
+    if cut is None:
+        stock = stops_in_the_batch(STOCK, False)
+        assert [n[:3] for n in rest(e)] == [n[:3] for n in rest(stock)] and len(rest(e)) > 2 * len(STEPS)

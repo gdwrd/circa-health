@@ -208,6 +208,9 @@ Flash:
   `0x840000`..`0x84D000`.
 - The staged update file must fit `0x84E000`..`0x872000` (147,456 bytes): the stock image body is 137,580 bytes, so a
   patched image may add at most 9,876 bytes before it reaches the history area. This is the tighter limit.
+- The built images (`emu/patch_r09_full.py`) end at `0x847EC8` (`ca0002`, 1,372 bytes added), `0x8483A0` (`ca0003`,
+  2,612) and `0x848504` (`ca0004`, 2,968 of the 9,876): from `ca0003` on the image runs past `0x848000`, into the range
+  the second bullet calls unnamed.
 - Motion-log area: `0x87D000` is taken (temperature). `0x87E000`..`0x880000` (8 KB, two sectors) is named nowhere in
   the image and reads blank in the emulator. Confidence low until it is read on the ring.
 
@@ -236,15 +239,19 @@ byte is `[r7, #1]` (RY02 `[r6]`); the displaced code is two stores (`strb r6,[r7
 | FW12 sample numbering | ports as is (addresses only) | Lives inside FW1's code; one RAM word. | `SEQ` in the free RAM | numbers run without gaps |
 | FW4 motion-only (`A1 07` / `08`), still veto, FW11 auto-off | ports with changes | The motion code matches (start flag, read tick, still decision), with the state fields 2 bytes lower. `A1 07` and `A1 08` are stock R09 commands: new numbers. The R09 keeps a second flag (`0x209CA4`, set by `A1 04`, read at `0x82C946`) whose meaning is not known. | `START_SAMPLING` `0x20BDC1`, `READ_TICK` `0x832C9E`, `STILL_CALL` `0x832E76` (`00f0c4fa`), `STILL_CHECK` `0x833402`, mode byte `0x209CA5` | mode `0x10` streams with no gaps and no stock raw packets; the stock 1 s code ignores mode `0x10`; stream ends when the link drops |
 | FW6 double tap (`A1 09`) | ports as is (addresses only) | Works on the samples in the batch hook; `09` is free. The thresholds were recorded on the RY02 ring: they need a recording from the R09 on a finger. | inside FW1's hook; 8 state bytes in free RAM | the `taps.csv` test against the R09 image |
-| FW7a light copy (`A1 0A` / `0B` / `0C`) and its stop hook | needs a new design | Other chip, other driver, no drain timer, other sample format (below). | read: the call at `0x8378AA`; stop: `0x835726` or the chip-stop function `0x836CC2` | each FIFO read is copied once; the copy ends at every kind of measurement end |
-| FW17 batch lock | needs a new design (probably not needed) | `BATCH`, `WORK_PTR` and the algorithm it protects are not in the image. Whether the R09's algorithm has a race of its own is not known. | none | a stop in the middle of a sample batch, under the real kernel |
-| FW15b wear state (`A1 0F`) | ports with changes | The command part ports (number free). The hook moves to the R09 driver's verdict, which has another encoding and is produced per interrupt, not per batch. | hook `0x8351A8` (`bl 0x836D1E`, returns 2 = worn) or the store after it `0x8351AC` (`a8722846`); `CLOCK` `0x208BE0` | a finger-off run (`on_finger = False`): state changes once, with the clock of that minute |
+| FW7a light copy (`A1 0A` / `0B` / `0C`) and its stop hook | new design, built in `ca0004` (section 8) | Other chip, other driver, no drain timer, other sample format (below). | read: the call at `0x8378AA` (`fdf7e4f9`); stop: the first call inside the chip-stop function, `0x836CC6` (`01f0f2fa`) | each FIFO read is copied once; the copy ends at every kind of measurement end |
+| FW17 batch lock | not needed (section 8) | `BATCH`, `WORK_PTR` and the algorithm it protects are not in the image. The R09's sample handler and every stop a command, a timer or the charger asks for run in one task (`hub`); the direct chip stop writes two flag bytes and one chip register. | none | stop requests at every 25 ms of a sample batch and one inside a FIFO read, under the real kernel |
+| FW15b wear state (`A1 0F`) | ports with changes, built in `ca0004` (section 8) | The command part ports (number free). The hook is the wear detector's one call, not the verdict `0x836D1E`: the verdict reads 2 (worn) from the boot on, before any measurement. | hook `0x8366D0` (`fff7befc`, `bl 0x836050`); `CLOCK` `0x208BE0` | a finger-off run (`on_finger = False`): state changes once, with the clock of that minute; back on: changes again |
 | FW16 `A1 10` peek | ports as is (addresses only) | Reads memory by range; ROM, RAM and flash ranges are the same (same ROM and SDK; 512 KB flash assumed as on the RY02). | command glue only | reads of ROM, RAM, flash; refusals |
 | FW16 `A1 11` crash record, boot / fault / reset hooks | ports as is (addresses only) | `main`'s last call, the watchdog callback literal and its store are matched; the HardFault slot and `pxCurrentTCB` are ROM RAM. `FAULT_SPIN` gets a new address (`ringprobe.py` keeps a copy). | `SCHED_CALL` `0x8269B8` (`ecf703dc`), `WDG_CB_LITERAL` `0x8267C0` (`0x826507`), `STOCK_WDG_CB` `0x826506`, block above the `.bss` fill | boot count, a forced fault, a `WDG_SystemReset` |
 | FW16 `A1 12` AON read | ports as is (addresses only) | ROM call only. | `AON_READ` `0x32F94` | read of `0x1C0`.. |
 | FW16 `A1 13` fault selector | ports as is (addresses only) | One byte of patch RAM. | free RAM | set, read back |
-| FW8 motion log (`A1 0D` / `0E`) | ports with changes | Records (batch hook) and the closer port: the clock step call and the clock word are matched. The flash area cannot stay: `0x87D000` is the temperature history. With `0x87E000`..`0x880000` the log has 32 pages, not 48: page count, wrap and sector arithmetic in `STORE`, `SCAN`, `PAGE_INFO`, `LOG_CMD` change. | `CLOCK_CALL` `0x82731A` (`fff74aff`), `CLOCK_STEP` `0x8271B2`, `CLOCK` `0x208BE0`, `FLASH_WRITE` `0x829598`, `FLASH_ERASE` `0x829550` | the FW8 tests with the new area; the temperature day at `0x87D000` still stores and reads back |
-| version tag and image header | ports with changes | The R09 holds the version as three pieces (`RT09_`, `3.10.22_`, `260420`) in three places (`0x827EAC`, `0x82D6E8`, `0x82F0DC`) plus the wrapper, not as one text three times. `ctrl_flag` is `0x0981` as on the RY02. | replace `260420` (4 times) with the 6-character tag; `.bss` length literal `0x826730` | version command and device information show the tag; the emulated update installs |
+| FW8 motion log (`A1 0D` / `0E`) | ports with changes | Records (batch hook) and the closer port: the clock step call and the clock word are matched. The flash area cannot stay: `0x87D000` is the temperature history. With `0x87E000`..`0x880000` the log has 32 pages, not 48. Only three numbers change in the port: the area's address (`0x87E000`), the page count 32 in `SCAN` (with its last page, 31) and the page count 32 in `STORE`; `PAGE_INFO`, `LOG_CMD` and the sector arithmetic are the RY02's text. Added, not on the RY02: `CHECK` before the first write after a boot (an area that is neither blank nor ours stops the log: state 1, nothing written or erased) and `A1 0E 57 49 50 45` ("WIPE"), which erases both sectors. | `CLOCK_CALL` `0x82731A` (`fff74aff`), `CLOCK_STEP` `0x8271B2`, `CLOCK` `0x208BE0`, `FLASH_WRITE` `0x829598`, `FLASH_ERASE` `0x829550` | the FW8 tests with the new area; the temperature day at `0x87D000` still stores and reads back |
+| version tag and image header | ports with changes | The R09 holds the version as three pieces (`RT09_`, `3.10.22_`, `260420`) in three places plus the wrapper, not as one text three times; the three `260420` pieces are at `0x827EB8`, `0x82D6F4`, `0x82F0E8`. `ctrl_flag` is `0x0981` as on the RY02. | replace `260420` (4 times) with the 6-character tag; `.bss` length literal `0x826730` | version command and device information show the tag; the emulated update installs |
+
+Two more matches, used by the tests only (the builder calls neither): the stack's "send data complete" routine that
+sends the next waiting packet, `0x82DB7E` (RY02 `0x82A5CE`), right before `QUEUE_PACKET`; and qc_app's stack request,
+`7 << 9` = 3,584 bytes at `0x827372` (RY02 `0x825296`). The send ring itself is `TX_RING` `0x209E46` (RY02 `0x209A32`): u16 next to send, u16 next free, 128 slots of 16 bytes.
 
 FW8 with 32 pages: a wrap is 32 × 62 = 1984 minutes; the area holds 992 to 1984 minutes, so the phone must sync at
 least every 16.5 hours (RY02: 33).
@@ -268,18 +275,25 @@ least every 16.5 hours (RY02: 33).
 | What | Why it is a guess | What settles it |
 |---|---|---|
 | First-level dispatcher `0x82B616` and the command-byte differences | taken from `emu/R09-optical.md`, not derived again | not needed by any patch |
-| The wear verdict's values other than 2, and whether it reads "worn" for the first second of a measurement as the RY02 does | only `2 = worn` was read; the thresholds are not traced | an emulator run with `on_finger = False`, logging `0x208556` |
-| Which chip-stop call ends which measurement | `0x835726` ran once in run 1; the other three callers were not traced | break on all four across `69 01`, `6A 01`, a scheduled measurement, a not-worn stop |
-| A race like FW17's on the R09 | which task runs the sample handler and which the stop was not traced | `RINGEMU_KERNEL=real`, stop requests at every point of a sample batch |
+| The wear thresholds on a finger | the detector's rule is read (section 8) but its proximity numbers come from the emulator's chip model (`0x1800` on, `0x0400` off) | `A1 0F` and `A1 0C` on a worn and an unworn ring |
+| The chip's frames in the not-worn set-up and in blood-oxygen mode | read from the driver's own FIFO parser (`0x8377AC`), fed by a model written from that parser; no frame from a real chip was seen | a light copy (`A1 0A`) from the ring in each mode |
+| Which stock event calls the direct chip stop `0x829A3A(0xFF)` after the boot | its seven callers (`0x829AB6`..`0x829C70`) were not traced; it ran once, 1.3 s after boot, in the timer task | not needed: the stop hook sits inside the chip stop and covers it |
 | Flash `0x87E000`..`0x880000` and `0x848000`..`0x84E000` are free | no reference in the app image and blank in the emulator only; the ROM's and the boot patch's flash use is unknown; no R09 flash dump exists | reading both ranges on the ring (needs the peek command, so the first patched image must not write flash) or an SWD dump |
 | Whether an RT09 board installs a modified image | `ctrl_flag 0x0981` is the RY02's value; nothing was tried | only a real install; the project rule is that no firmware goes on the R09 until that is decided |
 | The flag `0x209CA4` (set by `A1 04`, written at `0x829412`, read at `0x82C946`) | its readers were not traced | read `0x82C900`..`0x82C960`; run motion-only with and without it |
-| That mode `0x10` is ignored by the stock raw code | only the `== 4` test at `0x827E44` was read; `0x827F1A`..`0x828060` was not | emulator: set `0x209CA5` = `0x10` and watch for stock packets or timer starts |
-| "Set the start flag and call `READ_TICK(0)`" starts sampling on the R09 | the per-tick handler is matched at similarity 0.43; only its first 60 instructions were compared by hand | the ported `A1 07` test |
-| `r0` at the fall-through while charging | `0x828CEE` was not read; a value of 7..19 would be taken for a sub-type | reload the sub-type in the hook (then it does not matter) |
 | What `A1 01`, `06`, `07` do inside `0x833708`, `0x833E7A`, `0x833F0E` | not traced | not needed: our patches do not call them |
 | Which `ftl_save` block is which | matched by size and order | not needed by any patch |
 | Tap thresholds on the R09 | recorded on the RY02 ring only | a labelled tap recording from the R09 |
+
+Settled since (emulator, `emu/test_r09_full.py`):
+
+- "Set the start flag and call `READ_TICK(0)`" starts sampling (`A1 15`, `test_motion_only_stream_has_no_gaps_while_still`),
+  except in the first 1.7 s after a boot, when the firmware's own first read tick ends the sampling it started.
+- Mode `0x10` is ignored by the stock raw code while its 1 s timer is not running: no stock raw packet in the
+  motion-only stream (same test).
+- `r0` after the fall-through is not used by the stock tail; the hook reloads the sub-type, so `r0` while charging does
+  not matter (`test_reads_work_on_the_charger`, `test_every_other_sub_type_answers_as_stock`).
+- The wear verdict's values, which chip-stop call ends which measurement, and the FW17 race: section 8.
 
 ## 7. Command map (stock RT09 3.10.22)
 
@@ -451,3 +465,120 @@ Reading the flash table:
 - `0x87e000`..`0x880000`: 8 KB
 
 The worn night: 9.0 h, 173 flash writes, 299 bytes, 0 erases; update with the stock image completed: True; day phase notes: none.
+
+## 8. Optical patches on the R09 (`ca0004`)
+
+`ca0004` = `ca0003` plus three calls redirected in the optical driver and a gate in front of the `A1` commands. It
+writes nothing new to flash and needs no new RAM. Evidence: disassembly of the stock image (addresses below) and
+emulator runs with the model kernel unless said otherwise; no byte was sent to a ring.
+
+### Tasks
+
+- The chip's interrupt handler `0x83384C` posts message (3, 0) with `0x82744C`. The task `hub` (entry `0x8273F7`,
+  created at `0x827446`, stack `5 << 9` = 2,560 bytes, priority 2) takes it: `0x8273B0` → `0x833C94` → `0x8355C6` →
+  `0x835594` → the sample handler `0x83518E`, which reads the FIFO (`0x83644E` → `0x8377AC`), runs the wear detector
+  and the pulse library. Every run of `0x83518E` seen was in `hub`, under both kernels.
+- A measurement is asked for with `0x833C60` (on) and `0x833C46` (off), which only post messages (3, 1) / (3, 2); `hub`
+  runs them as `0x83563C` / `0x8356F0`. So the handler and every requested stop are the same task, one after the other.
+- Stock code queues packets (`QUEUE_PACKET` `0x82DBB0`) from the timer task (the `69` readings, `0x82A1E8`), the
+  Bluetooth task (`0x82B172`) and qc_app; never from `hub`. The ring has no lock.
+
+### Which chip stop ends which measurement
+
+The chip stop is `0x836CC2`: `bl 0x8382AE` with 2 (register `7B` = `a5`), then with 0 (`7B` = `00`); its argument is not
+used. Four callers:
+
+| Caller | In | Ends |
+|---|---|---|
+| `0x835726` | request-off `0x8356F0`, the request mask `0x20C010` became 0; task `hub` | `6A 01` (posted from `0x82AF92`); the real-time limit, 30.5 s after `69 01` (posted by `m_heart_rate_timer_id`, `0x82A3BA`); the not-worn stop (same timer, `0x829FEC`); a scheduled measurement, 15 s after its start (timer, `0x834480`); the charger (qc_app, `0x83438A`, mask `0xFFFF`); `A1 04` and `A1 05` (off `0xFFFF`, then on `0x800`) |
+| `0x835716` | the same handler, the last bit of `0xA0` cleared while other bits stay: stop, then set up again with `0x834FC4` | a change of mode in a running measurement; not seen in a run |
+| `0x83574E` | `0x83574A`, called from qc_app's start (`0x82728C`) | nothing: the boot, at 1 ms |
+| `0x8355E0` | `0x8355D4`: clears `0x20C101` and `0x20C014`, stops; called from `0x829A3A(0xFF)` (`0x829A6C`) and, through `0x83575E`, from `0x827480` (shutdown and update paths) and `0x8275FA` | seen once, 1.3 s after boot, in the timer task |
+
+A dropped link ends nothing: the real-time measurement ran on to its 30.5 s limit. On the charger stock stops the
+measurement and starts the chip again 0.7 s later by itself.
+
+### Light copy (FW7a)
+
+- Hook: the FIFO read `0x8377AC(dev, &read index, write index)` has one caller and one bus read, `0x8378AA`:
+  `bl 0x834C76` (`fdf7e4f9`, register `0xFF`, buffer `sp + 0x2C`, length `r7`) → `bl LIGHT_COPY`. The copy makes the
+  stock call, keeps its result for the caller (0, or −1: nothing copied) and then queues packets. The other calls of
+  `0x834C76` read registers, not samples. Chips with ID1 `0x30` take another path (`0x837AB0`); ours is `0x10`.
+- What a read holds: whole frames only, at most `0x80` bytes. A frame is `spf` samples of each enabled light slot
+  (interleaved), then the extra words; `2 × (slots × spf + extras)` bytes, big-endian u16. `spf` = `dev[4]`; slots and
+  extras are counted by `0x83773A` into the caller's `[sp + 0x14]` and `[sp + 0x18]`. Seen: heart rate (`69 01`, `0A`,
+  `0B`, `08`, scheduled) 16 bytes = 5 × 1 + 3; blood oxygen (`69 03`) 26 = 5 × 2 + 3, read two at a time (52); raw
+  (`A1 04`) 26; after a not-worn verdict 6 = 0 + 3. The modes are not traced one by one: the head packet carries the
+  shape, so the phone needs no table.
+- Packets, per read: a head `A1 0C 00 <read number> <bytes> <spf> <slots> <extras>`, then `A1 0C <n> <n bytes>` with
+  `n` = 1..12 (the RY02's packet) until the read is sent; unused bytes 0, byte 15 the checksum. `n` = 0 marks the head:
+  the RY02 never sends it. The read number is one byte, 0 at `A1 0A`, +1 for every read while the copy is on.
+- The phone: a head opens a read; the packets after it are appended until `bytes` are there. A head arriving early, or
+  a number that is not the last + 1 (mod 256), means lost reads: drop the open one and go on. The extras' meaning (two
+  channels and the proximity word last, in heart-rate mode) is in `emu/R09-optical.md`.
+- Rate: 5 reads a second in heart-rate mode = 15 packets a second (RY02: about 10). Before a read is copied the
+  send ring (`TX_RING`, 128 slots) must hold fewer than `LIGHT_ROOM` = 16 waiting packets; otherwise the whole read is
+  skipped and its number is still used, so the phone sees the gap and never a half read. A read is at most 12 packets:
+  so no more than 27 packets ever wait.
+- On / off: `A1 0A` / `A1 0B`, echoed. Off by itself when the phone is gone (`CONNECTED` `0x82CF6A` answers 0 at a read:
+  a dropped link does not stop the measurement) and at every chip stop.
+- Stop hook: the first call inside the chip stop, `0x836CC6`: `bl 0x8382AE` (`01f0f2fa`) → `bl LIGHT_STOP`, which
+  clears the copy flag and the wear state's read count and goes on to `0x8382AE` with `r0` kept. One hook for all four
+  callers, so no measurement end can be missed. A new measurement is copied only after a new `A1 0A`.
+- Stack: the copy adds 40 bytes below the FIFO read's frame plus `QUEUE_PACKET`. Real kernel, `hub` (2,560 bytes): the
+  lowest free stack in a copied run was 1,520 bytes (heart rate) and 2,028 (blood oxygen), both inside stock code
+  (`0x841CA8`, `0x839534`), not in the copy.
+- Known limit: `hub` now queues packets too, a fourth task on a ring without a lock (stock already has three). A
+  packet queued in the few instructions between another task's copy into a slot and its index store would be lost or
+  mixed. Not seen in any run; the phone would see a bad checksum or a missing number.
+
+### Wear state (FW15b)
+
+- The verdict `0x836D1E(info)`, stored at `0x8351AC` into `0x208556`: 2 when the driver is not set up
+  (`[0x20C1F8 + 0x14]` = 0) or the mode is raw (`info[9]` 7 or 8); else `0x836674`: 2 when the proximity channel is off,
+  else the detector's stored state `[[0x208588 + 0x14] + 3]`: 1 = not worn, 2 = worn. No other value.
+- That state starts as 2 and a measurement start (`0x835B2C`..`0x835B92`) keeps the last one. So the verdict reads
+  "worn" from the boot on (stored at 301 ms, no measurement), and in the first reads of every measurement it is the
+  previous measurement's. It cannot be the hook.
+- The detector `0x836050` (one call, `0x8366D0`, after each FIFO read with new data) answers a change only: 1 = now not
+  worn (three proximity samples in a row under the low mark; 0.6 s in the model), 2 = now worn, 0 = no change. A ring
+  worn since the boot never gets a 2.
+- Hook: `0x8366D0`: `bl 0x836050` (`fff7befc`) → `bl WEAR_SEEN`, which makes the stock call, returns its result, and
+  takes: a change at once; else, from the fifth detector run of a measurement on, the detector's current state
+  (`[state + 2]`). Four runs are 0.8 s, longer than the three samples a not-worn decision needs. The count is cleared
+  at every chip stop.
+- `A1 0F` answers `A1 0F <state> <t 4 LE>`, the RY02's layout: state 0 unknown (no measurement has looked since the
+  boot), 1 worn, 2 not worn; `t` = the clock word `0x208BE0` when the state last changed (it steps once a minute).
+- Against the RY02: lost: nothing in the layout. New: "worn" is known 1 s into a measurement, not at its first batch;
+  raw modes (`A1 04`) and a set-up without the proximity channel leave the state as it was; between the low and the
+  high mark (0.3 and 0.4 of the span) the state stays what the last measurement left.
+- `ca0003` and older answer `A1 0F` as stock does (`A1 FF`); `A1 0A` / `0B` too.
+
+### FW17: not needed
+
+- The RY02's fault: the stop (task `hub`) cleared a work pointer while qc_app was inside the pulse batch. On the R09
+  the batch (FIFO read, detector, pulse library) runs in `hub` itself, and every stop a command, a timer or the charger
+  asks for is a message to `hub`: it runs between two batches, never inside one.
+- The stops that are direct calls (`0x8355D4`, `0x83574A`: boot, shutdown, update, and the `0x829A3A(0xFF)` path) can
+  run in another task while `hub` is in a batch. They write two flag bytes (`0x20C101`, `0x20C014`) and the chip's
+  register `7B`, through the bus helper `0x834CAE`, which takes the bus mutex (`0x208C8C`) as the FIFO read does. No
+  pointer is written; the driver's blocks are never freed.
+- Run (real kernel, `test_measurement_stop_at_every_point_of_a_sample_batch`): eight measurements, `6A 01` at every 25 ms
+  of the 200 ms between two reads, with the copy and without; and the direct stop's writes made in the middle of a FIFO
+  read. No fault, no hang, each measurement ends within 30 ms of its request, the phone gets the packets stock sends (compared by type and order: under the real kernel the readings' timing moves).
+
+### RAM and flash
+
+- RAM: nothing new. `LIGHT` (`0x20E7F0`, 1 byte) and `WEAR` (`0x20E7F4`, 8 bytes) keep their RY02 places, inside the
+  `.bss` fill since `ca0002`; the read number is the spare byte `0x20E7F2`, the detector-run count the spare byte
+  `0x20E7F5`. Patch RAM still ends at `0x20E8A0`.
+- Flash: 356 bytes of code after `ca0003`'s; the image ends at `0x848504` (2,968 of 9,876 bytes used). In `CMD` (before
+  `FAULT_SPIN`, same length) one compare and one target change, as for `ca0003`: sub-types `0A`..`13` go to the new
+  gate, which answers `0A`, `0B`, `0F`, lets `0C` leave as stock and passes the rest to `ca0003`'s code.
+
+### What the Android app must change
+
+- Light: decode the head packet (`n` = 0) and rebuild reads; samples are big-endian u16 in frames, not 3-byte tagged
+  values; use the read number for gaps. Send `A1 0A` after each measurement start, not once.
+- Wear: nothing in the packet; treat state 0 as "not known yet" for the first second of the first measurement.
+- Both only on a ring whose version ends `ca0004` or later; older R09 builds answer `A1 FF`.
