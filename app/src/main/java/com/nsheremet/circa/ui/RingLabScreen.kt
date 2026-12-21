@@ -41,6 +41,7 @@ import com.nsheremet.circa.Prefs.ringAddress
 import com.nsheremet.circa.Prefs.ringFirmware
 import com.nsheremet.circa.RecordingService
 import com.nsheremet.circa.RingInfo
+import com.nsheremet.circa.dumpRing
 import com.nsheremet.circa.flashFirmware
 import com.nsheremet.circa.lightFile
 import com.nsheremet.circa.readRingInfo
@@ -58,6 +59,10 @@ import java.time.LocalDateTime
 private const val BUNDLED_PATCH = "RY02_3.00.33_fullaccel.bin"
 /** Colmi's own RY02 3.00.33 image, unchanged: the way back from any patch. */
 private const val BUNDLED_STOCK = "RY02_3.00.33_250117.bin"
+/** Our first R09 build (stock RT09 3.10.22 plus the A1 10 memory read), emu/patch_r09.py; only run in the emulator so far. */
+private const val BUNDLED_R09_PATCH = "RT09_3.10.22_ca0001.bin"
+/** Colmi's own RT09 3.10.22 image, unchanged: the way back. */
+private const val BUNDLED_R09_STOCK = "RT09_3.10.22_260420.bin"
 
 /** Settings > Ring lab: record the patched firmware's full-rate motion stream, and install a firmware file on the ring. */
 @Composable
@@ -65,9 +70,11 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = (ctx as ComponentActivity).lifecycleScope
     val c = AppTheme.colors
-    // A1 commands can wipe a stock ring's calibration (R09: A1 01) and the bundled images are RY02 only.
+    // A1 commands can wipe a stock ring's calibration (R09: A1 01): an R09 gets only the check, the two R09 files and the dump.
     val firmware = ctx.ringFirmware
-    if (firmware?.startsWith("RY02") != true) {
+    val ry02 = firmware?.startsWith("RY02") == true
+    val r09 = firmware?.startsWith("RT09_3.10.22_") == true
+    if (!ry02 && !r09) {
         BackHandler { onBack() }
         return LargeTitleScaffold(
             "Ring lab",
@@ -75,7 +82,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         ) {
             item {
                 Text(
-                    "Ring lab works only with the patched RY02 firmware. The active ring reports ${firmware ?: "no firmware read yet: sync first"}.",
+                    "Ring lab works only with RY02 firmware or an R09 on RT09_3.10.22. The active ring reports ${firmware ?: "no firmware read yet: sync first"}.",
                     style = AppType.footnote, color = c.secondaryLabel,
                     modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l),
                 )
@@ -88,6 +95,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val shareDir = File(ctx.cacheDir, "share")
     // Labelled motion and light recordings only: the old circa-motion.csv has no dash after "motion".
     fun recordings() = shareDir.listFiles { f -> (f.name.startsWith("circa-motion-") || f.name.startsWith("circa-light-")) && f.name.endsWith(".csv") }.orEmpty()
+    fun newestDump() = shareDir.listFiles { f -> f.name.startsWith("circa-ringdump-") && f.name.endsWith(".zip") }.orEmpty().maxByOrNull { it.lastModified() }
 
     var recording by remember { mutableStateOf<Job?>(null) }
     var samples by remember { mutableIntStateOf(0) }
@@ -101,6 +109,10 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     var lightJob by remember { mutableStateOf<Job?>(null) }
     var lightSamples by remember { mutableIntStateOf(0) }
     var lightNote by remember { mutableStateOf("") }
+    var dumpJob by remember { mutableStateOf<Job?>(null) }
+    var dumpNote by remember { mutableStateOf("") }
+    var dumpStopped by remember { mutableStateOf(false) }
+    var hasDump by remember { mutableStateOf(newestDump() != null) }
 
     var file by remember { mutableStateOf<FirmwareFile?>(null) }
     var ringInfo by remember { mutableStateOf<RingInfo?>(null) }
@@ -110,9 +122,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     var flashing by remember { mutableStateOf(false) }
     var flashNote by remember { mutableStateOf("") }
 
-    val busy = recording != null || lightJob != null || flashing || checking
-    // leaving mid-update would hide its result; a stray touch in a pocket must not end a recording (Stop does)
-    BackHandler { if (!flashing && recording == null && lightJob == null) onBack() }
+    val busy = recording != null || lightJob != null || flashing || checking || dumpJob != null
+    // leaving mid-update would hide its result; a stray touch in a pocket must not end a recording or a dump (Stop does)
+    BackHandler { if (!flashing && recording == null && lightJob == null && dumpJob == null) onBack() }
     val view = LocalView.current
     DisposableEffect(busy) { view.keepScreenOn = busy; onDispose { view.keepScreenOn = false } }
 
@@ -178,6 +190,23 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         }
     }
 
+    fun toggleDump() {
+        dumpJob?.let { dumpStopped = true; it.cancel(); return }
+        dumpNote = "Connecting…"; dumpStopped = false
+        holdForeground()
+        dumpJob = scope.launch {
+            var error: String? = null
+            try {
+                error = withContext(Dispatchers.IO) { dumpRing(ctx, address!!, shareDir) { dumpNote = it } }
+            } finally {
+                ctx.stopService(foreground)
+                dumpJob = null
+                hasDump = newestDump() != null
+                dumpNote = error ?: if (dumpStopped) "Stopped: the dump file keeps what was read" else "Complete"
+            }
+        }
+    }
+
     fun flash(fw: FirmwareFile) {
         flashing = true
         scope.launch {
@@ -188,7 +217,8 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 val after = withContext(Dispatchers.IO) { ringAfterUpdate(ctx, address!!) }
                 ringInfo = after
                 flashNote = if (after == null) "File sent, but the ring has not come back yet. Put it on the charger and try Check ring."
-                else "Done. The ring reports firmware ${after.firmware ?: "unknown"}."
+                else "Done. The ring reports firmware ${after.firmware ?: "unknown"}." +
+                    if (r09) " If that is still the old version, the ring did not take the file; press Check ring to read it again." else ""
             }
             flashing = false
         }
@@ -196,9 +226,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
 
     LargeTitleScaffold(
         "Ring lab",
-        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(enabled = !flashing && recording == null && lightJob == null) { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(enabled = !flashing && recording == null && lightJob == null && dumpJob == null) { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
     ) {
-        item {
+        if (ry02) item {
             SettingsGroup(
                 "Raw motion",
                 "Records every accelerometer sample (25 a second) to a file you can share. Needs the patched firmware; stock firmware sends one sample a second. " +
@@ -216,7 +246,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                     }
                 }
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow(if (recording != null) "Stop recording" else "Start recording", enabled = address != null && lightJob == null && !flashing && !checking, onClick = ::toggleRecording)
+                ButtonRow(if (recording != null) "Stop recording" else "Start recording", enabled = address != null && lightJob == null && !flashing && !checking && dumpJob == null, onClick = ::toggleRecording)
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Status", motionNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -246,13 +276,13 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 ButtonRow("Delete recordings", enabled = hasRecording && recording == null && lightJob == null) { confirmDelete = recordings().size }
             }
         }
-        item {
+        if (ry02) item {
             SettingsGroup(
                 "Light",
                 "Records the optical sensor's samples to a file shared with the motion recordings. " +
                     "Runs a live heart rate measurement while recording, so the green light is on. Needs the patched firmware.",
             ) {
-                ButtonRow(if (lightJob != null) "Stop recording" else "Start recording", enabled = address != null && recording == null && !flashing && !checking, onClick = ::toggleLight)
+                ButtonRow(if (lightJob != null) "Stop recording" else "Start recording", enabled = address != null && recording == null && !flashing && !checking && dumpJob == null, onClick = ::toggleLight)
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Status", lightNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -266,17 +296,29 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 "Installs an update file on the ring over Bluetooth. A file that is wrong for this ring, or modified code that fails to start, " +
                     "can leave the ring unusable with no way to repair it. Keep the ring on its charger and next to the phone until it restarts.",
             ) {
-                ButtonRow("Use built-in full-rate motion patch", enabled = !busy) {
-                    file = FirmwareFile(ctx.assets.open(BUNDLED_PATCH).use { it.readBytes() })
-                    flashNote = ""
+                if (ry02) {
+                    ButtonRow("Use built-in full-rate motion patch", enabled = !busy) {
+                        file = FirmwareFile(ctx.assets.open(BUNDLED_PATCH).use { it.readBytes() })
+                        flashNote = ""
+                    }
+                    Hairline(Modifier.padding(start = AppSpace.l))
+                    ButtonRow("Restore stock firmware", enabled = !busy) {
+                        file = FirmwareFile(ctx.assets.open(BUNDLED_STOCK).use { it.readBytes() })
+                        flashNote = ""
+                    }
+                    Hairline(Modifier.padding(start = AppSpace.l))
+                    ButtonRow("Choose update file", enabled = !busy) { pick.launch(arrayOf("*/*")) }
+                } else {
+                    ButtonRow("Use built-in R09 build (memory read)", enabled = !busy) {
+                        file = FirmwareFile(ctx.assets.open(BUNDLED_R09_PATCH).use { it.readBytes() })
+                        flashNote = ""
+                    }
+                    Hairline(Modifier.padding(start = AppSpace.l))
+                    ButtonRow("Restore R09 stock firmware", enabled = !busy) {
+                        file = FirmwareFile(ctx.assets.open(BUNDLED_R09_STOCK).use { it.readBytes() })
+                        flashNote = ""
+                    }
                 }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Restore stock firmware", enabled = !busy) {
-                    file = FirmwareFile(ctx.assets.open(BUNDLED_STOCK).use { it.readBytes() })
-                    flashNote = ""
-                }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Choose update file", enabled = !busy) { pick.launch(arrayOf("*/*")) }
                 if (f != null) {
                     Hairline(Modifier.padding(start = AppSpace.l))
                     ValueRow("File", f.problem ?: "${f.version}\nfor ${f.hardware} · ${f.bytes.size / 1024} KB · ${if (f.modified) "modified" else "vendor"}")
@@ -302,6 +344,27 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 }
             }
         }
+        item {
+            SettingsGroup(
+                "Memory dump",
+                "Reads the ring's whole memory (ROM, RAM, flash) into a zip file to share. Needs our firmware (on an R09: RT09_3.10.22_ca0001 or later). " +
+                    "Can take an hour or more: keep the ring next to the phone, off the finger or on the charger. A stopped dump keeps what it read; " +
+                    "the last part is the ROM, the least needed, and may be stopped.",
+            ) {
+                ButtonRow(if (dumpJob != null) "Stop dump" else "Dump", enabled = address != null && (dumpJob != null || !busy), onClick = ::toggleDump)
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Status", dumpNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ButtonRow("Share dump", enabled = hasDump && dumpJob == null) {
+                    val uri = newestDump()?.let { FileProvider.getUriForFile(ctx, ctx.packageName + ".share", it) } ?: return@ButtonRow
+                    ctx.startActivity(Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(null, uri) },
+                        null,
+                    ))
+                }
+            }
+        }
     }
 
     val f = file
@@ -310,7 +373,10 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         title = { Text("Install ${f.version}?") },
         text = {
             Text(
-                (if (f.unchecked) "This is a modified image: the ring will not check it before installing. " else if (f.modified) "This is a modified image. " else "") +
+                if (r09) (if (f.modified) "This build has only ever run in an emulator, never on a real R09. " else "") +
+                    "If the ring does not start afterwards, it cannot be repaired. Its settings go back to defaults. " +
+                    "Keep it on its charger next to the phone; afterwards press Check ring and read the version."
+                else (if (f.unchecked) "This is a modified image: the ring will not check it before installing. " else if (f.modified) "This is a modified image. " else "") +
                     "If the new firmware does not start, the ring cannot be repaired over Bluetooth. " +
                     "The ring must be ${f.hardware}, on its charger, and stay next to the phone.",
             )

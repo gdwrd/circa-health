@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.launch
 import org.junit.Test
 
 class RingLabTest {
@@ -128,6 +129,160 @@ class RingLabTest {
         assertFalse(fw.modified)
         assertEquals("RY02_3.00.33_250117", fw.version)
         assertEquals("RY02_V3.0", fw.hardware)
+    }
+
+    @Test fun bundledR09FilesAreInstallableAndAreTheGatedOnes() {
+        val patch = java.io.File("src/main/assets/RT09_3.10.22_ca0001.bin").readBytes()
+        val stock = java.io.File("src/main/assets/RT09_3.10.22_260420.bin").readBytes()
+        FirmwareFile(patch).let { assertNull(it.problem); assertEquals("RT09_V3.1", it.hardware); assertEquals("RT09_3.10.22_ca0001", it.version); assertTrue(it.modified) }
+        FirmwareFile(stock).let { assertNull(it.problem); assertEquals("RT09_V3.1", it.hardware); assertEquals("RT09_3.10.22_260420", it.version); assertFalse(it.modified) }
+        assertEquals(R09_PATCH_SHA256, sha256Hex(patch))
+        assertEquals(R09_STOCK_SHA256, sha256Hex(stock))
+    }
+
+    @Test fun installGateOnAnR09() {
+        val patch = FirmwareFile(java.io.File("src/main/assets/RT09_3.10.22_ca0001.bin").readBytes())
+        val stock = FirmwareFile(java.io.File("src/main/assets/RT09_3.10.22_260420.bin").readBytes())
+        val other = FirmwareFile(image(0x0981))
+        for (ring in listOf("RT09_3.10.22_260420", "RT09_3.10.22_ca0001")) {
+            assertNull(installRefusal(ring, patch))
+            assertNull(installRefusal(ring, stock))
+            assertNotNull(installRefusal(ring, other))
+            assertNotNull(installRefusal(ring, FirmwareFile(patch.bytes.copyOf().also { it[0x1000]++ })))
+        }
+        assertNotNull(installRefusal("RT09_3.10.21_250101", patch))
+        assertNotNull(installRefusal("RT09_3.10.21_250101", stock))
+        assertNotNull(installRefusal(null, stock))
+        assertNull(installRefusal("RY02_3.00.33_250117", other)) // RY02 as before: the hardware and base checks decide
+        assertNull(installRefusal("RY02_3.00.33_ca0009", patch))
+    }
+
+    // Made with a Python one-off: emu/ringemu.Emu(image=emu/firmware/RT09_3.10.22_ca0001.bin, kernel="model"), ringprobe.peek_request sent at 3 s.
+    private val peekFlash = "a1 10 00 60 82 00 0c 00 00 00 00 00 00 00 00 9f" to "a1 10 0c 0c 00 81 09 93 27 00 00 4c 16 02 00 71"
+    private val peekRam = "a1 10 40 00 20 00 05 00 00 00 00 00 00 00 00 16" to "a1 10 05 21 05 83 00 00 00 00 00 00 00 00 00 5f"
+    private val peekRefused = "a1 10 00 00 88 00 01 00 00 00 00 00 00 00 00 3a" to "a1 10 ff 00 00 00 00 00 00 00 00 00 00 00 00 b0"
+
+    @Test fun peekMatchesTheEmulator() = kotlinx.coroutines.runBlocking<Unit> {
+        assertArrayEquals(hex(peekFlash.first), peekRequest(0x826000, 12))
+        assertArrayEquals(hex(peekRam.first), peekRequest(0x200040, 5))
+        assertArrayEquals(hex(peekRefused.first), peekRequest(0x880000, 1))
+        suspend fun read(addr: Long, n: Int, reply: String): Pair<String?, ByteArray> {
+            val got = java.io.ByteArrayOutputStream()
+            val err = readMemory(addr, n, mutableListOf(), { hex(reply) }) { got.write(it) }
+            return err to got.toByteArray()
+        }
+        read(0x826000, 12, peekFlash.second).let { assertNull(it.first); assertArrayEquals(hex("0c 00 81 09 93 27 00 00 4c 16 02 00"), it.second) }
+        read(0x200040, 5, peekRam.second).let { assertNull(it.first); assertArrayEquals(hex("21 05 83 00 00"), it.second) }
+        read(0x880000, 1, peekRefused.second).let { assertNotNull(it.first); assertEquals(0, it.second.size) }
+    }
+
+    @Test fun dumpRangesStayInsideWhatTheFirmwareAllows() {
+        val allowed = listOf(0x0L until 0x43F4C, 0x200000L until 0x216000, 0x800000L until 0x880000)
+        for ((a, n) in DUMP_RANGES) assertTrue("%x".format(a), allowed.any { a in it && a + n - 1 in it })
+        var at = 0x800000L
+        for ((a, n) in DUMP_RANGES.filter { it.first >= 0x800000 }.sortedBy { it.first }) { assertEquals("%x".format(a), at, a); at += n }
+        assertEquals(0x880000L, at)
+    }
+
+    private companion object { fun mem(a: Long) = (a * 31 + (a shr 9)).toByte() }
+
+    /**
+     * A ring backed by [mem]: answers each request on one channel, as notifyV1, emptied before each request as writePacket does;
+     * [fault] for the n-th request (from 0) or null. "late": the reply arrives only after the next request was written.
+     */
+    private inner class FakeRing(val fault: (Int) -> String?, val refuseFrom: Long = Long.MAX_VALUE) {
+        var asks = 0
+        val ch = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        var held: ByteArray? = null
+        val ask: suspend (ByteArray) -> ByteArray? = { req ->
+            while (ch.tryReceive().isSuccess) Unit
+            held?.let { ch.send(it); held = null }
+            val addr = (0..3).sumOf { (req[2 + it].toLong() and 0xff) shl (8 * it) }
+            val n = req[6].toInt()
+            fun reply(k: Int) = ColmiProtocol.buildPacket(byteArrayOf(0xA1.toByte(), 0x10, k.toByte()) + ByteArray(minOf(k, 12)) { i -> mem(addr + i) })
+            when (if (addr >= refuseFrom) "refuse" else fault(asks++)) {
+                "missing" -> Unit
+                "late" -> held = reply(n)
+                "checksum" -> ch.send(reply(n).also { it[15]++ })
+                "length" -> ch.send(reply(n - 1))
+                "other" -> { ch.send(hex("a1 05 06 c0 e0 00 00 00 00 00 00 00 00 00 00 00")); ch.send(reply(n)) }
+                "refuse" -> ch.send(ColmiProtocol.buildPacket(byteArrayOf(0xA1.toByte(), 0x10, 0xFF.toByte())))
+                else -> ch.send(reply(n))
+            }
+            awaitPeekReply(ch, n, 5)
+        }
+    }
+
+    private fun entries(zip: java.io.File) = java.util.zip.ZipFile(zip).use { z -> z.entries().toList().associate { it.name to z.getInputStream(it).readBytes() } }
+    private fun expected(a: Long, n: Int) = ByteArray(n) { mem(a + it) }
+
+    @Test fun dumpReadsEveryRangeThroughFaults() = kotlinx.coroutines.runBlocking<Unit> {
+        val out = java.io.File.createTempFile("dump", ".zip")
+        val faults = mapOf(3 to "missing", 10 to "checksum", 20 to "length", 30 to "other", 40 to "missing", 41 to "missing")
+        val ring = FakeRing({ faults[it] })
+        assertNull(dumpMemory(out, "header\n", ring.ask) { _, _, _ -> })
+        val z = entries(out)
+        for ((a, n) in DUMP_RANGES) assertArrayEquals("%x".format(a), expected(a, n), z["%08X.bin".format(a)])
+        val info = String(z.getValue("info.txt"))
+        assertTrue(info, info.startsWith("header\n") && info.contains(": complete"))
+        // asks 3, 10, 20, 40, 41 failed ("other" is skipped, its real reply follows); a retry asks one byte less, so the next chunk
+        // starts 11 (or 10) bytes on: 36, 36 + 11 + 5 * 12 = 107, 107 + 11 + 8 * 12 = 214, 214 + 11 + 18 * 12 = 441 twice
+        assertTrue(info, info.contains("range 0x00000000  asked 4096  read 4096  retries 0x00000024 0x0000006B 0x000000D6 0x000001B9 0x000001B9\n"))
+        out.delete()
+    }
+
+    @Test fun lateRepliesDoNotShiftTheDump() = kotlinx.coroutines.runBlocking<Unit> {
+        // A radio stall: the replies to asks 3 and 4 each come only after the next request, then all is on time again.
+        // Asking the same length again would take ask 3's reply for ask 4 and every later chunk would get the one before's bytes.
+        val ring = FakeRing({ if (it == 3 || it == 4) "late" else null })
+        val got = java.io.ByteArrayOutputStream()
+        val retries = mutableListOf<Long>()
+        assertNull(readMemory(0x1000, 120, retries, ring.ask) { got.write(it) })
+        assertArrayEquals(expected(0x1000, 120), got.toByteArray())
+        assertEquals(listOf(0x1024L, 0x1024L), retries) // the chunk at 36 asked 12, 11 (both timed out on the stale reply), then 10
+        assertEquals(13, ring.asks) // 3 + 3 tries at 36 + 7 more: 46 + 6 * 12 + 2 = 120, the tail asks 2 bytes
+    }
+
+    @Test fun fiveMissingRepliesEndTheDumpWithWhatWasRead() = kotlinx.coroutines.runBlocking<Unit> {
+        val out = java.io.File.createTempFile("dump", ".zip")
+        val ring = FakeRing({ if (it in 500..504) "missing" else null })
+        val err = dumpMemory(out, "", ring.ask) { _, _, _ -> }
+        assertNotNull(err)
+        val z = entries(out)
+        assertArrayEquals(expected(0, 0x1000), z["00000000.bin"])
+        assertArrayEquals(expected(0x800000, (500 - 342) * 12), z["00800000.bin"]) // 4096 / 12 = 342 asks for the first range
+        assertEquals(setOf("00000000.bin", "00800000.bin", "info.txt"), z.keys)
+        assertTrue(String(z.getValue("info.txt")).contains("retries 0x0080" + "%04X".format((500 - 342) * 12)))
+        assertEquals(505, ring.asks)
+        out.delete()
+    }
+
+    @Test fun refusalEndsTheDumpWithoutRetries() = kotlinx.coroutines.runBlocking<Unit> {
+        val out = java.io.File.createTempFile("dump", ".zip")
+        val ring = FakeRing({ null }, refuseFrom = 0x8000F0)
+        assertNotNull(dumpMemory(out, "", ring.ask) { _, _, _ -> })
+        val z = entries(out)
+        assertEquals(0xF0, z.getValue("00800000.bin").size)
+        assertTrue(String(z.getValue("info.txt")).contains("asked 12288  read 240  retries none"))
+        out.delete()
+    }
+
+    @Test fun cancelLeavesAValidZip() = kotlinx.coroutines.runBlocking<Unit> {
+        val out = java.io.File.createTempFile("dump", ".zip")
+        val ring = FakeRing({ null })
+        lateinit var job: kotlinx.coroutines.Job
+        job = launch { dumpMemory(out, "", ring.ask) { _, done, _ -> if (done == 600) job.cancel() } }
+        job.join()
+        val z = entries(out)
+        assertEquals(600, z.getValue("00000000.bin").size)
+        assertTrue(String(z.getValue("info.txt")).contains("stopped by the user"))
+        out.delete()
+    }
+
+    @Test fun dumpFileName() {
+        assertEquals("circa-ringdump-RT09_3.10.22_ca0001-20261221-0930.zip", dumpFile(java.io.File("nowhere"), "RT09_3.10.22_ca0001", java.time.LocalDateTime.of(2026, 12, 21, 9, 30)).name)
+        assertTrue(DUMP_FIRMWARE.matches("RT09_3.10.22_ca0001") && DUMP_FIRMWARE.matches("RY02_3.00.33_ca0012"))
+        assertFalse(DUMP_FIRMWARE.matches("RT09_3.10.22_260420") || DUMP_FIRMWARE.matches("RT09_3.10.21_ca0001") || DUMP_FIRMWARE.matches("RY02_3.00.33_circa9"))
     }
 
     @Test fun firmwareFileChecks() {

@@ -157,6 +157,9 @@ class ColmiConnection(private val context: Context, private val address: String)
         return withTimeoutOrNull(timeoutMs) { mtuCh.receive() } ?: 23
     }
 
+    /** Asks for the shortest connection interval (many small round trips, as a memory dump makes); false when refused. */
+    fun requestHighPriority(): Boolean = gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) == true
+
     fun disconnect() {
         gatt?.disconnect()
         gatt?.close()

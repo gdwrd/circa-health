@@ -6,10 +6,16 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.channels.ReceiveChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -59,6 +65,24 @@ class FirmwareFile(val bytes: ByteArray) {
     private companion object { const val WRAP = 0x50; const val HEADER = 0x400 }
 }
 
+/** SHA-256 of the two R09 files the app carries: our RT09_3.10.22_ca0001 and Colmi's RT09_3.10.22_260420 (the way back). */
+const val R09_PATCH_SHA256 = "ff81985dab4bf460d12f04b7862e34dbf0514ba0db66ec111c873f0b04041e63"
+const val R09_STOCK_SHA256 = "5e85bb1a2fc0c4d2f25dd7ef8927bf00b17d15c78b60851f0183fe0aa4d71d2e"
+
+fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+/**
+ * Why [fw] may not go on a ring that runs [running]; null when it may (the other checks in [flashFirmware] still follow).
+ * An R09 on 3.10.22 takes only the two bundled R09 files: anything else was never run in the emulator on that model.
+ */
+fun installRefusal(running: String?, fw: FirmwareFile): String? = when {
+    running?.startsWith("RY02") == true -> null
+    running?.startsWith("RT09_3.10.22_") == true ->
+        if (sha256Hex(fw.bytes) in setOf(R09_PATCH_SHA256, R09_STOCK_SHA256)) null
+        else "On an R09 only the two built-in R09 files can be installed"
+    else -> "Install works only on a ring running RY02 or RT09_3.10.22 firmware; this ring reports ${running ?: "unknown"}"
+}
+
 data class RingInfo(val hardware: String?, val firmware: String?, val battery: ColmiProtocol.BatteryStatus?)
 
 private suspend fun ringInfo(conn: ColmiConnection): RingInfo {
@@ -101,8 +125,7 @@ suspend fun flashFirmware(ctx: Context, address: String, fw: FirmwareFile, onPro
         if (!conn.connect()) return "Could not connect to the ring"
         val info = ringInfo(conn)
         // Same chip and update wrapper on the stock R09: a file whose hardware text matches it would otherwise go through.
-        val running = info.firmware ?: ctx.ringFirmware
-        if (running?.startsWith("RY02") != true) return "Install works only on a ring running RY02 firmware; this ring reports ${running ?: "unknown"}"
+        installRefusal(info.firmware ?: ctx.ringFirmware, fw)?.let { return it }
         if (info.hardware != fw.hardware) return "This file is for ${fw.hardware}, the ring is ${info.hardware ?: "unknown"}"
         // A patched image is RY02_3.00.33_ca0001 (older ones _circa<n>): it replaces the stock build of that name or another patch of it.
         val base = fw.version.substringBeforeLast('_')
@@ -307,6 +330,160 @@ suspend fun recordLight(ctx: Context, address: String, out: File, onUpdate: (Int
         if (started) runCatching {
             withContext(NonCancellable) { withTimeoutOrNull(2_000) { conn.writePacket(ColmiProtocol.lightOffRequest()) } }
         }
+        conn.disconnect()
+        SyncWorker.liveHrActive = false
+    }
+}
+
+/** Firmware that answers `A1 10` memory reads: our builds only (stock R09 firmware gives A1 sub-commands other meanings). */
+val DUMP_FIRMWARE = Regex("^(RY02_3\\.00\\.33|RT09_3\\.10\\.22)_ca\\d{4}$")
+
+/**
+ * What a dump reads, (start, length), most valuable first so a stopped dump is still useful.
+ * The firmware allows ROM 0x0..0x43F4C, RAM 0x200000..0x216000, flash 0x800000..0x880000; the flash parts cover it once.
+ */
+val DUMP_RANGES = listOf(
+    0x00000000L to 0x1000,  // ROM head
+    0x00800000L to 0x3000,  // config, boot header, image table
+    0x00848000L to 0x6000,  // settings storage
+    0x00872000L to 0xE000,  // history, temperature, motion log
+    0x00803000L to 0x23000, // system images
+    0x00200000L to 0x16000, // RAM
+    0x00826000L to 0x22000, // app image
+    0x0084E000L to 0x24000, // update staging area
+    0x00001000L to 0x42F4C, // rest of the ROM
+)
+
+/** `A1 10`: read [n] (1..12) bytes of the ring's memory at [addr]. */
+fun peekRequest(addr: Long, n: Int): ByteArray =
+    ColmiProtocol.buildPacket(byteArrayOf(0xA1.toByte(), 0x10) + ByteArray(4) { (addr shr (8 * it)).toByte() } + byteArrayOf(n.toByte()))
+
+/**
+ * The next `A1 10` reply with a good checksum and length [n] (or 0xFF, a refusal) on [rx]; null after [timeoutMs] or when the link
+ * closed. Every other packet is skipped, a late reply to an earlier try too: each try of a chunk asks a different length.
+ */
+suspend fun awaitPeekReply(rx: ReceiveChannel<ByteArray>, n: Int, timeoutMs: Long): ByteArray? = withTimeoutOrNull(timeoutMs) {
+    var p: ByteArray
+    do p = rx.receiveCatching().getOrNull() ?: return@withTimeoutOrNull null
+    while (p.size < 16 || p[0] != 0xA1.toByte() || p[1] != 0x10.toByte() || ((0..14).sumOf { p[it].toInt() and 0xff } and 0xff) != (p[15].toInt() and 0xff) ||
+        (p[2].toInt() and 0xff).let { it != n && it != 0xFF })
+    p
+}
+
+/**
+ * Reads [len] bytes from [addr] in 12-byte `A1 10` requests, one at a time (the reply carries no address, so order is everything).
+ * [ask] sends a request and returns the ring's `A1 10` reply, or null when none came (it waits and reconnects itself).
+ * A chunk is asked up to 5 times, each try one byte shorter (12, 11, … 8; a short tail chunk gets fewer tries) so a late reply to an
+ * earlier try cannot pass for this one's; the next chunk starts after the bytes answered. Every failed try's address goes into
+ * [retries]. Returns null when all was read, else why it stopped.
+ */
+suspend fun readMemory(addr: Long, len: Int, retries: MutableList<Long>, ask: suspend (ByteArray) -> ByteArray?, sink: (ByteArray) -> Unit): String? {
+    var done = 0
+    while (done < len) {
+        currentCoroutineContext().ensureActive() // Stop takes effect between chunks
+        val first = minOf(12, len - done)
+        val at = addr + done
+        var data: ByteArray? = null
+        for (n in first downTo maxOf(1, first - 4)) {
+            val p = ask(peekRequest(at, n))
+            if (p != null && p[2] == 0xFF.toByte()) return "The ring refused $n bytes at 0x%08X".format(at)
+            if (p != null && p[2].toInt() == n) { data = p.copyOfRange(3, 3 + n); break }
+            retries += at
+        }
+        sink(data ?: return "No answer for 0x%08X after ${minOf(5, first)} tries".format(at))
+        done += data.size
+    }
+    return null
+}
+
+/**
+ * Reads [DUMP_RANGES] through [ask] into a zip at [out]: one entry per range (`<start>.bin`, written as it completes, partial when
+ * the dump stopped inside it), then `info.txt` ([header], each range's counts and retries, how it ended). The zip is closed in every
+ * case, cancel included, so it always holds what was read. [onProgress] gets the part (1-based index in [DUMP_RANGES]), bytes done and the total. Returns null when complete.
+ */
+suspend fun dumpMemory(out: File, header: String, ask: suspend (ByteArray) -> ByteArray?, onProgress: (Int, Int, Int) -> Unit): String? {
+    val total = DUMP_RANGES.sumOf { it.second }
+    var done = 0
+    var ending = "complete"
+    val info = StringBuilder(header)
+    out.parentFile?.mkdirs()
+    val zip = ZipOutputStream(out.outputStream().buffered())
+    try {
+        for ((part, range) in DUMP_RANGES.withIndex()) {
+            val (addr, len) = range
+            val buf = ByteArrayOutputStream()
+            val retries = mutableListOf<Long>()
+            var error: String? = null
+            try {
+                error = readMemory(addr, len, retries, ask) { buf.write(it); done += it.size; onProgress(part + 1, done, total) }
+            } finally { // also on cancel: keep what this range got
+                if (buf.size() > 0) { zip.putNextEntry(ZipEntry("%08X.bin".format(addr))); buf.writeTo(zip); zip.closeEntry(); zip.flush() }
+                info.append("range 0x%08X  asked %d  read %d  retries %s\n".format(addr, len, buf.size(),
+                    retries.joinToString(" ") { "0x%08X".format(it) }.ifEmpty { "none" }))
+            }
+            if (error != null) return error.also { ending = it }
+        }
+        return null
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        ending = "stopped by the user"
+        throw e
+    } finally { // blocking writes only, so they run on cancel too
+        info.append("ended ${LocalDateTime.now()}: $ending\n")
+        zip.putNextEntry(ZipEntry("info.txt")); zip.write(info.toString().toByteArray()); zip.closeEntry()
+        zip.close()
+    }
+}
+
+/** `circa-ringdump-<firmware>-<yyyyMMdd-HHmm>.zip` in [dir], `-2`, `-3`… when taken, as [motionFile]. */
+fun dumpFile(dir: File, firmware: String, time: LocalDateTime): File {
+    val base = "circa-ringdump-$firmware-" + time.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+    return generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "$base.zip" else "$base-$it.zip") }.first { !it.exists() }
+}
+
+/**
+ * Dumps the ring's memory ([DUMP_RANGES]) into a zip in [dir] ([dumpMemory]). Before any `A1` byte it reads the firmware string from
+ * the ring and goes on only for [DUMP_FIRMWARE]; `A1 10` is the only A1 command sent. [onProgress] gets a status line.
+ * Returns null when complete or stopped by the user, else what went wrong.
+ */
+suspend fun dumpRing(ctx: Context, address: String, dir: File, onProgress: (String) -> Unit): String? {
+    var conn = ColmiConnection(ctx, address)
+    var up = false
+    SyncWorker.liveHrActive = true
+    return try {
+        onProgress("Connecting…")
+        up = conn.connect()
+        if (!up) return "Could not connect to the ring"
+        conn.requestHighPriority()
+        val info = ringInfo(conn)
+        val fw = info.firmware
+        if (fw == null || !DUMP_FIRMWARE.matches(fw)) return "Dump needs our firmware (RT09_3.10.22_ca0001 or later); the ring reports ${fw ?: "nothing"}"
+        val app = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
+        val header = "app $app\nhardware ${info.hardware}\nfirmware $fw\n" +
+            "battery ${info.battery?.let { "${it.level}%${if (it.charging) " charging" else ""}" } ?: "unknown"}\nstarted ${LocalDateTime.now()}\n"
+        val ask: suspend (ByteArray) -> ByteArray? = { req ->
+            // writePacket drops whatever notifyV1 holds before it writes, so a late reply never answers this request
+            val reply = if (up && conn.writePacket(req)) awaitPeekReply(conn.notifyV1, req[6].toInt(), 2_000) else null
+            if (reply == null) {
+                delay(1_000)
+                if (!up || conn.notifyV1.isClosedForReceive) { // link lost: a new connection, then the same chunk again
+                    conn.disconnect()
+                    conn = ColmiConnection(ctx, address)
+                    up = conn.connect()
+                    if (up) { conn.requestHighPriority(); delay(1_000) }
+                }
+            }
+            reply
+        }
+        val start = System.currentTimeMillis()
+        dumpMemory(dumpFile(dir, fw, LocalDateTime.now()), header, ask) { part, done, total ->
+            val minutes = (total - done) * (System.currentTimeMillis() - start) / done.toLong() / 60_000
+            onProgress("part %d of %d · %,d of %,d bytes · about %d min left".format(part, DUMP_RANGES.size, done, total, minutes))
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        null // Stop pressed
+    } catch (t: Throwable) {
+        "Dump stopped: ${t.message ?: t::class.simpleName}"
+    } finally {
         conn.disconnect()
         SyncWorker.liveHrActive = false
     }
