@@ -12,6 +12,23 @@ import org.junit.Test
 class RingLabTest {
     private fun hex(s: String) = s.split(" ").map { it.toInt(16).toByte() }.toByteArray()
 
+    @Test fun r09MotionPacketIsTheRy02LayoutAsA114() {
+        // emu/test_r09_full.py: A1 14, n[2] 6 or 12, seq in the low 6 bits of bytes 3, 5, 7, as the RY02's A1 05
+        val samples = listOf(ColmiProtocol.MotionSample(1000, 0, 0), ColmiProtocol.MotionSample(968, 240, 56))
+        assertEquals(ColmiProtocol.MotionPacket(0x3FFC2, samples), parseR09MotionPacket(hex("a1 14 0c 42 1f 3f 00 3f 00 40 1e 80 07 c0 01 46")))
+        assertNull(parseR09MotionPacket(hex("a1 05 0c 42 1f 3f 00 3f 00 40 1e 80 07 c0 01 37"))) // a stock R09's A1 05 is not ours
+        assertNull(parseR09MotionPacket(hex("a1 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 a0")))
+    }
+
+    @Test fun r09LightPackets() {
+        // heart-rate read shape from emu/test_r09_full.py: 16 bytes, 5 samples a frame, 1 slot, 3 extras
+        assertEquals(true, r09LightHead(hex("a1 0c 00 00 10 05 01 03 00 00 00 00 00 00 00 c6")))
+        assertEquals(false, r09LightHead(hex("a1 0c 0c 4e 20 4f 80 50 10 51 a0 03 e8 03 e8 4a")))
+        assertNull(r09LightHead(hex("69 0a 00 00 00 00 d5 03 00 00 00 00 00 00 00 4b")))
+        assertNull(r09LightHead(hex("a1 0c 00 00")))
+        assertEquals("circa-light-r09-20261221-0905.csv", lightR09File(java.io.File("nowhere"), java.time.LocalDateTime.of(2026, 12, 21, 9, 5)).name)
+    }
+
     @Test fun beatReplies() {
         assertEquals(BeatReply(0, 0, 981), parseBeatReply(hex("69 0a 00 00 00 00 d5 03 00 00 00 00 00 00 00 48")))
         assertEquals(1, parseBeatReply(hex("69 0a 01 00 00 00 00 00 00 00 00 00 00 00 00 74"))!!.error)

@@ -204,9 +204,15 @@ fun lostSamples(prev: Int, p: ColmiProtocol.MotionPacket): Int =
     if (prev == 0 || p.seq == 0) 0
     else ((p.seq - prev + ColmiProtocol.SEQ_MAX) % ColmiProtocol.SEQ_MAX - p.samples.size).coerceAtLeast(0)
 
+/** An R09 `A1 14` sample packet: the RY02's `A1 05` layout under another number (emu/test_r09_full.py); null for any other packet. */
+fun parseR09MotionPacket(p: ByteArray): ColmiProtocol.MotionPacket? =
+    if (p.size < 2 || p[0] != ColmiProtocol.CMD_RAW_STREAM || p[1] != 0x14.toByte()) null
+    else ColmiProtocol.parseMotionPacket(p.copyOf().also { it[1] = 0x05 })
+
 /**
  * Turns the ring's motion-only stream on (`A1 07`; on a ring that answers `A1 FF`, the raw stream `A1 04` instead)
  * and writes every `A1 05` motion sample to [out] as CSV, after a `# label=` line, until cancelled.
+ * Any ring whose version, read in this connection, is not RY02 is an R09: our build ca0002 or later only, `A1 15` / `A1 14` / `A1 16`, no raw stream.
  * [onUpdate] gets the sample count, the latest sample, how many stock 1-a-second packets and how many double taps came in,
  * and the lost samples (null while the ring's packets are not numbered).
  * Returns null on a normal stop, else what went wrong.
@@ -215,16 +221,21 @@ suspend fun recordMotion(ctx: Context, address: String, out: File, label: String
     val conn = ColmiConnection(ctx, address)
     var started = false
     var rawStream = false // true once the ring refused A1 07 and the A1 04 raw stream runs instead
+    var r09 = false
     SyncWorker.liveHrActive = true
     return try {
         if (!conn.connect()) return "Could not connect to the ring"
+        // stock R09 firmware gives A1 04 / 05 / 07 / 08 other meanings: nothing is sent before the version is read
+        val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV) ?: return "Could not read the ring's firmware version: try again"
+        r09 = !fw.startsWith("RY02")
+        if (r09 && (r09Build(fw) ?: 0) < 2) return "The ring runs $fw: this needs our R09 build ca0002 or later"
         out.parentFile?.mkdirs()
         out.bufferedWriter().use { w ->
             w.write("# label=$label\n")
             // n counts samples received (25 a second on the ring's clock); arrival is the phone's clock;
             // seq is the ring's own sample number (circa8 and later, 0 before), so a gap in it is a lost sample
             w.write("n,arrival_ms,x_mg,y_mg,z_mg,seq\n")
-            conn.writePacket(ColmiProtocol.motionOnlyStartRequest())
+            conn.writePacket(if (r09) ColmiProtocol.buildPacket(byteArrayOf(ColmiProtocol.CMD_RAW_STREAM, 0x15)) else ColmiProtocol.motionOnlyStartRequest())
             started = true
             var n = 0
             var stock = 0
@@ -233,8 +244,9 @@ suspend fun recordMotion(ctx: Context, address: String, out: File, label: String
             var lost: Int? = null
             while (currentCoroutineContext().isActive) {
                 val p = conn.notifyV1.receive()
-                val packet = ColmiProtocol.parseMotionPacket(p)
+                val packet = if (r09) parseR09MotionPacket(p) else ColmiProtocol.parseMotionPacket(p)
                 if (packet == null) {
+                    if (r09 && p.size >= 2 && p[0] == ColmiProtocol.CMD_RAW_STREAM && p[1] == 0xFF.toByte()) return "The ring refused the motion stream (A1 FF): is it on the charger?"
                     if (p.size >= 2 && p[0] == ColmiProtocol.CMD_RAW_STREAM && p[1] == 0xFF.toByte() && !rawStream) {
                         rawStream = true
                         conn.writePacket(ColmiProtocol.rawStreamStartRequest())
@@ -265,7 +277,11 @@ suspend fun recordMotion(ctx: Context, address: String, out: File, label: String
         if (started) runCatching {
             // NonCancellable: Stop cancels this coroutine, and a cancelled coroutine cannot suspend to send the stop command.
             withContext(NonCancellable) { withTimeoutOrNull(2_000) {
-                conn.writePacket(if (rawStream) ColmiProtocol.rawStreamStopRequest() else ColmiProtocol.motionOnlyStopRequest())
+                conn.writePacket(when {
+                    r09 -> ColmiProtocol.buildPacket(byteArrayOf(ColmiProtocol.CMD_RAW_STREAM, 0x16))
+                    rawStream -> ColmiProtocol.rawStreamStopRequest()
+                    else -> ColmiProtocol.motionOnlyStopRequest()
+                })
             } }
         }
         conn.disconnect()
@@ -299,6 +315,8 @@ suspend fun recordLight(ctx: Context, address: String, out: File, onUpdate: (Int
     SyncWorker.liveHrActive = true
     return try {
         if (!conn.connect()) return "Could not connect to the ring"
+        val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV) ?: return "Could not read the ring's firmware version: try again"
+        if (!fw.startsWith("RY02")) return "The ring runs $fw: this recorder needs RY02 firmware"
         out.parentFile?.mkdirs()
         out.bufferedWriter().use { w ->
             // n counts samples received; arrival is the phone's clock; value is the sensor's 3 bytes, little-endian, as sent
@@ -345,6 +363,90 @@ suspend fun recordLight(ctx: Context, address: String, out: File, onUpdate: (Int
             withContext(NonCancellable) { withTimeoutOrNull(2_000) { conn.writePacket(ColmiProtocol.liveHrStopRequest()) } }
         }
         if (started) runCatching {
+            withContext(NonCancellable) { withTimeoutOrNull(2_000) { conn.writePacket(ColmiProtocol.lightOffRequest()) } }
+        }
+        conn.disconnect()
+        SyncWorker.liveHrActive = false
+    }
+}
+
+/** `circa-light-r09-<yyyyMMdd-HHmm>.csv` in [dir], `-2`, `-3`… when taken, as [motionFile]. */
+fun lightR09File(dir: File, time: LocalDateTime): File {
+    val base = "circa-light-r09-" + time.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+    return generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "$base.csv" else "$base-$it.csv") }.first { !it.exists() }
+}
+
+/** An R09 `A1 0C` light packet: true for a head (byte 2 = 0, opens a read of the sensor's queue), false for a data packet; null for any other packet. */
+fun r09LightHead(p: ByteArray): Boolean? =
+    if (p.size < 16 || p[0] != ColmiProtocol.CMD_RAW_STREAM || p[1] != 0x0C.toByte()) null else p[2].toInt() == 0
+
+/**
+ * R09 light copy, our build ca0004 or later (read in this connection): live HRV `69 0A` (again every 40 s), then `A1 0A`;
+ * both again at once when `A1 0C` packets stop for 1 s ([lightRestartDue]), then with every `69 0A` while none comes. Every `A1 0C` packet and `69 0A` reply goes to [out]
+ * as `ms,hex`, undecoded, for 5 minutes or until cancelled; `6A 0A` and `A1 0B` on every way out.
+ * [onUpdate] gets the light packets, the reads (head packets), the last beat interval in ms and the last error byte.
+ */
+suspend fun recordLightR09(ctx: Context, address: String, out: File, onUpdate: (Int, Int, Int, Int) -> Unit): String? {
+    val conn = ColmiConnection(ctx, address)
+    var measuring = false
+    var copying = false
+    SyncWorker.liveHrActive = true
+    return try {
+        if (!conn.connect()) return "Could not connect to the ring"
+        val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV) ?: return "Could not read the ring's firmware version: try again"
+        if ((r09Build(fw) ?: 0) < 4) return "The ring runs $fw: this needs our R09 build ca0004 or later"
+        out.parentFile?.mkdirs()
+        out.bufferedWriter().use { w ->
+            w.write("ms,hex\n")
+            val start = System.currentTimeMillis()
+            var lastStart = start
+            measuring = true
+            conn.writePacket(ColmiProtocol.buildPacket(byteArrayOf(0x69, 0x0A)))
+            copying = true
+            conn.writePacket(ColmiProtocol.lightOnRequest()) // after the start: a measurement start clears the copy
+            var lastPacket = 0L
+            var restarted = false
+            var packets = 0
+            var reads = 0
+            var interval = 0
+            var error = 0
+            while (currentCoroutineContext().isActive) {
+                val now = System.currentTimeMillis()
+                if (now - start >= 300_000) break
+                // a write drops the packets that wait (ColmiConnection), so the requests go out only when none waits
+                val p = conn.notifyV1.tryReceive().getOrNull() ?: run {
+                    if (lightRestartDue(now, lastPacket, restarted) || now - lastStart >= 40_000) { // one 69 0A lasts about 61 s
+                        conn.writePacket(ColmiProtocol.buildPacket(byteArrayOf(0x69, 0x0A)))
+                        // a running copy outlives the new 69 0A; one that stopped (measurement over, ring taken off) needs A1 0A again
+                        if (now - lastPacket >= 1_000) conn.writePacket(ColmiProtocol.lightOnRequest())
+                        lastStart = now
+                        restarted = true
+                    }
+                    withTimeoutOrNull(200) { conn.notifyV1.receive() }
+                } ?: continue
+                if (p.size >= 2 && p[0] == ColmiProtocol.CMD_RAW_STREAM && p[1] == 0xFF.toByte()) return "The ring refused the light copy (A1 FF): is it on the charger?"
+                val head = r09LightHead(p)
+                val beat = parseBeatReply(p)
+                if (head == null && beat == null) continue
+                val at = System.currentTimeMillis()
+                w.write("${at - start},${p.joinToString("") { "%02x".format(it) }}\n")
+                if (head != null) { packets++; if (head) reads++; lastPacket = at; restarted = false }
+                if (beat != null) { interval = beat.intervalMs; error = beat.error }
+                onUpdate(packets, reads, interval, error)
+            }
+        }
+        null
+    } catch (t: kotlinx.coroutines.CancellationException) {
+        null // Stop pressed
+    } catch (t: ClosedReceiveChannelException) {
+        "Ring disconnected. Recording saved up to here."
+    } catch (t: Throwable) {
+        "Recording stopped: ${t.message ?: t::class.simpleName}"
+    } finally {
+        if (measuring) runCatching {
+            withContext(NonCancellable) { withTimeoutOrNull(2_000) { conn.writePacket(ColmiProtocol.buildPacket(byteArrayOf(0x6A, 0x0A))) } }
+        }
+        if (copying) runCatching {
             withContext(NonCancellable) { withTimeoutOrNull(2_000) { conn.writePacket(ColmiProtocol.lightOffRequest()) } }
         }
         conn.disconnect()

@@ -46,6 +46,9 @@ import com.nsheremet.circa.R09_CHAIN
 import com.nsheremet.circa.flashFirmware
 import com.nsheremet.circa.nextR09Build
 import com.nsheremet.circa.lightFile
+import com.nsheremet.circa.lightR09File
+import com.nsheremet.circa.r09Build
+import com.nsheremet.circa.recordLightR09
 import com.nsheremet.circa.beatsFile
 import com.nsheremet.circa.recordBeats
 import com.nsheremet.circa.readRingInfo
@@ -76,6 +79,8 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val firmware = ctx.ringFirmware
     val ry02 = firmware?.startsWith("RY02") == true
     val r09 = firmware?.startsWith("RT09_3.10.22_") == true
+    // what the screen shows only: each recorder reads the ring's version itself before any A1 packet
+    val r09Shown = r09Build(firmware) ?: 0
     if (!ry02 && !r09) {
         BackHandler { onBack() }
         return LargeTitleScaffold(
@@ -111,6 +116,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     var lightJob by remember { mutableStateOf<Job?>(null) }
     var lightSamples by remember { mutableIntStateOf(0) }
     var lightNote by remember { mutableStateOf("") }
+    var lightReads by remember { mutableIntStateOf(0) }
+    var lightInterval by remember { mutableIntStateOf(0) }
+    var lightError by remember { mutableIntStateOf(0) }
     var beatsJob by remember { mutableStateOf<Job?>(null) }
     var beatRows by remember { mutableIntStateOf(0) }
     var beatInterval by remember { mutableIntStateOf(0) }
@@ -130,8 +138,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     var flashNote by remember { mutableStateOf("") }
 
     val busy = recording != null || lightJob != null || beatsJob != null || flashing || checking || dumpJob != null
+    val anyRecording = recording != null || lightJob != null || beatsJob != null
     // leaving mid-update would hide its result; a stray touch in a pocket must not end a recording or a dump (Stop does)
-    BackHandler { if (!flashing && recording == null && lightJob == null && beatsJob == null && dumpJob == null) onBack() }
+    BackHandler { if (!flashing && !anyRecording && dumpJob == null) onBack() }
     val view = LocalView.current
     DisposableEffect(busy) { view.keepScreenOn = busy; onDispose { view.keepScreenOn = false } }
 
@@ -179,20 +188,23 @@ internal fun RingLabScreen(onBack: () -> Unit) {
 
     fun toggleLight() {
         lightJob?.let { it.cancel(); return }
-        lightSamples = 0; lightNote = "Connecting…"
-        val out = lightFile(shareDir, LocalDateTime.now())
+        lightSamples = 0; lightReads = 0; lightInterval = 0; lightError = 0; lightNote = "Connecting…"
+        val out = if (r09) lightR09File(shareDir, LocalDateTime.now()) else lightFile(shareDir, LocalDateTime.now())
         holdForeground()
         lightJob = scope.launch {
             var error: String? = null
             try {
                 error = withContext(Dispatchers.IO) {
-                    recordLight(ctx, address!!, out) { n -> lightSamples = n; lightNote = "Recording" }
+                    if (r09) recordLightR09(ctx, address!!, out) { n, reads, ms, err ->
+                        lightSamples = n; lightReads = reads; lightInterval = ms; lightError = err; lightNote = "Recording"
+                    }
+                    else recordLight(ctx, address!!, out) { n -> lightSamples = n; lightNote = "Recording" }
                 }
             } finally {
                 ctx.stopService(foreground)
                 lightJob = null
                 hasRecording = recordings().isNotEmpty()
-                lightNote = error ?: "Stopped: $lightSamples samples saved"
+                lightNote = error ?: "Stopped: $lightSamples ${if (r09) "packets" else "samples"} saved"
             }
         }
     }
@@ -265,12 +277,13 @@ internal fun RingLabScreen(onBack: () -> Unit) {
 
     LargeTitleScaffold(
         "Ring lab",
-        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(enabled = !flashing && recording == null && lightJob == null && beatsJob == null && dumpJob == null) { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(enabled = !flashing && !anyRecording && dumpJob == null) { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
     ) {
-        if (ry02) item {
+        if (ry02 || r09Shown >= 2) item {
             SettingsGroup(
                 "Raw motion",
-                "Records every accelerometer sample (25 a second) to a file you can share. Needs the patched firmware; stock firmware sends one sample a second. " +
+                if (r09) "Records every accelerometer sample (25 a second) to a file you can share. Needs our R09 build ca0002 or later. Streaming drains the ring's battery fast."
+                else "Records every accelerometer sample (25 a second) to a file you can share. Needs the patched firmware; stock firmware sends one sample a second. " +
                     "Firmware before the no-gaps patch only samples while the ring thinks it is moving. Streaming drains the ring's battery fast.",
             ) {
                 Row(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.m), horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
@@ -285,7 +298,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                     }
                 }
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow(if (recording != null) "Stop recording" else "Start recording", enabled = address != null && lightJob == null && !flashing && !checking && dumpJob == null, onClick = ::toggleRecording)
+                ButtonRow(if (recording != null) "Stop recording" else "Start recording", enabled = address != null && (recording != null || !busy), onClick = ::toggleRecording)
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Status", motionNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -300,9 +313,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Latest (mg)", last?.let { "x ${it.x}   y ${it.y}   z ${it.z}" } ?: "–")
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Share recordings", enabled = hasRecording && recording == null && lightJob == null, onClick = ::shareRecordings)
+                ButtonRow("Share recordings", enabled = hasRecording && !anyRecording, onClick = ::shareRecordings)
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Delete recordings", enabled = hasRecording && recording == null && lightJob == null) { confirmDelete = recordings().size }
+                ButtonRow("Delete recordings", enabled = hasRecording && !anyRecording) { confirmDelete = recordings().size }
             }
         }
         if (ry02) item {
@@ -311,11 +324,28 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 "Records the optical sensor's samples to a file shared with the motion recordings. " +
                     "Runs a live heart rate measurement while recording, so the green light is on. Needs the patched firmware.",
             ) {
-                ButtonRow(if (lightJob != null) "Stop recording" else "Start recording", enabled = address != null && recording == null && !flashing && !checking && dumpJob == null, onClick = ::toggleLight)
+                ButtonRow(if (lightJob != null) "Stop recording" else "Start recording", enabled = address != null && (lightJob != null || !busy), onClick = ::toggleLight)
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Status", lightNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Samples", if (lightSamples == 0) "–" else "$lightSamples")
+            }
+        }
+        if (r09Shown >= 4) item {
+            SettingsGroup(
+                "Light",
+                "Records the optical sensor's readings, undecoded, to a file shared with the other recordings, for at most 5 minutes. " +
+                    "Runs the live HRV measurement while recording, so the green light is on. Needs our R09 build ca0004 or later.",
+            ) {
+                ButtonRow(if (lightJob != null) "Stop recording" else "Start recording", enabled = address != null && (lightJob != null || !busy), onClick = ::toggleLight)
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Status", if (lightJob != null && lightError != 0) "Ring reports not worn" else lightNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Packets", if (lightSamples == 0) "–" else "$lightSamples")
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Reads", if (lightReads == 0) "–" else "$lightReads")
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Last interval", if (lightInterval == 0) "–" else "$lightInterval ms")
             }
         }
         if (r09) item {
@@ -324,7 +354,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 "Records the beat-to-beat intervals the ring reports during its live HRV measurement, so the green light is on. " +
                     "Wear the ring and keep the hand still for 5 minutes.",
             ) {
-                ButtonRow(if (beatsJob != null) "Stop recording" else "Start recording", enabled = address != null && !flashing && !checking && dumpJob == null, onClick = ::toggleBeats)
+                ButtonRow(if (beatsJob != null) "Stop recording" else "Start recording", enabled = address != null && (beatsJob != null || !busy), onClick = ::toggleBeats)
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Status", if (beatsJob != null && beatError != 0) "Ring reports not worn" else beatsNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -332,9 +362,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Last interval", if (beatInterval == 0) "–" else "$beatInterval ms")
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Share recordings", enabled = hasRecording && beatsJob == null, onClick = ::shareRecordings)
+                ButtonRow("Share recordings", enabled = hasRecording && !anyRecording, onClick = ::shareRecordings)
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Delete recordings", enabled = hasRecording && beatsJob == null) { confirmDelete = recordings().size }
+                ButtonRow("Delete recordings", enabled = hasRecording && !anyRecording) { confirmDelete = recordings().size }
             }
         }
         item {
