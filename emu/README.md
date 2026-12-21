@@ -20,6 +20,8 @@ python ringemu.py --ms 34000 --quiet-mem --cmd 3000:6901
 python ringemu.py --quiet-mem --ms 6000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 3000:03 --cmd 4000:v2:bc2501003e8102   # the R09's image
 python ringemu.py --quiet-mem --ms 50000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --skin 36.5 --cmd 3000:3a030201 --cmd 3500:01261220132930 --cmd 48000:v2:bc2501003e8102   # R09: the 13:30 temperature slot
 python ringemu.py --quiet-mem --ms 16000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --ota 3000:firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 14000:03   # R09: the phone installs the stock image
+python ringemu.py --quiet-mem --ms 8000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --charging --cmd 3000:03 --cmd 4000:6901   # R09 on the charger: 03 00 01, 69 01 01
+python cmdmap.py r09                           # the R09's command and flash map (docs/FIRMWARE-R09.md section 7); no argument: the RY02's
 python patch_fw.py
 python -m pytest -q -p no:faulthandler test_ringemu.py
 python sweep.py --stack real --runs 20         # restart scenario through the ring's own upper stack
@@ -31,8 +33,11 @@ python ringprobe.py crash                      # ring near the PC, phone Bluetoo
 The Colmi R09's stock image (`RT09_3.10.22_260420`, same chip; research in `R09.md`) runs with `--image` alone: the load
 address comes from the image header (`0x826000`; RY02 `0x824000`) and the fake battery reading follows the wrapper's
 hardware string (`03` answers 41 %). `--cmd MS:v2:HEX` writes raw bytes to the second service (`de5bf72a`, "big data");
-the answers are logged as `BLE V2 notify` and kept in `Emu.notified_v2`. `cmdmap.py`, `sweep.py` and
-`rombootprobe.py` are still RY02 only.
+the answers are logged as `BLE V2 notify` and kept in `Emu.notified_v2`. `cmdmap.py r09` maps its commands and flash;
+`sweep.py` and `rombootprobe.py` are still RY02 only. Both kernels answer the phone and measure a real-time heart rate
+on it (under the real kernel the first write after connecting got no answer: the stand-in stack ran the write callback
+before the app task had handled CONNECTED; for the R09 image `Emu.ble_write` now delivers writes 20 ms after the link.
+The RY02 image still has it: its real-kernel tests are timed to the millisecond on the old order).
 
 **The update path** (`--ota`, `Emu.ota_start`) works on both images. The R09 image stages at `0x84E000` (a constant in
 its handler, seen in its flash writes; RY02 `0x84D000`) and takes a file of up to `0x24050` bytes (its own length
@@ -70,6 +75,39 @@ sees: `--bpm N` the pulse (`ringemu.PULSE_BPM`), `--skin C` the temperature at i
 interrupt) starts the half-hour temperature measurement once the clock is set and `3A 03 02 01` was sent; the byte it
 stores is not the NTC reading (33.0 C is stored as 36.6 C; table in `test_r09_temperature_adjustment`). The factory
 calibration record (FTL offset 0) and the proximity values are made up: no R09 flash dump exists.
+
+Every stock data path runs on it, with nothing written into the firmware's memory from Python: `test_r09_day_*` is one
+worn night (22:30 walk, 23:00 to bed, 07:00 walk, then the charger) read back as the app reads it: heart-rate log `15`,
+HRV `39`, stress `37`, SpO2 `BC 2A`, steps `43`, sleep `BC 27`, temperature `BC 25`, battery `03`. What that needed:
+- `--walk HZ` (`Emu.walk_hz`): the motion is a walk (gravity along Y, 0.4 g bounce a step). The default spin counts no steps.
+- `Emu.still = True` lays the ring down; `Emu.turn(deg)` is 3 s of motion and a new resting angle. The image's sleep
+  library takes a ring with no motion for 85 minutes (150 once asleep) for taken off and then logs nothing, and sleep
+  starts only with a pulse of 60 or less (`R09-optical.md` section 6).
+- `--charging` (`Emu.charging`, with `raise_pin(13)` when it changes after boot): the charger chip's status register.
+- The RTC counter moves by one count on every read (R09 image), or the image's clock jumps 36 hours in the minute tick.
+
+### R09: where the emulator is not the ring
+
+Everything below is made up or assumed. "Read" is the `A1 10 <address> <length>` memory read of our own image (12 bytes
+a read, `ringprobe.py dump`), on the first ring that runs one: this table is the dump plan. Nothing here is sent now.
+
+| What | In the emulator | Read that settles it |
+|---|---|---|
+| Factory calibration record | made up: byte 0 = 4, proximity span 4..24, the other spans 50 / 50 / 20 (`Emu.__init__`) | RAM `0x208998`, 228 bytes (the loaded record; spans at `0x2089DA`..`0x2089EC`) |
+| Proximity on and off the finger, wear thresholds | `VC30_PROX`: 24 on, 4 off, chosen to fit that span; the rule (below lo + 0.3 × span not worn, above lo + 0.4 × span worn) is the image's | the record above; then the driver block RAM `0x20854C`, 64 bytes (verdict at `0x208556`; the block's length is a guess) during `69 01`, on and off the finger |
+| Settings and clock blocks | empty storage: the image's defaults (`16 01` → `16 01 02 1e 05`; the ring answered `16 01 01 05 05`) | RAM `0x208A7C`, 352 bytes; RAM `0x208BDC`, 100 bytes |
+| Battery | one ADC value found by trial (`ADC_RAW_RT09`, 41 %); no discharge curve; charging = status bits `0x12`, charge state 2 made up | RAM `0x209CD4`, 48 bytes (charging bit at `0x209CDC`, charger block `0x209CEC`), on and off the charger. The ADC and the charger chip's registers: cannot be read |
+| Flash outside the app | blank, but a made-up config block at `0x801000` (Bluetooth address only); FTL blocks live in a Python dict, not in flash | whole flash `0x800000`..`0x880000` (512 KB, about 44,000 reads) |
+| Image table, bank sizes, the update's temp bank | the RY02's (`FLASH_BANKS`, staging `0x84E000` from the image, end `0x872000` a guess) | flash `0x802000`, `0x400` bytes first; it names the rest |
+| ROM patch and upper stack versions | the RY02's dump (`firmware/flash_ring.bin`), used only with `RINGEMU_STACK=real`: not to be trusted for the R09 | flash `0x802000`..`0x826000` (144 KB), part of the whole-flash read |
+| ROM | the RY02's dump (`rom_rtl8762.bin`); the R09 image calls the same ROM addresses | ROM `0x0`, `0x43F4C` bytes; a hash of a few 4 KB pieces is enough to start |
+| History areas as a ring writes them | written by the image in the emulator; the stored sleep record at `0x876800` was never seen written | flash `0x872000`..`0x880000` (56 KB) after a worn night, with the same reads over Bluetooth (`15`, `43`, `BC 27`) |
+| Sleep library state | defaults: pulse baseline 58 at `0x20CDE2` | RAM `0x20CDB0`, 96 bytes, after a night |
+| Pulse light signal | a clean synthetic wave, no noise, no red / infrared difference: heart rate follows `--bpm`; HRV, stress and SpO2 entries appear but their values mean nothing | cannot be read: needs a raw recording from the ring (`A1 04`) |
+| Motion | spin, walk and turn are invented shapes without noise; the image mixes motion into the pulse (a fed 55 logs as 77..83 while walking) | cannot be read: needs an accelerometer recording from an R09 |
+| Skin temperature | the NTC value is an input (`--skin`); the image's own adjustment is real | nothing to read |
+| Random numbers | `rom_platform_random` is the constant `0x1234 % n`, so the image's fallback values (36.0 C, pulse 40..49, SpO2 95..98) never vary | cannot be read |
+| Timing | `model` kernel: no time passes while code runs, RTC one count a read; `real` kernel: one cycle an instruction; flash erase 45 ms; writes arrive 20 ms after the link | cannot be read |
 
 What is real and what is not: the firmware code is real and unmodified unless you pass `--image`. Two kernels, chosen
 with `RINGEMU_KERNEL` (or `Emu(kernel=...)`):

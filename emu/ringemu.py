@@ -233,6 +233,10 @@ class Emu:
         self.hw = {}                # hardware event sources: name -> {at, interval or None, fire}
         self.accel_drained = self.accel_k = 0
         self.still = False          # True: the fake accelerometer lies flat and motionless
+        self.lie, self.turning = (0, 0, 1000), 0    # mg while still: where gravity points; turn() changes it and moves until then (ms)
+        self.link_at = 0            # real kernel, stand-in Bluetooth stack: writes wait until then (ble_write)
+        self.charging = False       # R09 image: True: the charger chip reports power and a charging battery
+        self.walk_hz = 0            # steps a second in the fake motion; 0: the ring spins on the finger, which no step counter counts
         self.recording = None       # [(x, y, z) in mg, ...]: replayed, looping, instead of the fake motion
         self.click_src, self.last_tap = 0, None     # fake accelerometer's tap detector, see tap()
         self.ppg_drained = self.ppg_bytes = 0
@@ -240,6 +244,7 @@ class Emu:
         self.notified_v2 = []       # every notification of the second service (de5bf729): update answers, V2 "big data"
         self.ota, self.ota_writes, self.ota_chunk = None, 0, 200     # phone-side state of a firmware update in progress
         self.gpio_int = 0           # latched GPIO interrupt bits
+        self.rtc_cnt = 0            # R09 image: the last RTC counter value read
         self.tim_int = set()        # timers with an interrupt waiting (status register 0x10)
         self.bus, self.pending = {}, None    # fake I2C/SPI buses and the one with an unprinted transfer
         self.app_ram, self.seen_rom_ram = set(), set()
@@ -483,7 +488,12 @@ class Emu:
                     self.rtc_arm()
             return
         if addr == 0x40000130:                          # RTC counter, 32768 Hz divided by the prescaler
-            uc.mem_write(addr, struct.pack("<I", self.now * 32768 // 1000 // (self.r32(0x4000010C) + 1) & 0xFFFFFFFF))
+            cnt = self.now * 32768 // 1000 // (self.r32(0x4000010C) + 1)
+            # R09 image: its clock (0x8279EE) takes "counter == the value the minute handler latched" as a wrapped
+            # counter (+131071 s), and here no time passes while code runs.  shortcut: every read is one count (30 us)
+            # after the last, R09 image only; count executed instructions when the RY02 runs move to rtc_arm.
+            if self.rt09: cnt = self.rtc_cnt = max(cnt, self.rtc_cnt + 1)
+            uc.mem_write(addr, struct.pack("<I", cnt & 0xFFFFFFFF))
             return
         self.stats[("W " if w else "R ") + name] += 1
         if w and self.pending and self.pending != name: self.flush()    # e.g. chip-select released
@@ -539,6 +549,8 @@ class Emu:
             self.pending = name
             if value & 0x100:                           # read command
                 v = regs.get(st["ptr"], 0) | ID_BITS.get((st["tar"], st["ptr"]), 0)
+                # R09 image, charger chip status: bit 1 power present (0x8291B8), bits 3-4 charge state, 2 made up (0x829270 takes any non-zero as charging)
+                if (st["tar"], st["ptr"]) == (0x07, 0x08) and self.rt09 and self.charging: v |= 0x12
                 if st["tar"] == ACCEL: v = self.accel_read(st, v)
                 if st["tar"] == PPG: v = self.ppg_read(st, v)
                 if st["tar"] == VC30 and self.rt09: v = self.vc30_read(st, v)
@@ -574,7 +586,10 @@ class Emu:
         if 0x28 <= reg <= 0x2D:
             i, k = reg - 0x28, self.accel_k
             if i == 5: self.accel_k += 1
-            mg = (0, 0, 1000) if self.still else (1000 * math.cos(k * 0.25), 1000 * math.sin(k * 0.25), 60 * math.sin(k * 1.7))
+            mg = (1000 * math.cos(k * 0.25), 1000 * math.sin(k * 0.25), 60 * math.sin(k * 1.7)) if self.moving() else self.lie
+            if self.walk_hz and self.moving():         # made up: gravity along Y with a 0.4 g bounce per step, half that across
+                w = 2 * math.pi * self.walk_hz * k / ACCEL_HZ
+                mg = (200 * math.sin(w / 2), -1000 + 400 * math.sin(w), 100)
             if self.recording: mg = self.recording[k % len(self.recording)]
             mg = mg[i // 2]
             raw = (int(mg // 8) << 6) & 0xFFFF          # 10-bit left-justified, 8 mg per step at +-4 g
@@ -607,7 +622,16 @@ class Emu:
     def wear(self, from_ms):
         """The ring is on a moving finger from then on: the fake motion changes 250 mg between samples, which is
         a jolt above the stock CLICK_THS of 5 (156 mg) on every sample."""
-        self.hw["wear"] = {"at": from_ms, "interval": 1000 // ACCEL_HZ, "fire": lambda: self.still or self.click(250), "keep": True}
+        self.hw["wear"] = {"at": from_ms, "interval": 1000 // ACCEL_HZ, "fire": lambda: self.moving() and self.click(250), "keep": True}
+
+    def moving(self): return not self.still or self.now < self.turning
+
+    def turn(self, deg, ms=3000):
+        """A sleeper turns over: the ring moves for ms (the spinning motion), then lies still again with gravity deg from
+        the Z axis.  Made up; the firmware takes a ring with no motion at all for 150 minutes as taken off (0x84434C)."""
+        self.lie = (0, round(1000 * math.sin(math.radians(deg))), round(1000 * math.cos(math.radians(deg))))
+        self.turning = self.now + ms
+        self.click(250)
 
     def ppg_read(self, st, v):
         """Fake pulse: every 24-bit light reading is a steady level with a 1% ripple at PULSE_BPM."""
@@ -1471,14 +1495,21 @@ class Emu:
         found = [(i + 1, svc) for i, svc in enumerate(self.services) if svc["uuid"].startswith(uuid)]
         if not found: return self.ev(f"BLE write dropped, service {uuid} is not registered (chip just reset?)")
         sid, svc = found[0]
-        buf = self.alloc(len(data), zero=False)
-        self.uc.mem_write(buf, data)
-        if uuid == "6e40fff0": self.ev(f"BLE command from phone: {data.hex(' ')}", "ble_rx", data=data.hex())
         if not self.connected:
             self.connected = True
             self.ev("BLE phone connected", "ble_conn")
             self.qsend(self.io_q, struct.pack("<HHBBH", 0, 2, 0, 2, 0))             # BT status: conn 0 is CONNECTED
             self.qsend(self.evt_q, bytes([2]))                                      # EVENT_IO_TO_APP
+            if self.real and self.rt09:     # the app task must handle CONNECTED before a write callback runs (the callbacks'
+                # task outranks it, and the reply was lost); on a ring the link is up long before the first write.  20 ms:
+                # made up.  shortcut: R09 image only, the RY02 loses that reply too but its real-kernel tests are timed
+                # to the millisecond on the old order; drop "and self.rt09" when those are re-timed.
+                self.link_at, self.link_q = self.now + 20, []
+                self.hw["link"] = {"at": self.link_at, "interval": None, "fire": lambda: [self.ble_write(*w) for w in self.link_q]}
+        if self.now < self.link_at: return self.link_q.append((data, uuid))
+        buf = self.alloc(len(data), zero=False)
+        self.uc.mem_write(buf, data)
+        if uuid == "6e40fff0": self.ev(f"BLE command from phone: {data.hex(' ')}", "ble_rx", data=data.hex())
         if uuid not in self.subscribed:                 # the phone turns notifications on before its first write
             self.subscribed.add(uuid)
             self.spawn("ble:sub", svc["cccd"], (0, sid, 5, 1))
@@ -1549,12 +1580,14 @@ def main():
     ap.add_argument("--bpm", type=int, default=PULSE_BPM, help="pulse rate of the fake heart-rate signal")
     ap.add_argument("--skin", type=float, default=33.0, metavar="C", help="R09 image: what the optical chip's NTC reads, in degrees C")
     ap.add_argument("--off-finger", action="store_true", help="R09 image: the optical chip's proximity channel sees no finger")
+    ap.add_argument("--walk", type=float, default=0, metavar="HZ", help="the fake motion is a walk of HZ steps a second (step counters count it), not a spin")
+    ap.add_argument("--charging", action="store_true", help="R09 image: on the charger from boot")
     ap.add_argument("--ota", metavar="MS:FILE", help="have the phone install an update file over Bluetooth")
     ap.add_argument("--cmd", action="append", default=[], metavar="MS:HEX", help="send a Colmi command, e.g. 2000:03 (padded and checksummed to 16 bytes); 2000:v2:bc2501003e8102 sends raw bytes to the second service")
     a = ap.parse_args()
     globals()["PULSE_BPM"] = a.bpm
     e = Emu(a.quiet_mem, trace=bool(a.trace), image=a.image)
-    e.skin_c, e.on_finger = a.skin, not a.off_finger
+    e.skin_c, e.on_finger, e.walk_hz, e.charging = a.skin, not a.off_finger, a.walk, a.charging
     for i, spec in enumerate(a.pin):
         ms, pin = map(int, spec.split(":"))
         e.hw[f"pin{i}"] = {"at": ms, "interval": None, "fire": lambda pin=pin: e.raise_pin(pin)}

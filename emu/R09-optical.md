@@ -129,7 +129,7 @@ Second tick `0x8271b2` → at second 0 of a minute, with `[0x208c42]` = 1 and `[
 
 1. `0x827822()` != 0: bit 4 of the settings byte `[0x208aa9]`, the `3A 03` setting. **It reads 0 on fresh settings in the emulator** (`3A 03 01` → `3a 03 01 00`) **[emu]**; what a real ring has stored is not known.
 2. `[0x208c42]` != 0 (time set).
-3. `0x8316f6()` != 1 (`[0x20bd34]`).
+3. `0x8316f6()` != 1 (`[0x20bd34]`): the sleep library's verdict, 1 = the ring is taken for not worn (section 6).
 4. `0x828cee()` == 0 (not charging, bit 0 of `[0x209cdc]`).
 5. `0x8285f2()` != 0 (day number).
 
@@ -159,7 +159,7 @@ A chip that never gives a reading does not leave 0: after 50 s the firmware stor
 ## 3. Wear detection
 
 - The sample handler `0x83518E` takes the wear state from the driver: `info[0xa] = 0x836d1e(info)`, 2 = worn **[dis]**. Not worn sets `[0x20c013]` = 1 and state `[0x20c014]` = 3; worn clears `[0x20c013]`. `0x835556()` returns 1 when `[0x20c013]` == 0.
-- The driver decides in `0x836050` from: the proximity byte (result byte 6), an 8-entry history of it compared as two 4-entry sums, the two extra FIFO channels, and the factory calibration span `[0x2089e4] − [0x2089e0]` (30 when that is 0) **[dis 0x8360a0..0x836190]**. The state starts as worn (`0x8360c8`). The transition thresholds were not traced.
+- The driver decides in `0x836050` from: the proximity byte (result byte 6), an 8-entry history of it compared as two 4-entry sums, the two extra FIFO channels, and the factory calibration span `[0x2089e4] − [0x2089e0]` (30 when that is 0) **[dis 0x8360a0..0x836190]**. The state starts as worn (`0x8360c8`). With `lo` = `[0x2089e0]` and `span` = `[0x2089e4] − lo`: not worn when the proximity byte is below `lo + 0.3 × span` on 3 interrupts, worn again above `lo + 0.4 × span` **[R09-5c; run in `test_r09_logs_a_half_hour_temperature_only_when_worn` on the emulator's made-up span 4..24]**.
 - With a constant proximity value the state stayed worn for every value tried (0, 200, 1000, 2000, 3000, 60000) **[emu]**.
 - There is no wear state without a running measurement: the chip is stopped between measurements.
 - Every periodic module stops when not worn: callers of `0x835556` at `0x833d62`, `0x834020`, `0x8342a2`, `0x834770`, `0x8348f6`, `0x834b6a` **[dis]**.
@@ -244,7 +244,7 @@ Bit 1 = `2C`, bit 2 = `36`, bit 3 = `38`, bit 4 = `3A 03` **[dis]**. Fresh value
 - `36 <sub>` or `38 <sub>` with a sub-command other than `01` or `02`: it is taken as a write, and a byte 2 other than 1 turns the setting off.
 - `C5 01`: sets `[0x208c43]` = 1, which turns on a debug stream of `C5` packets with raw sensor values (`0x83527c`, `0x835528`); `C5 <other>` turns it off **[dis 0x82b97e]**.
 - `A1 01`: starts the factory calibration and **zeroes the calibration spans first** (`0x828108..0x828112`); if it never finishes, every later `69` answers `02` **[dis]**.
-- `C3`, `C4`, `C7`, `FF`, `FE`: firmware update, reset or factory paths; not traced here.
+- `C3`, `C4`, `C7`, `FF`, `FE`: firmware update, reset or factory paths. `FE` writes a made-up sleep session over the stored one and `FF 66 66` is the factory reset: `docs/FIRMWARE-R09.md` section 7.2, "Never send to a ring".
 - `69 0B` is safe but its reply is not a measurement when the reading is under 35.0 °C.
 - Enable periodic temperature with `3A 03 02 01`; `2C 02 01`, `36 02 01`, `38 02 01` zero-padded are fine.
 
@@ -290,14 +290,38 @@ def tick():
 What the emulator needs besides the chip:
 
 - **Factory calibration gate**: write a nonzero u16 at `0x2089da` and a nonzero u32 at `0x2089e8` after boot (or model the flash record), or `69` always answers `02` **[emu]**.
-- **Time set**: send `01` after the phone is connected; a command sent in the same millisecond as the connection is lost **[emu]**.
-- **Half-hour path**: the R09 second tick does not run in the emulator: `0x8271b2` was entered 4 times in 9 s and `[0x209ca0]` stayed 0 **[emu]**. Until the RTC interrupt is modelled, start `0x834BBA` directly (`e.spawn(..., 0x834BBB, stack=0x1000)`); that still goes through all five gates.
+- **Time set**: send `01` after the phone is connected. (Under the real kernel the first write got no answer: the emulator ran the write callback before the app task had handled CONNECTED. Fixed for the R09 image in `Emu.ble_write`, R09-12.)
+- **Half-hour path**: the emulator raises the image's RTC comparator interrupt (`Emu.rtc_arm`, R09-5c), so the minute tick runs and starts every scheduled measurement by itself; nothing is started by hand. The RTC counter must also move between two reads (section 6, "Clock").
 - **Setting**: send `3A 03 02 01` first.
+
+## 6. The other logs (R09-12)
+
+All **[emu]** on the stock image with nothing written from Python (`test_r09_day_*`, one worn night), addresses **[dis]**.
+
+| Data | Command | Path | Emulator |
+|---|---|---|---|
+| Heart-rate log | `15 <day timestamp>` → `15 00 18 05` + 23 packets, 288 five-minute slots (`0x82BFFC`; record at `0x878000`, descriptor `0x845560`) | start `0x834328` (setting `16`, time set, `[0x208c40]` == 3, not "not worn", not charging), mask `0x10`, 1 s timer `0x83428C`: stops in seconds 4..14 if not worn; takes `0x83556C()` from 15 s when the algorithm is ready, at 50 s at the latest; awake: below 40 → random 40..49, above 120 with little motion → random 95..104; stored by `0x8341EC` (values outside 40..220 read back as 0), event `73 01` | works: 55 fed → 56 in every slot of the night |
+| HRV | `39` → `39 00 05 1e` + 4 packets | event `73 2b <value>`; stored on the hour | entries appear; values not checked |
+| Stress | `37` → `37 00 05 1e` + 4 packets | event `73 2c <value>`; every half hour | entries appear; values not checked |
+| SpO2 | `BC 2A` → per day `<days ago>` + 24 (low, high) pairs | hourly | entries 94..99 appear; the fake light carries no red / infrared difference, so the number means nothing |
+| Steps | `43 <days ago> 0f 00 5f 01` → `43 f0 <n> 01` + n hourly records (`0x82C0CE`, `0x8314B4`; flash `0x874000`) | every accelerometer sample goes to the step library `0x8437EC(x, y, z)` | works with a walking motion (`Emu.walk_hz`): 3592 counted for 3600 fed. The spinning default motion counts 0 |
+| Sleep | `BC 27` → `<days> <days ago> <length> <start minute> <end minute>` + (stage, minutes) pairs (`0x82ED24`, `0x8314C4`) | sleep library, per minute `0x844000`, state block `0x20CDB0` | works: 23:02..07:00 for a night in bed 23:00..07:00, stages 2 / 3 / 4 |
+| Temperature | `BC 25` | section 2 | works, every half hour of the night |
+| Battery | `03` → `03 <percent> <charging>` | charger chip status, I2C `0x07` register 8: bit 1 power present (`0x8291B8`), bits 3..4 charge state (`0x829270`), read at boot (`0x8292CE`) and after its interrupt on GPIO 13 (`0x82934C`) | `Emu.charging`: event `73 0c 29 01`, `03 29 01`; `A1 04` → `A1 FF`, `69 01` → `69 01 01`, no measurement at the half hour |
+
+**Clock.** `0x8279EE` computes `[0x208be0] + [0x209ca0] + (RTC counter − [0x208be4]) / 32768` and takes a counter not above the value the minute handler `0x82792E` latched for a wrapped one (+131071 s). The emulator's counter used to stand still while code ran, so every record written in the minute tick landed two days ahead and `15` answered `15 ff`. Now each read of the counter is at least one count after the last (R09 image only).
+
+**The sleep library decides "not worn" too** (`0x8316F6()` = `[0x20BD34]`, set at `0x831408` from the state at `0x20CDB0`): state 0 awake, 1 not worn or idle, 2 / 3 / 4 sleep stages, 5 ending. State 1 closes the heart-rate, temperature and SpO2 gates whatever the optical chip says. What moves it:
+- Motion per minute `[+0x24]` comes from `0x843FA4(0, n)`, called by the accelerometer poll `0x832E50` with the motion library's byte `0x8438C4()`; steps from `0x843FA4(1, n)`.
+- `[+0x16]` counts minutes in a row with motion ≤ 1. Above 85 when sleep would start → state 1 (`0x8445CC`). Above 150 while asleep → state 1, event 7, the session dropped (`0x844384`, `0x844A40`). A ring lying perfectly still is a ring on a table.
+- Sleep starts (`0x84458A`, state 2) after the calm minutes of the time class (`0x844850`, table `0x8460E9`: night 23:00..08:00 46 minutes) and only when the pulse `0x83556C()` is at most the baseline `[0x20CDE2]` (default 58) + 2.
+- So the emulated night needs a pulse of 60 or less and some movement: `Emu.turn()` every 20 minutes (3 s of motion, a new resting angle). Made up; what a real sleeper's ring records is not known here.
+
+**Motion leaks into the pulse.** The sample handler feeds the accelerometer samples to the pulse algorithm (`0x834E4C`). With the walking motion a fed 55 is logged as 77..83; still, it is exact. This is the image's own motion handling, not the model.
 
 ## Not done
 
-- The wear transition thresholds in `0x836050..0x836424`; a not-worn run was never produced.
-- SpO2 and the other modes: frame layout and configuration not traced; the model is verified for masks `0x1` and `0x1000` only.
+- SpO2, HRV and stress: the scheduled measurements run on the model and store entries (section 6), but their frame layouts were not traced and the stored values were not checked against anything. Heart rate (mask `0x1`, `0x10`) and temperature (`0x1000`) are the verified ones.
 - The mapping from measurement mask to driver mode, and the meaning of each `0x40`..`0x57` configuration bit.
 - The `69 0B` final reply and a `BC 25` read-back of the stored slot were not run.
 - Chip identification is by the driver strings only; no datasheet was consulted.

@@ -1213,8 +1213,8 @@ def test_ringprobe_plan_steps_parse():
 R09 = ringemu.HERE / "firmware" / "RT09_3.10.22_260420" / "RT09_3.10.22_260420.bin"     # the Colmi R09's stock image
 
 
-def r09(cmds, ms):
-    e = ringemu.Emu(quiet_mem=True, image=R09, kernel="model")
+def r09(cmds, ms, kernel="model"):
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel=kernel)
     for i, c in enumerate(cmds):
         e.command(3000 + 500 * i, bytes.fromhex(c.removeprefix("v2:")), v2=c.startswith("v2:"))
     e.boot()
@@ -1231,14 +1231,14 @@ def test_r09_image_boots_to_idle():
     assert [s["uuid"][:8] for s in e.services[:2]] == ["6e40fff0", "de5bf728"]
 
 
-def test_r09_answers_the_phone_as_the_real_ring_did():
+def test_r09_answers_the_phone_as_the_real_ring_did(kernel="model"):
     # testdata/r09/capture1.txt: what the user's R09 answered (ringprobe plan).  The clock is set before the V2 read:
     # with no clock the image first sends an empty 50-byte day record, which the real ring (clock set) did not.
     real, ask = {}, None
     for w in map(str.split, (ringemu.HERE / "testdata" / "r09" / "capture1.txt").read_text().split("## plan")[1].splitlines()):
         if w[1:2] in (["->"], ["->V2"]): ask = w[2]
         if w[1:2] in (["<-"], ["<-V2"]): real.setdefault(ask, bytes.fromhex(w[2]))      # later lines are unasked packets
-    e = r09(["03", "1601", "2c01", "3601", "3801", "3a0301", "01261220132800", "v2:bc2501003e8102"], 8000)
+    e = r09(["03", "1601", "2c01", "3601", "3801", "3a0301", "01261220132800", "v2:bc2501003e8102"], 8000, kernel)
     reply = lambda c: next(n for n in e.notified if n.startswith(bytes.fromhex(c)))
     for c in ("2c01", "3601", "3801", "3a0301"): assert reply(c) == real[c], c
     assert reply("2c01")[:4] == bytes.fromhex("2c01001e")
@@ -1249,13 +1249,20 @@ def test_r09_answers_the_phone_as_the_real_ring_did():
     assert reply("1601")[:5] == bytes.fromhex("1601021e05")
 
 
-def test_r09_real_time_heart_rate_tracks_fake_pulse():
+def test_r09_real_time_heart_rate_tracks_fake_pulse(kernel="model"):
     # Stage 3 of emu/R09.md: the image's own driver and pulse algorithm on the modelled Vcare chip (I2C 0x33, R09-optical.md).
     ringemu.PULSE_BPM = 60
-    e = r09(["6901"], 40000)
+    e = r09(["6901"], 40000, kernel)
     assert all(n[2] == 0 for n in e.notified if n[:2] == b"\x69\x01")              # no "not worn" / "not calibrated" error
     readings = [n[3] for n in e.notified if n[:2] == b"\x69\x01" and n[3]]
     assert readings and all(abs(r - 60) <= 2 for r in readings), readings
+
+
+@needs_rom
+def test_r09_under_the_real_kernel():
+    # The first write after connecting used to get no answer here (Emu.ble_write: the callback ran before CONNECTED was handled).
+    test_r09_answers_the_phone_as_the_real_ring_did("real")
+    test_r09_real_time_heart_rate_tracks_fake_pulse("real")
 
 
 def r09_half_hour(skin_c, ms=60000, setup=lambda e: None):
@@ -1293,6 +1300,147 @@ def test_r09_temperature_adjustment(ntc_c, stored):
     assert struct.unpack("<h", e.uc.mem_read(0x208580, 2))[0] == round(ntc_c * 10)   # the driver's NTC reading, tenths of a degree
     assert len(day) == 56 and day[8 + 27] == stored, day.hex()
     assert bytes([0x73, 0x27, stored]) in [n[:3] for n in e.notified]
+
+
+@pytest.fixture(scope="module")
+def r09_day():
+    """One worn night on the stock R09 image: clock set to 2026-12-19 22:30, the five logging settings on as the app
+    sets them, a walk until 23:00, in bed until 07:00 (pulse 55, a turn every 20 minutes: with none the image takes the
+    ring for taken off after 150 minutes, 0x844384), a walk until 07:30, then every history read, then the charger
+    (still worn, so that only the charger explains what stops) over the 08:00 measurements.
+    Returns (emulator, replies before the charger, V2 answers before it, replies on it, V2 answers on it)."""
+    old, ringemu.PULSE_BPM = ringemu.PULSE_BPM, 55
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel="model")
+    e.walk_hz = 2
+    # 2C 02 01 1E: the app writes back byte 3 of the 2C 01 reply, which is 1E (capture1.txt)
+    for i, c in enumerate(("16020105", "2c02011e", "360201", "380201", "3a030201", "01261219223000")):
+        e.command(3000 + 300 * i, bytes.fromhex(c))
+    e.wear(6000)
+    at = lambda minute: 6000 + minute * 60000
+    lie = lambda still: lambda: setattr(e, "still", still)
+    e.hw["lie"], e.hw["rise"] = {"at": at(30), "interval": None, "fire": lie(True)}, {"at": at(510), "interval": None, "fire": lie(False)}
+    for i, m in enumerate(range(50, 510, 20)):
+        e.hw[f"turn{m}"] = {"at": at(m) + 7000, "interval": None, "fire": lambda i=i: e.turn((30, -20, 50, 0)[i % 4])}
+    reads = ("15801a276b", "3900000000", "3700", "43000f005f01", "4301" "0f005f01", "03", "a104", "a105")
+    for i, c in enumerate(reads): e.command(at(540) + 1000 * i, bytes.fromhex(c))
+    for i, c in enumerate(("bc2501003e8102", "bc2a0100ff00ff", "bc270100ff00ff")): e.command(at(540) + 10000 + 1500 * i, bytes.fromhex(c), v2=True)
+    cut = []
+    def plug(): cut[:] = len(e.notified), len(e.notified_v2); e.charging = e.still = True; e.raise_pin(13)
+    e.hw["plug"] = {"at": at(541), "interval": None, "fire": plug}
+    for i, c in enumerate(("03", "a104", "6901")): e.command(at(542) + 1000 * i, bytes.fromhex(c))
+    e.command(at(575), bytes.fromhex("bc2501003e8102"), v2=True)
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(at(575) + 3000)
+    ringemu.PULSE_BPM = old
+    assert e.resets == 0
+    return e, e.notified[:cut[0]], b"".join(e.notified_v2[:cut[1]]), e.notified[cut[0]:], b"".join(e.notified_v2[cut[1]:])
+
+
+def r09_real(ask):
+    """What the user's ring answered to one request in testdata/r09/capture2.txt (V2 answers joined)."""
+    out, on = [], False
+    for w in map(str.split, (ringemu.HERE / "testdata" / "r09" / "capture2.txt").read_text().splitlines()):
+        if w[1:2] in (["->"], ["->V2"]): on = w[2] == ask
+        elif on and w[1:2] == ["<-"]: out.append(bytes.fromhex(w[2]))
+        elif on and w[1:2] == ["<-V2"]: out = [b"".join(out) + bytes.fromhex(w[2])]
+    return out
+
+
+def v2_days(answer, kind):
+    """V2 answers cut into their bc <kind> <length> <crc16> <payload> messages, checked; the payloads of one kind."""
+    out = []
+    while answer:
+        k, n, crc = struct.unpack_from("<xBHH", answer)
+        assert answer[0] == 0xBC and crc == ringemu.crc16(answer[6:6 + n]), answer.hex()
+        out += [answer[6:6 + n]] * (k == kind); answer = answer[6 + n:]
+    return out
+
+
+def half_hours(packets):
+    # ColmiProtocol.parseHrvPacket / parseStressPacket: packet 1 holds 12 slots from byte 3, the others 13 from byte 2
+    return b"".join(p[3:15] if p[1] == 1 else p[2:15] for p in packets[1:])
+
+
+def test_r09_day_heart_rate_log(r09_day):
+    # 15 <day's timestamp, little-endian>: 2026-12-20, the day testdata/r09/capture2.txt asked for.
+    got, real = [n for n in r09_day[1] if n[0] == 0x15], r09_real("15801a276b")
+    assert got[0] == real[0] and got[0][:4] == bytes.fromhex("15001805")           # 0x18 packets, a slot is 5 minutes
+    assert [p[:2] for p in got] == [p[:2] for p in real] and got[1][2:6] == real[1][2:6] == bytes.fromhex("801a276b")
+    slots = (got[1][6:15] + b"".join(p[2:15] for p in got[2:]))[:288]
+    assert all(abs(v - 55) <= 2 for v in slots[:84]), slots.hex()                   # in bed until 07:00: the fed pulse
+    # Walking 07:00..07:30: the image feeds the motion to its pulse algorithm (0x834E4C) and reads 77..83 for the fed 55.
+    assert all(40 <= v <= 120 for v in slots[84:90]) and not any(slots[91:])
+
+
+def test_r09_day_hrv_and_stress(r09_day):
+    # The real ring had neither (39 ff, 37 ff: the settings were off), so the shape is the one the app parses.
+    for cmd, step in ((0x39, 2), (0x37, 1)):                                        # HRV on the hour, stress every half hour
+        got = [n for n in r09_day[1] if n[0] == cmd and n[1] < 0x10]
+        assert got[0][:4] == bytes([cmd, 0, 5, 30]) and [p[1] for p in got] == [0, 1, 2, 3, 4]
+        slots = half_hours(got)
+        assert len(slots) >= 48 and all(slots[i] for i in range(0, 15, step)) and not any(slots[16:]), slots.hex()
+        if step == 2: assert not any(slots[1:16:2])
+
+
+def test_r09_day_spo2(r09_day):
+    # Yesterday and today, each <days ago> then a (low, high) pair per hour; the real ring's answer was the empty bc 2a 00 00 ff ff.
+    assert r09_real("bc2a0100ff00ff") == [bytes.fromhex("bc2a0000ffff")]
+    (days,) = v2_days(r09_day[2], 0x2A)
+    assert len(days) == 98 and days[0] == 1 and days[49] == 0
+    night = days[1 + 2 * 22:49] + days[50:50 + 2 * 7]                               # the hours 22 .. 06
+    # shortcut: the fake light has no red / infrared difference, so the percentage itself means nothing; a real
+    # sensor recording decides whether 94..99 is the algorithm or its fallback (0x5F + rand() % 4).
+    assert all(90 <= v <= 100 for v in night) and all(v == 0 or 90 <= v <= 100 for v in days[1:49] + days[50:]), days.hex()
+
+
+def test_r09_day_steps(r09_day):
+    # 43 <days ago> 0f 00 5f 01: a 43 f0 <n> 01 header, then per hour with activity
+    # 43 <yy mm dd, BCD> <hour * 4> <index> <n> <calories> <steps> <distance>, as in the capture.  Fed: 2 steps a second.
+    got, real = [n for n in r09_day[1] if n[0] == 0x43], r09_real("43000f005f01")
+    assert real[0][:4] == bytes.fromhex("43f00801") and [p[5:7] for p in real[1:]] == [bytes([i, 8]) for i in range(8)]
+    assert got[0][:4] == bytes.fromhex("43f00101") and got[2][:4] == bytes.fromhex("43f00201")
+    today, late, bed = got[1], got[3], got[4]
+    assert today[1:7] == bytes.fromhex("2612201c0001") and late[1:7] == bytes.fromhex("261219580002") and bed[1:7] == bytes.fromhex("2612195c0102")
+    steps = lambda p: struct.unpack_from("<H", p, 9)[0]
+    assert abs(steps(today) - 3600) <= 60 and abs(steps(late) - 3600) <= 60 and steps(bed) <= 10, (steps(today), steps(late), steps(bed))
+    assert all(struct.unpack_from("<H", p, 7)[0] and struct.unpack_from("<H", p, 11)[0] for p in (today, late))
+
+
+def sleep_session(day):
+    # <days ago> <length> <start minute u16> <end minute u16>, then (stage, minutes) pairs that fill the session
+    ago, n, start, end = struct.unpack_from("<BBHH", day)
+    stages = day[6:2 + n]
+    assert n == len(day) - 2 and set(stages[::2]) <= {2, 3, 4, 5} and sum(stages[1::2]) == (end - start) % 1440, day.hex()
+    return ago, start, end
+
+
+def test_r09_day_sleep(r09_day):
+    (real,) = v2_days(r09_real("bc270100ff00ff")[0], 0x27)
+    (got,) = v2_days(r09_day[2], 0x27)
+    assert real[0] == got[0] == 1                                                   # one day with a session
+    assert sleep_session(real[1:]) == (0, 0xCA, 0x212)                              # the user's night: 03:22 .. 08:50
+    ago, start, end = sleep_session(got[1:])
+    assert ago == 0 and 23 * 60 <= start <= 23 * 60 + 60 and 7 * 60 - 10 <= end <= 7 * 60 + 10, (start, end)
+
+
+def test_r09_day_temperature(r09_day):
+    yesterday, today = v2_days(r09_day[2], 0x25)
+    assert yesterday == bytes([1, 30]) + bytes(46) + b"\xa6\xa6"                    # 23:00 and 23:30
+    assert today == bytes([0, 30]) + b"\xa6" * 16 + bytes(32)                       # 00:00 .. 07:30, all night
+
+
+def test_r09_day_battery_and_charger(r09_day):
+    e, v1, v2, on_v1, on_v2 = r09_day
+    reply = lambda packets, head: next(n for n in packets if n.startswith(bytes.fromhex(head)))
+    assert reply(v1, "03")[1:3] == bytes([41, 0]) and r09_real("03")[0][2] == 0     # percent (ADC_RAW_RT09), not charging
+    assert reply(v1, "a101") and not any(n[:2] == b"\xa1\xff" for n in v1)          # A1 04: the raw packets
+    # On the charger (chip status at I2C 0x07 register 8, interrupt on pin 13): event 73 0C, 03 says charging,
+    assert reply(on_v1, "730c")[1:4] == bytes([0x0C, 41, 1]) and reply(on_v1, "03")[1:3] == bytes([41, 1])
+    assert [n[:2] for n in on_v1 if n[0] == 0xA1] == [b"\xa1\xff"]                   # A1 04 is refused (0x828060),
+    assert [n[:3] for n in on_v1 if n[0] == 0x69] == [bytes.fromhex("690101")]      # a real-time measurement too,
+    assert not any(n[:2] in (b"\x73\x27", b"\x73\x01", b"\x73\x2c", b"\x73\x2b") for n in on_v1)   # and nothing is logged at 08:00:
+    assert v2_days(on_v2, 0x25)[1] == bytes([0, 30]) + b"\xa6" * 16 + bytes(32)     # worn, yet no temperature slot
 
 
 OK2 = bytes.fromhex("bc010100bf4000")           # the ring's "accepted" answer to update packet type 1; types 2..4 alike

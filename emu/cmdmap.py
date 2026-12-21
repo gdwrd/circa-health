@@ -1,25 +1,39 @@
-"""FW3: command map and flash map of the stock RY02 firmware, in the emulator only.
+"""FW3: command map and flash map of the stock RY02 firmware, in the emulator only.  R09-12: the same for the R09.
 
   python cmdmap.py          prints docs/FIRMWARE.md's tables as Markdown
+  python cmdmap.py r09      the stock R09 image (RT09 3.10.22): docs/FIRMWARE-R09.md section 7.  No A1 table: A1 01
+                            and A1 06 zero the factory calibration spans, and that section's part 3 has every sub-type
 
 1. Runs the command dispatcher at 0x8286DA alone for every first byte 0..255 to see which bytes it compares
    against (any byte whose path does not reach the default "unknown command" call).
 2. Boots the stock image, connects the fake phone, sets the clock, saves a snapshot; then sends every command byte
    and every A1 sub-type, each from the restored snapshot, so a reset or power-off cannot disturb the next one.
-3. From the same snapshot: a Bluetooth update with the stock image, then a simulated day of fake activity.
+3. From the same snapshot: a Bluetooth update with the stock image, then a simulated day of fake activity
+   (R09: the worn night of test_ringemu.py's r09_day, 9 hours).
    Every flash erase / write / read and every ftl_save is logged throughout.
 """
-import contextlib, copy, io, sys, time
+import contextlib, copy, io, struct, sys, time
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R4, UC_ARM_REG_SP
 import ringemu
-from ringemu import APP_BASE, EXIT, OTA_TMP, OTA_TMP_SIZE
+from ringemu import EXIT
 
-DISPATCH, BODY_END = 0x8286DA, 0x8289BE         # dispatcher function body
-DEFAULT, IGNORE = 0x828804, 0x82872E            # "bl 0x827f66" (answers cmd|0x80, EE) and a silent return
-SWITCH = (0x837EC8, 0x837EE2)                   # compiler switch-table helper the dispatcher calls
+R09 = len(sys.argv) > 1 and sys.argv[1] == "r09"
+IMAGE = ringemu.HERE / "firmware" / "RT09_3.10.22_260420" / "RT09_3.10.22_260420.bin" if R09 else ringemu.IMAGE
+if R09:     # emu/R09-optical.md section 4.  The run starts past the call every command but 43 and 48 makes first (0x82DE92), r4 = packet
+    DISPATCH, START, BODY_END = 0x82B616, 0x82B628, 0x82B9A4
+    DEFAULT, IGNORE, DEFAULT_FN = 0x82A98E, None, "0x82A98E"   # the default reply function itself: the R09 calls it from several places
+    SWITCH = (0x84018C, 0x8401A6)
+    NAMES = {"0x82ab6c": "deferred to qc_app (`0x82AB6C`), second level `0x82C300`"}
+else:
+    DISPATCH, START, BODY_END = 0x8286DA, 0x8286DA, 0x8289BE    # dispatcher function body
+    DEFAULT, IGNORE, DEFAULT_FN = 0x828804, 0x82872E, "0x827F66"    # "bl 0x827f66" (answers cmd|0x80, EE) and a silent return
+    SWITCH = (0x837EC8, 0x837EE2)                   # compiler switch-table helper the dispatcher calls
+    NAMES = {}
 FLASH, FLASH_END, SECTOR = 0x800000, 0x880000, 0x1000
-APP_END = APP_BASE + len(ringemu.IMAGE.read_bytes()) - ringemu.OTA_HDR
+APP_BASE = 0x826000 if R09 else ringemu.APP_BASE
+OTA_TMP, OTA_TMP_SIZE = (ringemu.OTA_TMP_RT09, ringemu.OTA_TMP_SIZE_RT09) if R09 else (ringemu.OTA_TMP, ringemu.OTA_TMP_SIZE)
+APP_END = APP_BASE + len(IMAGE.read_bytes()) - ringemu.OTA_HDR
 REGIONS = ((0x200000, 0x40000), (FLASH, FLASH_END - FLASH), (0x40000000, 0x100000), (0xE0000000, 0x100000))
 SKIP = {"uc", "syms", "ram_syms", "periph"}
 SET_TIME = bytes.fromhex("01250120060000") + b"\x01"   # 2025-01-20 06:00:00, BCD, language byte 1
@@ -29,7 +43,7 @@ WAIT_MS = 3000                                  # how long each command's replie
 
 def dispatch_paths() -> dict[int, str]:
     """First byte -> where the dispatcher sends it: a handler address, 'ignored', 'inline' or 'default'."""
-    e = ringemu.Emu(quiet_mem=True)
+    e = ringemu.Emu(quiet_mem=True, image=IMAGE)
     buf, stack = e.alloc(16), e.alloc(0x400)
     out = {}
     for b in range(256):
@@ -41,10 +55,12 @@ def dispatch_paths() -> dict[int, str]:
                 uc.emu_stop()
         h = e.uc.hook_add(UC_HOOK_CODE, hook, begin=APP_BASE, end=FLASH_END - 1)
         e.uc.mem_write(buf, bytes([b]) + bytes(15))
-        for reg, v in ((UC_ARM_REG_R0, buf), (UC_ARM_REG_SP, stack + 0x400), (UC_ARM_REG_LR, EXIT | 1)):
+        skipped = 8 * (START != DISPATCH)           # the R09's "push {r4, lr}", done here
+        e.uc.mem_write(stack + 0x400 - 8, struct.pack("<II", 0, EXIT | 1))
+        for reg, v in ((UC_ARM_REG_R0, buf), (UC_ARM_REG_R4, buf), (UC_ARM_REG_SP, stack + 0x400 - skipped), (UC_ARM_REG_LR, EXIT | 1)):
             e.uc.reg_write(reg, v)
         with contextlib.redirect_stdout(io.StringIO()):
-            e.uc.emu_start(DISPATCH | 1, EXIT, count=2000)
+            e.uc.emu_start(START | 1, EXIT, count=2000)
         e.uc.hook_del(h)
         out[b] = hit[-1] if hit else "inline"
     return out
@@ -52,7 +68,7 @@ def dispatch_paths() -> dict[int, str]:
 
 class Lab:
     def __init__(self) -> None:
-        self.e = e = ringemu.Emu(quiet_mem=True)
+        self.e = e = ringemu.Emu(quiet_mem=True, image=IMAGE)
         self.phase, self.log, self.ftl = "boot", [], []
         for name, kind in (("flash_erase_locked", "erase"), ("flash_write_locked", "write"),
                            ("flash_auto_write_locked", "write"), ("flash_read_locked", "read"),
@@ -144,12 +160,12 @@ def main() -> None:
             if pkts[:1] != [bytes([b | 0x80, 0xEE]) + bytes(13) + bytes([(b | 0x80) + 0xEE & 0xFF])] or len(pkts) > 1 or note:
                 default_odd.append(b)       # replied unlike the default handler: list it on its own row
             else: continue
-        cmd_rows.append((f"{b:02X}", paths[b], reply_cell(pkts), note))
+        cmd_rows.append((f"{b:02X}", NAMES.get(paths[b], paths[b]), reply_cell(pkts), note))
     n_default = sum(p == "default" for p in paths.values()) - len(default_odd)
 
-    a1 = [lab.probe(base, bytes([0xA1, s])) for s in range(256)]
+    a1 = [] if R09 else [lab.probe(base, bytes([0xA1, s])) for s in range(256)]
     a1_rows, s = [], 0
-    while s < 256:                                  # collapse neighbouring sub-types with the same answer
+    while s < len(a1):                              # collapse neighbouring sub-types with the same answer
         cell = (reply_cell(a1[s][0]), a1[s][1])
         end = s
         while end + 1 < 256 and (reply_cell(a1[end + 1][0]), a1[end + 1][1]) == cell: end += 1
@@ -158,28 +174,38 @@ def main() -> None:
 
     lab.restore(base)
     lab.phase = "update"
-    e.ota_start(e.now + 1, ringemu.IMAGE.read_bytes())
+    e.ota_start(e.now + 1, IMAGE.read_bytes())
     lab.run(12000)
     update_ok = e.ota and e.ota["state"] == 5
 
     lab.restore(base)
     lab.phase = "day"
     start = e.now
-    e.command(start + 1000, bytes.fromhex("16020105"))     # heart-rate log on, every 5 minutes
-    for m in range(10, DAY_H * 60, 10):                    # accelerometer interrupt every 10 minutes
-        e.hw[f"move{m}"] = {"at": start + m * 60000, "interval": None, "fire": lambda: e.raise_pin(22)}
-    e.hw["rtc"] = {"at": start + 60000, "interval": 60000, "fire": minute_tick(e)}
-    day_text = lab.run(DAY_H * 3600_000)
+    if R09:     # the emulator raises this image's minute tick itself; 06:00, walk, 07:00 lie down with pulse 55 and a turn every 20 minutes
+        ringemu.PULSE_BPM, e.walk_hz = 55, 2
+        for i, c in enumerate(("16020105", "2c02011e", "360201", "380201", "3a030201")): e.command(start + 1000 + 300 * i, bytes.fromhex(c))
+        e.wear(start + 3000)
+        e.hw["lie"] = {"at": start + 3600_000, "interval": None, "fire": lambda: setattr(e, "still", True)}
+        for m in range(80, 540, 20):
+            e.hw[f"turn{m}"] = {"at": start + m * 60000 + 7000, "interval": None, "fire": lambda m=m: e.turn(m % 60)}
+        day_text = lab.run(9 * 3600_000)
+    else:
+        e.command(start + 1000, bytes.fromhex("16020105"))     # heart-rate log on, every 5 minutes
+        for m in range(10, DAY_H * 60, 10):                    # accelerometer interrupt every 10 minutes
+            e.hw[f"move{m}"] = {"at": start + m * 60000, "interval": None, "fire": lambda: e.raise_pin(22)}
+        e.hw["rtc"] = {"at": start + 60000, "interval": 60000, "fire": minute_tick(e)}
+        day_text = lab.run(DAY_H * 3600_000)
     hours = (e.now - start) / 3600_000
 
     # ---- command tables
     print(f"### Command bytes ({len(cmd_rows)} rows; {n_default} other bytes take the default path)\n")
     print("| Byte | Dispatcher path | Reply (first packet) | Emulator note |\n|---|---|---|---|")
     for r in cmd_rows: print("| " + " | ".join(r) + " |")
-    print(f"| the other {n_default} | default (`0x827F66`) | `<byte with bit 7 set> ee 00 .. <checksum>`, checked for each | |")
-    print(f"\n### `A1` sub-types (all 256 sent)\n")
-    print("| Sub-type | Reply (first packet) | Emulator note |\n|---|---|---|")
-    for r in a1_rows: print("| " + " | ".join(r) + " |")
+    print(f"| the other {n_default} | default (`{DEFAULT_FN}`) | `<byte with bit 7 set> ee 00 .. <checksum>`, checked for each | |")
+    if a1:
+        print(f"\n### `A1` sub-types (all 256 sent)\n")
+        print("| Sub-type | Reply (first packet) | Emulator note |\n|---|---|---|")
+        for r in a1_rows: print("| " + " | ".join(r) + " |")
 
     # ---- flash
     ops = {}

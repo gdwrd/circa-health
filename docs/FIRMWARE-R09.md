@@ -280,3 +280,174 @@ least every 16.5 hours (RY02: 33).
 | What `A1 01`, `06`, `07` do inside `0x833708`, `0x833E7A`, `0x833F0E` | not traced | not needed: our patches do not call them |
 | Which `ftl_save` block is which | matched by size and order | not needed by any patch |
 | Tap thresholds on the R09 | recorded on the RY02 ring only | a labelled tap recording from the R09 |
+
+## 7. Command map (stock RT09 3.10.22)
+
+Made by `python emu/cmdmap.py r09`, in the emulator only, as the RY02 map in `docs/FIRMWARE.md` was: the dispatcher
+`0x82B616` run alone for every first byte, then every byte sent to the booted image from a snapshot (3 s each), a
+Bluetooth update with the stock image, and a worn night (06:00, logging settings on, an hour's walk, in bed from 07:00
+with pulse 55 and a turn every 20 minutes; the emulator raises the minute tick itself). Nothing here was sent to a ring.
+
+### 7.1 Command bytes (81 rows; 175 other bytes take the default path)
+
+| Byte | Dispatcher path | Reply (first packet) | Emulator note |
+|---|---|---|---|
+| 01 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `2f 14 00 00 00 00 00 00 00 00 00 00 00 00 00 43` (+1 more) |  |
+| 02 | 0x82b322 | `02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02` |  |
+| 03 | 0x82a950 | `03 29 00 00 00 00 00 00 00 00 00 00 00 00 00 2c` |  |
+| 04 | 0x82b268 | `04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04` |  |
+| 05 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| 08 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply | chip reset |
+| 0A | 0x82a6bc | `0a 02 00 00 00 00 00 00 00 00 00 00 00 00 00 0c` |  |
+| 0C | 0x82adfe | no reply |  |
+| 0D | 0x8346ae | `0d 00 00 00 00 00 00 00 00 00 00 00 00 00 00 0d` |  |
+| 0E | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| 10 | 0x82a6a4 | `10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10` |  |
+| 14 | inline | no reply |  |
+| 15 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `15 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 14` |  |
+| 16 | 0x82aedc | `16 00 00 00 00 00 00 00 00 00 00 00 00 00 00 16` |  |
+| 18 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 18` |  |
+| 19 | 0x82b2d0 | `19 00 00 00 00 00 00 00 00 00 00 00 00 00 00 19` |  |
+| 21 | 0x82acf8 | `21 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21` |  |
+| 25 | 0x82ace8 | `25 00 00 00 00 00 00 00 00 00 00 00 00 00 00 25` |  |
+| 26 | 0x82acbc | `26 00 00 00 00 00 00 00 00 00 00 00 00 00 00 26` |  |
+| 27 | 0x82b508 | `27 00 00 00 00 00 00 00 00 00 00 00 00 00 00 27` |  |
+| 28 | 0x82b4cc | `28 00 00 00 00 00 00 00 00 00 00 00 00 00 00 28` |  |
+| 2B | 0x82a750 | `2b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 2b` |  |
+| 2C | 0x82ae84 | `2c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 2c` |  |
+| 36 | 0x82ae32 | `36 00 00 00 00 00 00 00 00 00 00 00 00 00 00 36` |  |
+| 37 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `37 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 36` |  |
+| 38 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `38 00 00 00 00 00 00 00 00 00 00 00 00 00 00 38` |  |
+| 39 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `39 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 38` |  |
+| 3A | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| 3B | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `3b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 3b` |  |
+| 3C | 0x82b35a | `3c 00 ac 27 00 00 00 00 00 00 00 00 00 00 00 0f` |  |
+| 43 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `43 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 42` |  |
+| 48 | 0x82ac26 | `48 00 00 00 00 00 00 00 00 00 00 00 00 00 00 48` |  |
+| 50 | 0x829b38 | no reply |  |
+| 51 | 0x82b5d4 | `51 00 00 00 00 00 00 00 00 00 00 00 00 00 00 51` |  |
+| 52 | 0x82b57c | `52 00 00 00 00 00 00 00 00 00 00 00 00 00 00 52` |  |
+| 60 | 0x82ab9a | `60 00 00 00 00 00 00 00 00 00 00 00 00 00 00 60` |  |
+| 61 | 0x82abe4 | `61 ff ff 00 00 00 00 00 00 00 00 00 00 00 00 5f` |  |
+| 69 | 0x82b0a8 | `69 00 00 00 00 00 00 00 00 00 00 00 00 00 00 69` (+5 more) |  |
+| 6A | 0x82af5a | no reply |  |
+| 72 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| 77 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `77 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77` |  |
+| 7A | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| 7B | 0x82b3a4 | `7b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7b` |  |
+| 7C | 0x82b51c | no reply |  |
+| 81 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| 90 | 0x827ae8 | `90 00 00 00 00 00 00 00 00 00 00 00 00 00 00 90` |  |
+| 91 | 0x827b04 | `91 00 00 00 00 00 00 00 00 00 00 00 00 00 00 91` |  |
+| 92 | 0x827b2a | no reply |  |
+| 93 | 0x827c56 | `93 00 00 00 00 00 00 00 00 00 00 00 00 00 00 93` (+1 more) |  |
+| 94 | 0x827b44 | `94 00 00 00 00 00 00 00 00 00 00 00 00 00 00 94` |  |
+| 95 | 0x827b6a | `95 00 00 00 00 00 00 00 00 00 00 00 00 00 00 95` |  |
+| 96 | 0x827b92 | `96 00 00 00 00 00 00 00 00 00 00 00 00 00 00 96` |  |
+| 97 | 0x827bba | no reply |  |
+| 98 | 0x827bd8 | `98 00 00 00 00 00 00 00 00 00 00 00 00 00 00 98` |  |
+| 99 | 0x827bdc | no reply |  |
+| 9A | 0x827bde | `9a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9a` |  |
+| 9B | 0x827be2 | `9b 77 00 00 00 00 00 00 00 00 00 00 00 00 00 12` |  |
+| 9C | 0x827c10 | `9c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9c` |  |
+| 9E | 0x827cd4 | `9e 52 54 30 39 5f 56 33 2e 31 00 00 00 00 00 f4` |  |
+| 9F | 0x827b2c | no reply |  |
+| A0 | 0x827d26 | `a0 0e 23 21 29 0e bb 14 00 32 00 00 00 00 00 2a` |  |
+| A1 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `a1 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 a0` |  |
+| B0 | inline | no reply |  |
+| BF | 0x82a776 | `bf 00 00 00 00 00 00 00 00 00 00 00 00 00 00 bf` |  |
+| C0 | 0x82a7d4 | `c0 00 38 20 00 ff 4e 00 00 d7 d6 00 00 01 01 14` (+1 more) |  |
+| C1 | inline | no reply |  |
+| C2 | inline | no reply |  |
+| C3 | inline | no reply |  |
+| C4 | 0x8305e8 | no reply |  |
+| C5 | inline | no reply |  |
+| C6 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | `c6 00 00 00 00 00 00 00 00 00 00 00 00 00 00 c6` |  |
+| C7 | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| C8 | inline | no reply |  |
+| C9 | inline | no reply |  |
+| CC | inline | no reply |  |
+| CD | 0x82aae6 | `cd 00 00 00 00 00 00 00 00 00 00 00 00 00 00 cd` |  |
+| CE | 0x82a9b2 | `ce 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ce` |  |
+| F0 | inline | no reply |  |
+| F1 | inline | no reply |  |
+| FE | 0x843df4 | no reply |  |
+| FF | deferred to qc_app (`0x82AB6C`), second level `0x82C300` | no reply |  |
+| the other 175 | default (`0x82A98E`) | `<byte with bit 7 set> ee 00 .. <checksum>`, checked for each | |
+
+### 7.2 Reading the command table
+
+- **New against the RY02 map** (`docs/FIRMWARE.md`): the R09 accepts `05`, `27`, `28`, `51`, `52`, `60`, `7B` and `7C`,
+  which the RY02 sends to the default reply. `25`, `26` and `BF` answer here and were silent on the RY02. `61`
+  answers `61 ff ff`. Every byte the RY02 accepts the R09 accepts too. None of the eight new ones was traced further.
+- **"inline" with no reply.** `14`, `B0`, `C1`, `C2`, `C9`, `CC`, `F0`, `F1` are compared and dropped (they reach the
+  dispatcher's `pop` at `0x82B71C`). `C5 <n>` and `C8 <n>` each store one flag byte (`0x82B97E`, `0x82B970`: one value
+  for `n` = 1, another otherwise; which byte and who reads it was not traced). `C3 <a> <b>` calls `0x82CF56` when
+  `b` = 1 and `0x82F212(4, 0)` / `0x82F212(0, 0)` for `a` = 1 / 2 (`0x82B946`; not traced).
+- **Second level** (`0x82C300`, qc_app's task): the handler addresses are in `emu/R09-optical.md` section 4.
+- **`A1`**: no sub-type table here; section 3 has every sub-type, and `cmdmap.py r09` sends none but `A1 00`.
+- Replies are those of an image with empty history and default settings, each command with zero parameters.
+
+**Never send to a ring**
+
+| Command | What it does | Seen |
+|---|---|---|
+| `FE <minutes>` | `0x843DF4`, in the sleep library: builds a made-up sleep session of that length (at most 900 minutes, stages from the random source), then erases the sector `0x876000` and writes it back with that session: the ring's stored sleep is replaced | emulator: erase and write of `0x876000`, no reply |
+| `FF 66 66`, `FF 66 66 66` | `0x82BE9C`: with bytes 1 and 2 = `66` calls `0x827656` (the reset path at `0x82C3EA` calls it too); with byte 3 = `66` also zeroes the 100-byte clock block's RAM copy at `0x208BDC`. By its form the Colmi factory reset | disassembly only; `FF 00` sent: no reply, no flash write |
+| `A1 01`, `A1 06` | zero the factory calibration spans (section 3) | section 3 |
+| `C5 01`, `C8 01`, `C3 ..` | a flag byte each, effect not traced (above) | `C5`, `C5 01`, `C5 02` sent in the emulator: no reply, no flash write, no reset in 3 s |
+| `08` | saves both settings blocks (`ftl_save` `0x200` and `0x400`) and resets the chip, as on the RY02 | emulator: chip reset. The one entry here that is safe, but it drops the link |
+
+### 7.3 Flash regions (4 KB sectors, `0x800000`..`0x880000`)
+
+| Start | End | Size | User (operation and phase, emulator) |
+|---|---|---|---|
+| `0x800000` | `0x801000` | 4 KB | read: boot, update, cmd 08; from 0x83c55c |
+| `0x801000` | `0x802000` | 4 KB | read: boot, update, cmd 08; from 0x83db38 0x83db3a 0x83db3c 0x83db44 0x840786 0x840788 0x840790 0x8407e2 0x8407e4 0x8407ec 0x840804 0x840806 |
+| `0x802000` | `0x826000` | 144 KB | unknown (not written in the 9 simulated hours) |
+| `0x826000` | `0x848000` | 136 KB | stock app image (code) |
+| `0x848000` | `0x84e000` | 24 KB | unknown (not written in the 9 simulated hours) |
+| `0x84e000` | `0x84f000` | 4 KB | erase: update; from 0x82956c; read: update; from 0x2b2 0x2c0 0x2ca 0x8a60 0x3ef40 0x3ef62; write: update; from 0x8295ba |
+| `0x84f000` | `0x86f000` | 128 KB | erase: update; from 0x82956c; read: update; from 0x2b2; write: update; from 0x8295ba |
+| `0x86f000` | `0x870000` | 4 KB | erase: update; from 0x82956c; read: update; from 0x2b2 0x2c0 0x2ca; write: update; from 0x8295ba |
+| `0x870000` | `0x872000` | 8 KB | update staging bank (end is a guess); not touched |
+| `0x872000` | `0x874000` | 8 KB | erase: boot; from 0x82956c; read: boot, update, cmd 08; from 0x8295e4 |
+| `0x874000` | `0x875000` | 4 KB | read: boot, day, update, cmd 01 08 43; from 0x82978a 0x8297c6 0x8297e2 0x829888 0x8298e2 0x8298f4; write: day; from 0x8295ba |
+| `0x875000` | `0x876000` | 4 KB | read: boot, day, update, cmd 01 08 43; from 0x82978a 0x829888 0x8298f4 0x83165c |
+| `0x876000` | `0x877000` | 4 KB | erase: cmd FE; from 0x82956c; read: boot, update, cmd 01 08 FE; from 0x2b2 0x3f7b6 0x82978a 0x8297c6 0x8297e2 0x829888 0x8298f4 0x8316e4; write: cmd FE; from 0x8295ba |
+| `0x877000` | `0x878000` | 4 KB | read: boot, day, update, cmd 08; from 0x82978a 0x8297c6 0x8297e2 0x8298aa 0x8298e2 0x8298f4; write: day; from 0x8295ba |
+| `0x878000` | `0x879000` | 4 KB | read: boot, day, update, cmd 08 15; from 0x82978a 0x8297c6 0x8297e2 0x829888 0x8298aa 0x8298e2 0x8298f4; write: day; from 0x8295ba |
+| `0x879000` | `0x87a000` | 4 KB | read: boot, day, update, cmd 08 15; from 0x82978a 0x829888 0x8298aa 0x8298f4 |
+| `0x87a000` | `0x87b000` | 4 KB | unknown (not written in the 9 simulated hours) |
+| `0x87b000` | `0x87c000` | 4 KB | read: boot, day, update, cmd 08 37; from 0x82978a 0x8297c6 0x8297e2 0x829888 0x8298aa 0x8298e2 0x8298f4; write: day; from 0x8295ba |
+| `0x87c000` | `0x87d000` | 4 KB | read: boot, day, update, cmd 08 39; from 0x82978a 0x8297c6 0x8297e2 0x829888 0x8298aa 0x8298e2 0x8298f4; write: day; from 0x8295ba |
+| `0x87d000` | `0x87e000` | 4 KB | read: boot, day, update, cmd 08; from 0x82978a 0x8297c6 0x8297e2 0x8298aa 0x8298e2 0x8298f4; write: day; from 0x8295ba |
+| `0x87e000` | `0x880000` | 8 KB | unknown (not written in the 9 simulated hours) |
+
+Reading the flash table:
+
+- History areas written during the worn night, by the one write routine `0x8295BA` (erase routine `0x82956C`):
+  `0x874000` activity, `0x877000`, `0x878000` heart-rate log, `0x87B000` stress, `0x87C000` HRV, `0x87D000` temperature;
+  names from the readers (`43`, `15`, `37`, `39`) and from section 2. `0x876000` (sleep) was written only by `FE`: the
+  night's session was answered from RAM (`0x843F08`) and no stored record was seen written.
+- The update staged `0x84E000`..`0x870000` (the stock image's own length); `0x872000`..`0x874000` is erased at the
+  first boot. `0x870000`..`0x872000` is the emulator's guess at the bank's end.
+- Outside the app image the emulator's flash starts blank and `0x801000` holds the emulator's made-up config block:
+  "unknown" and "apparently free" are statements about the emulator (`emu/README.md`, "R09: where the emulator is not
+  the ring", lists the reads that settle them).
+
+### 7.4 `ftl_save` calls
+
+| Offset | Bytes | Caller (return address) | Phases |
+|---|---|---|---|
+| `0x200` | 100 | `0x82974a` | boot, update, cmd 08 9C |
+| `0x400` | 352 | `0x82965c` | boot, day, update, cmd 08 9C |
+
+### 7.5 Never read, written or erased, and blank (apparently free)
+
+- `0x802000`..`0x826000`: 144 KB
+- `0x848000`..`0x84e000`: 24 KB
+- `0x87a000`..`0x87b000`: 4 KB
+- `0x87e000`..`0x880000`: 8 KB
+
+The worn night: 9.0 h, 173 flash writes, 299 bytes, 0 erases; update with the stock image completed: True; day phase notes: none.
