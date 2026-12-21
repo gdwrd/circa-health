@@ -131,30 +131,43 @@ class RingLabTest {
         assertEquals("RY02_V3.0", fw.hardware)
     }
 
+    private fun asset(version: String) = java.io.File("src/main/assets/$version.bin").readBytes()
+
     @Test fun bundledR09FilesAreInstallableAndAreTheGatedOnes() {
-        val patch = java.io.File("src/main/assets/RT09_3.10.22_ca0001.bin").readBytes()
-        val stock = java.io.File("src/main/assets/RT09_3.10.22_260420.bin").readBytes()
-        FirmwareFile(patch).let { assertNull(it.problem); assertEquals("RT09_V3.1", it.hardware); assertEquals("RT09_3.10.22_ca0001", it.version); assertTrue(it.modified) }
-        FirmwareFile(stock).let { assertNull(it.problem); assertEquals("RT09_V3.1", it.hardware); assertEquals("RT09_3.10.22_260420", it.version); assertFalse(it.modified) }
-        assertEquals(R09_PATCH_SHA256, sha256Hex(patch))
-        assertEquals(R09_STOCK_SHA256, sha256Hex(stock))
+        val hashes = listOf(R09_STOCK_SHA256, R09_CA0001_SHA256, R09_CA0002_SHA256, R09_CA0003_SHA256, R09_CA0004_SHA256)
+        for ((version, hash) in R09_CHAIN.zip(hashes)) {
+            val bytes = asset(version)
+            FirmwareFile(bytes).let { assertNull(it.problem); assertEquals("RT09_V3.1", it.hardware); assertEquals(version, it.version); assertEquals(version != R09_CHAIN[0], it.modified) }
+            assertEquals(version, hash, sha256Hex(bytes))
+        }
     }
 
     @Test fun installGateOnAnR09() {
-        val patch = FirmwareFile(java.io.File("src/main/assets/RT09_3.10.22_ca0001.bin").readBytes())
-        val stock = FirmwareFile(java.io.File("src/main/assets/RT09_3.10.22_260420.bin").readBytes())
+        val files = R09_CHAIN.map { FirmwareFile(asset(it)) }
         val other = FirmwareFile(image(0x0981))
-        for (ring in listOf("RT09_3.10.22_260420", "RT09_3.10.22_ca0001")) {
-            assertNull(installRefusal(ring, patch))
-            assertNull(installRefusal(ring, stock))
+        for ((i, ring) in R09_CHAIN.withIndex()) {
+            // the stock file always, a build only right after the one before it
+            for ((j, f) in files.withIndex()) assertEquals("$ring <- ${f.version}", j == 0 || j == i + 1, installRefusal(ring, f) == null)
             assertNotNull(installRefusal(ring, other))
-            assertNotNull(installRefusal(ring, FirmwareFile(patch.bytes.copyOf().also { it[0x1000]++ })))
+            assertNotNull(installRefusal(ring, FirmwareFile(files[4].bytes.copyOf().also { it[0x1000]++ })))
         }
-        assertNotNull(installRefusal("RT09_3.10.21_250101", patch))
-        assertNotNull(installRefusal("RT09_3.10.21_250101", stock))
-        assertNotNull(installRefusal(null, stock))
+        assertNotNull(installRefusal("RT09_3.10.21_250101", files[1]))
+        assertNotNull(installRefusal("RT09_3.10.21_250101", files[0]))
+        assertNotNull(installRefusal(null, files[0]))
         assertNull(installRefusal("RY02_3.00.33_250117", other)) // RY02 as before: the hardware and base checks decide
-        assertNull(installRefusal("RY02_3.00.33_ca0009", patch))
+        assertNull(installRefusal("RY02_3.00.33_ca0009", files[1]))
+    }
+
+    @Test fun nextR09BuildFollowsTheChain() {
+        assertEquals("RT09_3.10.22_ca0001", nextR09Build("RT09_3.10.22_260420"))
+        assertEquals("RT09_3.10.22_ca0002", nextR09Build("RT09_3.10.22_ca0001"))
+        assertEquals("RT09_3.10.22_ca0003", nextR09Build("RT09_3.10.22_ca0002"))
+        assertEquals("RT09_3.10.22_ca0004", nextR09Build("RT09_3.10.22_ca0003"))
+        assertNull(nextR09Build("RT09_3.10.22_ca0004"))
+        assertNull(nextR09Build("RT09_3.10.22_ca0005"))
+        assertNull(nextR09Build("RT09_3.10.22_260101"))
+        assertNull(nextR09Build("RY02_3.00.33_250117"))
+        assertNull(nextR09Build(null))
     }
 
     // Made with a Python one-off: emu/ringemu.Emu(image=emu/firmware/RT09_3.10.22_ca0001.bin, kernel="model"), ringprobe.peek_request sent at 3 s.

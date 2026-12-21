@@ -42,7 +42,9 @@ import com.nsheremet.circa.Prefs.ringFirmware
 import com.nsheremet.circa.RecordingService
 import com.nsheremet.circa.RingInfo
 import com.nsheremet.circa.dumpRing
+import com.nsheremet.circa.R09_CHAIN
 import com.nsheremet.circa.flashFirmware
+import com.nsheremet.circa.nextR09Build
 import com.nsheremet.circa.lightFile
 import com.nsheremet.circa.readRingInfo
 import com.nsheremet.circa.recordLight
@@ -59,9 +61,7 @@ import java.time.LocalDateTime
 private const val BUNDLED_PATCH = "RY02_3.00.33_fullaccel.bin"
 /** Colmi's own RY02 3.00.33 image, unchanged: the way back from any patch. */
 private const val BUNDLED_STOCK = "RY02_3.00.33_250117.bin"
-/** Our first R09 build (stock RT09 3.10.22 plus the A1 10 memory read), emu/patch_r09.py; only run in the emulator so far. */
-private const val BUNDLED_R09_PATCH = "RT09_3.10.22_ca0001.bin"
-/** Colmi's own RT09 3.10.22 image, unchanged: the way back. */
+/** Colmi's own RT09 3.10.22 image, unchanged: the way back. The R09 builds are the assets named after R09_CHAIN's versions. */
 private const val BUNDLED_R09_STOCK = "RT09_3.10.22_260420.bin"
 
 /** Settings > Ring lab: record the patched firmware's full-rate motion stream, and install a firmware file on the ring. */
@@ -70,7 +70,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = (ctx as ComponentActivity).lifecycleScope
     val c = AppTheme.colors
-    // A1 commands can wipe a stock ring's calibration (R09: A1 01): an R09 gets only the check, the two R09 files and the dump.
+    // A1 commands can wipe a stock ring's calibration (R09: A1 01): an R09 gets only the check, the next R09 build, the stock file and the dump.
     val firmware = ctx.ringFirmware
     val ry02 = firmware?.startsWith("RY02") == true
     val r09 = firmware?.startsWith("RT09_3.10.22_") == true
@@ -309,11 +309,18 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                     Hairline(Modifier.padding(start = AppSpace.l))
                     ButtonRow("Choose update file", enabled = !busy) { pick.launch(arrayOf("*/*")) }
                 } else {
-                    ButtonRow("Use built-in R09 build (memory read)", enabled = !busy) {
-                        file = FirmwareFile(ctx.assets.open(BUNDLED_R09_PATCH).use { it.readBytes() })
-                        flashNote = ""
+                    val running = ringInfo?.firmware ?: firmware
+                    val next = nextR09Build(running)
+                    if (next != null) {
+                        ButtonRow("Use built-in R09 build ${next.substringAfterLast('_')}", enabled = !busy) {
+                            file = FirmwareFile(ctx.assets.open("$next.bin").use { it.readBytes() })
+                            flashNote = ""
+                        }
+                        Hairline(Modifier.padding(start = AppSpace.l))
+                    } else if (running == R09_CHAIN.last()) {
+                        ValueRow("Built-in build", "The newest build is installed")
+                        Hairline(Modifier.padding(start = AppSpace.l))
                     }
-                    Hairline(Modifier.padding(start = AppSpace.l))
                     ButtonRow("Restore R09 stock firmware", enabled = !busy) {
                         file = FirmwareFile(ctx.assets.open(BUNDLED_R09_STOCK).use { it.readBytes() })
                         flashNote = ""
@@ -373,9 +380,17 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         title = { Text("Install ${f.version}?") },
         text = {
             Text(
-                if (r09) (if (f.modified) "This build has only ever run in an emulator, never on a real R09. " else "") +
-                    "If the ring does not start afterwards, it cannot be repaired. Its settings go back to defaults. " +
-                    "Keep it on its charger next to the phone; afterwards press Check ring and read the version."
+                if (r09) when (f.version.substringAfterLast('_')) {
+                    "ca0001" -> "This build adds a memory read, used by Memory dump. "
+                    "ca0002" -> "This build adds a crash record, every motion sample, a motion-only stream and double tap. " +
+                        "It is the first build that changes how the ring starts. It has run only in the emulator, from this ring's memory. "
+                    "ca0003" -> "This build adds a motion log kept in the ring's memory. It has run only in the emulator, from this ring's memory. "
+                    "ca0004" -> "This build adds a copy of the light sensor's readings and the wear state. It has run only in the emulator, from this ring's memory. "
+                    else -> ""
+                } +
+                    "If the ring does not start afterwards, it cannot be repaired. Its settings go back to defaults; the next sync sets them again. " +
+                    "Keep it on its charger next to the phone; afterwards press Check ring and read the version. " +
+                    "The way back is Restore R09 stock firmware."
                 else (if (f.unchecked) "This is a modified image: the ring will not check it before installing. " else if (f.modified) "This is a modified image. " else "") +
                     "If the new firmware does not start, the ring cannot be repaired over Bluetooth. " +
                     "The ring must be ${f.hardware}, on its charger, and stay next to the phone.",
