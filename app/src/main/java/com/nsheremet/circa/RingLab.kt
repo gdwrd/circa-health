@@ -352,6 +352,68 @@ suspend fun recordLight(ctx: Context, address: String, out: File, onUpdate: (Int
     }
 }
 
+/** `circa-beats-<yyyyMMdd-HHmm>.csv` in [dir], `-2`, `-3`… when taken, as [motionFile]. */
+fun beatsFile(dir: File, time: LocalDateTime): File {
+    val base = "circa-beats-" + time.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+    return generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "$base.csv" else "$base-$it.csv") }.first { !it.exists() }
+}
+
+/** One R09 `69 0A` reply: [error] non-zero when not worn, [byte3] 0 until a run's last reply, [intervalMs] the last beat-to-beat interval. */
+data class BeatReply(val error: Int, val byte3: Int, val intervalMs: Int)
+
+/** Bytes 2, 3 and 6..7 (little-endian) of a `69 0A` reply; null for any other packet or one too short. */
+fun parseBeatReply(p: ByteArray): BeatReply? =
+    if (p.size < 8 || p[0] != 0x69.toByte() || p[1] != 0x0A.toByte()) null
+    else BeatReply(p[2].toInt() and 0xff, p[3].toInt() and 0xff, (p[6].toInt() and 0xff) or ((p[7].toInt() and 0xff) shl 8))
+
+/**
+ * Runs the R09's live HRV measurement (`69 0A`, again every 40 s since one run ends after about 61 s) for 5 minutes or until cancelled,
+ * and writes every `69 0A` reply to [out] as CSV. `6A 0A` stops it on every way out.
+ * [onUpdate] gets the rows written, the last interval in ms and the last error byte. Returns null on a normal stop, else what went wrong.
+ */
+suspend fun recordBeats(ctx: Context, address: String, out: File, onUpdate: (Int, Int, Int) -> Unit): String? {
+    val conn = ColmiConnection(ctx, address)
+    var started = false
+    SyncWorker.liveHrActive = true
+    return try {
+        if (!conn.connect()) return "Could not connect to the ring"
+        out.parentFile?.mkdirs()
+        out.bufferedWriter().use { w ->
+            w.write("ms,byte3,interval_ms,hex\n")
+            val start = System.currentTimeMillis()
+            var lastStart = start
+            started = true
+            conn.writePacket(ColmiProtocol.buildPacket(byteArrayOf(0x69, 0x0A)))
+            var rows = 0
+            while (currentCoroutineContext().isActive) {
+                val now = System.currentTimeMillis()
+                if (now - start >= 300_000) break
+                if (now - lastStart >= 40_000) {
+                    conn.writePacket(ColmiProtocol.buildPacket(byteArrayOf(0x69, 0x0A)))
+                    lastStart = now
+                }
+                val p = withTimeoutOrNull(1_000) { conn.notifyV1.receive() } ?: continue
+                val r = parseBeatReply(p) ?: continue
+                w.write("${System.currentTimeMillis() - start},${r.byte3},${r.intervalMs},${p.joinToString("") { "%02x".format(it) }}\n")
+                onUpdate(++rows, r.intervalMs, r.error)
+            }
+        }
+        null
+    } catch (t: kotlinx.coroutines.CancellationException) {
+        null // Stop pressed
+    } catch (t: ClosedReceiveChannelException) {
+        "Ring disconnected. Recording saved up to here."
+    } catch (t: Throwable) {
+        "Recording stopped: ${t.message ?: t::class.simpleName}"
+    } finally {
+        if (started) runCatching {
+            withContext(NonCancellable) { withTimeoutOrNull(2_000) { conn.writePacket(ColmiProtocol.buildPacket(byteArrayOf(0x6A, 0x0A))) } }
+        }
+        conn.disconnect()
+        SyncWorker.liveHrActive = false
+    }
+}
+
 /** Firmware that answers `A1 10` memory reads: our builds only (stock R09 firmware gives A1 sub-commands other meanings). */
 val DUMP_FIRMWARE = Regex("^(RY02_3\\.00\\.33|RT09_3\\.10\\.22)_ca\\d{4}$")
 

@@ -46,6 +46,8 @@ import com.nsheremet.circa.R09_CHAIN
 import com.nsheremet.circa.flashFirmware
 import com.nsheremet.circa.nextR09Build
 import com.nsheremet.circa.lightFile
+import com.nsheremet.circa.beatsFile
+import com.nsheremet.circa.recordBeats
 import com.nsheremet.circa.readRingInfo
 import com.nsheremet.circa.recordLight
 import com.nsheremet.circa.recordMotion
@@ -93,8 +95,8 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     var label by remember { mutableStateOf("other") }
     val shareDir = File(ctx.cacheDir, "share")
-    // Labelled motion and light recordings only: the old circa-motion.csv has no dash after "motion".
-    fun recordings() = shareDir.listFiles { f -> (f.name.startsWith("circa-motion-") || f.name.startsWith("circa-light-")) && f.name.endsWith(".csv") }.orEmpty()
+    // Labelled motion, light and beat recordings only: the old circa-motion.csv has no dash after "motion".
+    fun recordings() = shareDir.listFiles { f -> (f.name.startsWith("circa-motion-") || f.name.startsWith("circa-light-") || f.name.startsWith("circa-beats-")) && f.name.endsWith(".csv") }.orEmpty()
     fun newestDump() = shareDir.listFiles { f -> f.name.startsWith("circa-ringdump-") && f.name.endsWith(".zip") }.orEmpty().maxByOrNull { it.lastModified() }
 
     var recording by remember { mutableStateOf<Job?>(null) }
@@ -109,6 +111,11 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     var lightJob by remember { mutableStateOf<Job?>(null) }
     var lightSamples by remember { mutableIntStateOf(0) }
     var lightNote by remember { mutableStateOf("") }
+    var beatsJob by remember { mutableStateOf<Job?>(null) }
+    var beatRows by remember { mutableIntStateOf(0) }
+    var beatInterval by remember { mutableIntStateOf(0) }
+    var beatError by remember { mutableIntStateOf(0) }
+    var beatsNote by remember { mutableStateOf("") }
     var dumpJob by remember { mutableStateOf<Job?>(null) }
     var dumpNote by remember { mutableStateOf("") }
     var dumpStopped by remember { mutableStateOf(false) }
@@ -122,9 +129,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     var flashing by remember { mutableStateOf(false) }
     var flashNote by remember { mutableStateOf("") }
 
-    val busy = recording != null || lightJob != null || flashing || checking || dumpJob != null
+    val busy = recording != null || lightJob != null || beatsJob != null || flashing || checking || dumpJob != null
     // leaving mid-update would hide its result; a stray touch in a pocket must not end a recording or a dump (Stop does)
-    BackHandler { if (!flashing && recording == null && lightJob == null && dumpJob == null) onBack() }
+    BackHandler { if (!flashing && recording == null && lightJob == null && beatsJob == null && dumpJob == null) onBack() }
     val view = LocalView.current
     DisposableEffect(busy) { view.keepScreenOn = busy; onDispose { view.keepScreenOn = false } }
 
@@ -190,6 +197,38 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         }
     }
 
+    fun toggleBeats() {
+        beatsJob?.let { it.cancel(); return }
+        beatRows = 0; beatInterval = 0; beatError = 0; beatsNote = "Connecting…"
+        val out = beatsFile(shareDir, LocalDateTime.now())
+        holdForeground()
+        beatsJob = scope.launch {
+            var error: String? = null
+            try {
+                error = withContext(Dispatchers.IO) {
+                    recordBeats(ctx, address!!, out) { n, ms, err -> beatRows = n; beatInterval = ms; beatError = err; beatsNote = "Recording" }
+                }
+            } finally {
+                ctx.stopService(foreground)
+                beatsJob = null
+                hasRecording = recordings().isNotEmpty()
+                beatsNote = error ?: "Stopped: $beatRows rows saved"
+            }
+        }
+    }
+
+    fun shareRecordings() {
+        val uris = recordings().sortedBy { it.name }.map { FileProvider.getUriForFile(ctx, ctx.packageName + ".share", it) }
+        if (uris.isEmpty()) return
+        ctx.startActivity(Intent.createChooser(
+            Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/csv").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // the grant travels with the chooser only through ClipData
+                .apply { clipData = ClipData.newRawUri(null, uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } } },
+            null,
+        ))
+    }
+
     fun toggleDump() {
         dumpJob?.let { dumpStopped = true; it.cancel(); return }
         dumpNote = "Connecting…"; dumpStopped = false
@@ -226,7 +265,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
 
     LargeTitleScaffold(
         "Ring lab",
-        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(enabled = !flashing && recording == null && lightJob == null && dumpJob == null) { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(enabled = !flashing && recording == null && lightJob == null && beatsJob == null && dumpJob == null) { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
     ) {
         if (ry02) item {
             SettingsGroup(
@@ -261,17 +300,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Latest (mg)", last?.let { "x ${it.x}   y ${it.y}   z ${it.z}" } ?: "–")
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Share recordings", enabled = hasRecording && recording == null && lightJob == null) {
-                    val uris = recordings().sortedBy { it.name }.map { FileProvider.getUriForFile(ctx, ctx.packageName + ".share", it) }
-                    if (uris.isEmpty()) return@ButtonRow
-                    ctx.startActivity(Intent.createChooser(
-                        Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/csv").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            // the grant travels with the chooser only through ClipData
-                            .apply { clipData = ClipData.newRawUri(null, uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } } },
-                        null,
-                    ))
-                }
+                ButtonRow("Share recordings", enabled = hasRecording && recording == null && lightJob == null, onClick = ::shareRecordings)
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ButtonRow("Delete recordings", enabled = hasRecording && recording == null && lightJob == null) { confirmDelete = recordings().size }
             }
@@ -287,6 +316,25 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                 ValueRow("Status", lightNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ValueRow("Samples", if (lightSamples == 0) "–" else "$lightSamples")
+            }
+        }
+        if (r09) item {
+            SettingsGroup(
+                "Record beats",
+                "Records the beat-to-beat intervals the ring reports during its live HRV measurement, so the green light is on. " +
+                    "Wear the ring and keep the hand still for 5 minutes.",
+            ) {
+                ButtonRow(if (beatsJob != null) "Stop recording" else "Start recording", enabled = address != null && !flashing && !checking && dumpJob == null, onClick = ::toggleBeats)
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Status", if (beatsJob != null && beatError != 0) "Ring reports not worn" else beatsNote.ifEmpty { if (address == null) "No ring set up" else "Idle" })
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Rows", if (beatRows == 0) "–" else "$beatRows")
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ValueRow("Last interval", if (beatInterval == 0) "–" else "$beatInterval ms")
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ButtonRow("Share recordings", enabled = hasRecording && beatsJob == null, onClick = ::shareRecordings)
+                Hairline(Modifier.padding(start = AppSpace.l))
+                ButtonRow("Delete recordings", enabled = hasRecording && beatsJob == null) { confirmDelete = recordings().size }
             }
         }
         item {

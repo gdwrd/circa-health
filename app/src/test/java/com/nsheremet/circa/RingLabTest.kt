@@ -12,6 +12,13 @@ import org.junit.Test
 class RingLabTest {
     private fun hex(s: String) = s.split(" ").map { it.toInt(16).toByte() }.toByteArray()
 
+    @Test fun beatReplies() {
+        assertEquals(BeatReply(0, 0, 981), parseBeatReply(hex("69 0a 00 00 00 00 d5 03 00 00 00 00 00 00 00 48")))
+        assertEquals(1, parseBeatReply(hex("69 0a 01 00 00 00 00 00 00 00 00 00 00 00 00 74"))!!.error)
+        assertNull(parseBeatReply(hex("69 01 00 00 00 00 d5 03 00 00 00 00 00 00 00 42")))
+        assertNull(parseBeatReply(hex("69 0a 00 00")))
+    }
+
     @Test fun crcIsModbus() {
         assertEquals(0x4B37, crc16("123456789".toByteArray()))
         assertEquals(0xFFFF, crc16(ByteArray(0)))
