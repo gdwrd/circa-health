@@ -1,7 +1,7 @@
 # Circa on Material 3 Expressive: the design
 
-Status: proposal for the user to review (2026-12-22). Mockups of every tab and of Settings are the HTML files in
-this folder. Nothing in `app/` has changed. Sources: an audit of every screen in `ui/` (app 5.10.0), research on
+Status: approved by the user on 2026-12-22 after one round of corrections; the plan to build it is
+`docs/PLAN18.md`. Mockups of every tab and of Settings are the HTML files in this folder. Sources: an audit of every screen in `ui/` (app 5.10.0), research on
 Material 3 Expressive, on the best health apps and on identity inside dynamic colour, and three separate concept
 sketches. This file is the single description of the look; the mockups follow it.
 
