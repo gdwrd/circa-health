@@ -2,36 +2,53 @@ package com.nsheremet.circa.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseInOut
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Sick
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.WineBar
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,7 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -62,7 +79,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private fun JsonElement?.obj() = this as? JsonObject
@@ -78,6 +97,7 @@ fun InsightsScreen(header: @Composable () -> Unit) {
     var felt by remember { mutableStateOf(false) } // Guess first is on (from /today)
     var testing by remember { mutableStateOf(false) }
     var things by remember { mutableStateOf<List<JsonObject>>(emptyList()) } // `/marks.things` that have marks
+    var loaded by remember { mutableStateOf(false) } // a first load that is still running is not an empty screen
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     suspend fun load() {
@@ -86,7 +106,7 @@ fun InsightsScreen(header: @Composable () -> Unit) {
         Api.experiments(ctx).obj()?.let { exp = it["active"].obj() }
         (Api.marks(ctx).obj()?.get("things") as? JsonArray)?.let { a -> things = a.mapNotNull { it.obj() }.filter { (it["n"].num() ?: 0.0) > 0 } }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { load(); loaded = true }
     LargeTitleScaffold("Trends", refreshing = refreshing, onRefresh = {
         scope.launch { refreshing = true; try { load() } finally { refreshing = false } }
     }) {
@@ -106,10 +126,11 @@ fun InsightsScreen(header: @Composable () -> Unit) {
         if (!kinds.isNullOrEmpty()) item { WhatAffectsYou(kinds, if (exp == null) ({ testing = true }) else null) }
         if (things.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                Text("Things you mark", style = AppType.title, modifier = Modifier.padding(start = AppSpace.xs))
-                Column(verticalArrangement = Arrangement.spacedBy(AppSpace.m)) { things.forEach { MarkInsight(it) } }
+                SectionTitle("Things you mark", "last 90 days")
+                things.forEach { MarkInsight(it) }
             }
         }
+        if (loaded && kinds?.isEmpty() == true && things.isEmpty()) item { InsetCard { NothingYet() } }
     }
     if (testing) TestDialog(felt, { testing = false }) { kind, metric ->
         testing = false
@@ -117,12 +138,25 @@ fun InsightsScreen(header: @Composable () -> Unit) {
     }
 }
 
+/** What will stand here and what it needs: the server compares from 3 days with a thing and 3 without it. */
+@Composable
+internal fun NothingYet() = EmptyState(
+    Icons.Rounded.Lightbulb, "What affects you will appear here",
+    "Log things like alcohol, a late meal or a workout in Fill in on Today. After 3 days with one and 3 without it, you see how your nights differ. Your own marks are compared the same way.",
+)
+
 private val AFFECT_KINDS = listOf("alcohol", "caffeine_late", "late_meal", "workout", "stress", "travel", "sick", "breathe")
 
 private val AFTER = mapOf(
     "alcohol" to "after alcohol", "caffeine_late" to "after late caffeine", "late_meal" to "after a late meal",
     "workout" to "after a workout", "stress" to "after a stressful day", "travel" to "after travel",
     "breathe" to "after breathing", "phone_in_bed" to "after using your phone in bed",
+)
+
+private val KIND_ICON = mapOf(
+    "alcohol" to Icons.Rounded.WineBar, "caffeine_late" to Icons.Rounded.Coffee, "late_meal" to Icons.Rounded.Restaurant,
+    "workout" to Icons.Rounded.FitnessCenter, "stress" to Icons.Rounded.Bolt, "travel" to Icons.Rounded.Flight,
+    "sick" to Icons.Rounded.Sick, "breathe" to Icons.Rounded.Air, "phone_in_bed" to Icons.Rounded.Smartphone,
 )
 
 // 1 = higher is better, -1 = lower is better (wind_down: later is worse); bedtime is neither.
@@ -148,104 +182,138 @@ private fun sentence(kind: String, e: JsonObject): String? {
     else "$on your ${METRIC[m]?.second ?: m} averaged ${metricValue(m, w)} vs ${metricValue(m, wo)}."
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** One effect in words: "Deep sleep c. 20 min less", "Bedtime c. 25 min later", "HRV c. 6 % lower". */
+internal fun effectWords(metric: String, d: Double, pct: Double?): String {
+    val by = metricDelta(metric, d, pct)
+    if (by[0] != '+' && by[0] != '−') return "${effectName(metric)} about the same"
+    val (up, down) = when (metric) {
+        "bed_start", "wind_down" -> "later" to "earlier"
+        "deep_min", "rem_min", "total_min", "awake_min" -> "more" to "less"
+        else -> "higher" to "lower"
+    }
+    return "${effectName(metric)} c. ${by.drop(1)} ${if (d > 0) up else down}"
+}
+
+private fun effectName(metric: String) = if (metric == "felt") "Felt" else (METRIC[metric]?.second ?: metric).replaceFirstChar { it.uppercase() }
+
+/** Where the dot stands on the line, 0 to 1 with no difference at 0.5; [z] counts the usual spread of the days without, two of them reach the end. */
+internal fun effectSpot(z: Double): Float = (0.5 + z.coerceIn(-2.0, 2.0) / 4).toFloat()
+
+/** How large the difference is beside the usual spread; null when the server calls it no clear effect. It is a size, not a certainty. */
+internal fun effectStrength(strong: Boolean, z: Double): String? = if (!strong) null else if (kotlin.math.abs(z) >= 1) "Strong" else "Moderate"
+
+private val EFFECT_LINE = 112.dp
+private val FACTOR_INDENT = 56.dp // the notch, the icon and the gaps after them
+
+/** The average difference as a dot on a hairline that is crossed at zero. The server sends no range, so none is drawn. */
 @Composable
-private fun WhatAffectsYou(kinds: List<Pair<String, JsonObject>>, onTest: (() -> Unit)?) {
+private fun EffectLine(z: Double, faint: Boolean, describe: String) {
+    val s = MaterialTheme.colorScheme
+    Canvas(Modifier.size(EFFECT_LINE, 20.dp).semantics { contentDescription = describe }) {
+        val r = 3.dp.toPx()
+        val y = size.height / 2
+        drawLine(s.outlineVariant, Offset(r, y), Offset(size.width - r, y), 2.dp.toPx(), StrokeCap.Round)
+        drawLine(s.outline, Offset(size.width / 2, 2.dp.toPx()), Offset(size.width / 2, size.height - 2.dp.toPx()), 1.dp.toPx())
+        drawCircle(s.primary.copy(alpha = if (faint) 0.5f else 1f), r, Offset(r + (size.width - 2 * r) * effectSpot(z), y))
+    }
+}
+
+/** A row led by something the user said: the notch, its plain icon, [title] over [detail], then [end]. */
+@Composable
+private fun SaidRow(icon: ImageVector, title: String, detail: String?, end: @Composable () -> Unit) {
+    val c = AppTheme.colors
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+        Box(Modifier.width(8.dp), contentAlignment = Alignment.Center) { Notch() }
+        Icon(icon, null, Modifier.size(24.dp), tint = c.label)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = AppType.body)
+            if (detail != null) Text(detail, style = AppType.subhead, color = c.secondaryLabel)
+        }
+        end()
+    }
+}
+
+@Composable
+internal fun WhatAffectsYou(kinds: List<Pair<String, JsonObject>>, onTest: (() -> Unit)?) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
-    fun label(kind: String) = if (kind == "sick") "Feeling unwell" else KIND_LABEL[kind] ?: kind
-    // Rows that would only say "log n more days" (no stress, lead or cost line) become one line at the end.
-    val (rows, waiting) = kinds.partition { (_, k) ->
-        k["status"].str() == "ok" || (k["n_with"].num()?.roundToInt() ?: 0) >= 3 || k["stress"].obj()?.get("delta").num() != null ||
-            (k["lead"].obj()?.get("days").num()?.roundToInt() ?: 0) > 0 || k["cost"].obj()?.let { it["status"].str() == "ok" && it["nights"].num() != null } == true
-    }
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        Text("What affects you", style = AppType.title, modifier = Modifier.padding(start = AppSpace.xs))
-        if (rows.isNotEmpty() || onTest != null) InsetCard {
-            rows.forEachIndexed { i, (kind, k) ->
-                if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
-                val ok = k["status"].str() == "ok"
-                var open by remember { mutableStateOf(false) }
-                val nWith = k["n_with"].num()?.roundToInt() ?: 0
-                val name = label(kind)
-                // Breathe only: the ring's stress in the hour after vs before a session.
-                val stress = k["stress"].obj()?.let { s -> s["delta"].num()?.let { d -> @Composable {
-                    val r = d.roundToInt()
-                    Text(
-                        "Stress ${if (r < 0) "−" else "+"}${kotlin.math.abs(r)} in the hour after · ${s["n"].num()?.roundToInt() ?: 0} sessions",
-                        style = AppType.subhead, color = effectColor("stress", d),
-                    )
-                } } }
-                // Sick only: days the strain index was already raised before the logged day (median over episodes).
-                val lead = k["lead"].obj()?.get("days").num()?.roundToInt()?.takeIf { it > 0 }?.coerceAtMost(7)?.let { n -> @Composable {
-                    LeadStrip(n)
-                    Text("Your body signals rose about $n ${if (n == 1) "day" else "days"} before you felt sick.", style = AppType.subhead)
-                } }
-                // Kinds with 3 finished episodes of their own: the median raised nights after one.
-                val cost = k["cost"].obj()?.takeIf { it["status"].str() == "ok" }?.let { p -> p["nights"].num()?.let { v -> @Composable {
-                    Text(
-                        (if (v == 0.0) "Usually no extra nights" else "Usually costs you ${nightsText(v)}") + " · ${p["n"].num()?.roundToInt() ?: 0} times",
-                        style = AppType.subhead, color = c.secondaryLabel,
-                    )
-                } } }
-                Column(Modifier.fillMaxWidth().clickable(enabled = ok) { haptic.tick(); open = !open }.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                    if (!ok) {
-                        val need = 3 - nWith
-                        val wo = 3 - (k["n_without"].num()?.roundToInt() ?: 0)
-                        Text(
-                            "$name · " + if (need > 0) "log $need more ${if (need == 1) "day" else "days"} to see the effect." else "needs $wo more ${if (wo == 1) "day" else "days"} without it.",
-                            style = AppType.subhead, color = c.secondaryLabel,
-                        )
-                        stress?.invoke()
-                        lead?.invoke()
-                        cost?.invoke()
-                        return@Column
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(name, style = AppType.headline)
-                        Text(" · $nWith ${if (kind == "sick") "days" else "nights"}", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.weight(1f))
-                        ExpandChevron(open)
-                    }
-                    stress?.invoke()
-                    lead?.invoke()
-                    val top = (k["top"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
-                    if (top.isEmpty()) Text("No clear effect so far.", style = AppType.subhead, color = c.secondaryLabel)
-                    else FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                        top.forEach { e ->
-                            val m = e["metric"].str().orEmpty()
-                            val d = e["delta"].num() ?: 0.0
-                            val col = effectColor(m, d)
-                            Text(
-                                "${METRIC[m]?.first ?: m} ${metricDelta(m, d, e["pct"].num())}",
-                                style = AppType.footnote.copy(fontWeight = FontWeight.SemiBold), color = col,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(col.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                    cost?.invoke()
-                    AnimatedVisibility(open) {
-                        Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                            (k["all"] as? JsonArray)?.mapNotNull { e -> e.obj()?.let { sentence(kind, it) } }?.forEach { Text(it, style = AppType.subhead) }
-                            Text("Averages from your own nights. Other things may play a part.", style = AppType.footnote, color = c.secondaryLabel)
-                        }
-                    }
-                }
+        SectionTitle("What affects you", "last 90 days")
+        if (kinds.any { (_, k) -> (k["all"] as? JsonArray)?.isNotEmpty() == true }) Box(Modifier.padding(start = AppSpace.l + FACTOR_INDENT).width(EFFECT_LINE).clearAndSetSemantics {}) {
+            Text("less", Modifier.align(Alignment.CenterStart), style = AppType.tab, color = c.secondaryLabel)
+            Text("0", Modifier.align(Alignment.Center), style = AppType.tab, color = c.secondaryLabel)
+            Text("more", Modifier.align(Alignment.CenterEnd), style = AppType.tab, color = c.secondaryLabel)
+        }
+        Group { kinds.forEach { (kind, k) -> key(kind) { FactorRow(kind, k) } } }
+        if (onTest != null) InsetCard {
+            Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                Text("Try one habit for 14 days and see what changes.", style = AppType.subhead, color = c.secondaryLabel)
+                TintButton("Test it yourself") { haptic.tick(); onTest() }
             }
-            if (onTest != null) {
-                if (rows.isNotEmpty()) Hairline(Modifier.padding(start = AppSpace.l))
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); onTest() }.padding(AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Test it yourself", style = AppType.body)
-                        Text("Try one habit for 14 days and see what changes.", style = AppType.footnote, color = c.secondaryLabel)
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
+        }
+    }
+}
+
+/** One factor: its clearest effect in words, on the line and with its day counts; below the minimum only the count. */
+@Composable
+private fun FactorRow(kind: String, k: JsonObject) {
+    val c = AppTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val ok = k["status"].str() == "ok"
+    var open by remember { mutableStateOf(false) }
+    val nWith = k["n_with"].num()?.roundToInt() ?: 0
+    val nWithout = k["n_without"].num()?.roundToInt() ?: 0
+    val all = (k["all"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
+    val top = (k["top"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
+    val e = if (ok) top.firstOrNull() ?: all.maxByOrNull { kotlin.math.abs(it["z"].num() ?: 0.0) } else null
+    fun words(x: JsonObject) = effectWords(x["metric"].str().orEmpty(), x["delta"].num() ?: 0.0, x["pct"].num())
+    val z = e?.get("z").num()
+    val strength = effectStrength(top.isNotEmpty(), z ?: 0.0)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).clickable(enabled = ok, role = Role.Button) { haptic.tick(); open = !open }.padding(AppSpace.l),
+        verticalArrangement = Arrangement.spacedBy(AppSpace.xs),
+    ) {
+        SaidRow(
+            KIND_ICON[kind] ?: Icons.Rounded.HorizontalRule, if (kind == "sick") "Feeling unwell" else KIND_LABEL[kind] ?: kind,
+            when {
+                !ok -> if (nWith < 3) "$nWith of 3 days" else "$nWithout of 3 days without it"
+                top.isNotEmpty() -> words(top[0])
+                e != null -> "${effectName(e["metric"].str().orEmpty())} · no clear effect so far"
+                else -> "No clear effect so far"
+            },
+        ) {
+            if (strength != null) Text(strength, style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold))
+            if (ok) ExpandChevron(open)
+        }
+        Column(Modifier.padding(start = FACTOR_INDENT), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+            if (ok) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                if (e != null && z != null) EffectLine(z, top.isEmpty(), "${words(e)}, ${strength?.lowercase() ?: "no clear effect"}")
+                Text("$nWith with · $nWithout without", style = AppType.footnote, color = c.secondaryLabel)
+            }
+            top.drop(1).forEach { Text("Also: ${words(it)}", style = AppType.subhead, color = c.secondaryLabel) }
+            // Breathe only: the ring's stress in the hour after vs before a session.
+            k["stress"].obj()?.let { s -> s["delta"].num()?.roundToInt()?.let { r ->
+                Text("Stress ${if (r < 0) "−" else "+"}${kotlin.math.abs(r)} in the hour after · ${s["n"].num()?.roundToInt() ?: 0} sessions", style = AppType.subhead)
+            } }
+            // Sick only: days the strain index was already raised before the logged day (median over episodes).
+            k["lead"].obj()?.get("days").num()?.roundToInt()?.takeIf { it > 0 }?.coerceAtMost(7)?.let { n ->
+                LeadStrip(n)
+                Text("Your body signals rose about $n ${if (n == 1) "day" else "days"} before you felt sick.", style = AppType.subhead)
+            }
+            // Kinds with 3 finished episodes of their own: the median raised nights after one.
+            k["cost"].obj()?.takeIf { it["status"].str() == "ok" }?.let { p -> p["nights"].num()?.let { v ->
+                Text(
+                    (if (v == 0.0) "Usually no extra nights" else "Usually costs you ${nightsText(v)}") + " · ${p["n"].num()?.roundToInt() ?: 0} times",
+                    style = AppType.subhead, color = c.secondaryLabel,
+                )
+            } }
+            AnimatedVisibility(open) {
+                Column(Modifier.padding(top = AppSpace.xs), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                    all.mapNotNull { sentence(kind, it) }.forEach { Text(it, style = AppType.subhead) }
+                    Text("Averages from your own nights. Other things may play a part.", style = AppType.footnote, color = c.secondaryLabel)
                 }
             }
         }
-        if (waiting.isNotEmpty()) Text(
-            "Not enough days yet: " + waiting.joinToString(", ") { label(it.first) }, style = AppType.footnote, color = c.secondaryLabel,
-            modifier = Modifier.padding(horizontal = AppSpace.xs),
-        )
     }
 }
 
@@ -265,24 +333,17 @@ private fun TestDialog(felt: Boolean, onDismiss: () -> Unit, onStart: (String, S
     var kind by remember { mutableStateOf<String?>(null) }
     var metric by remember { mutableStateOf("deep_min") }
     @Composable fun chips(options: List<Pair<String, String>>, selected: String?, pick: (String) -> Unit) = FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalArrangement = Arrangement.spacedBy(AppSpace.s),
+        horizontalArrangement = Arrangement.spacedBy(AppSpace.s),
     ) {
-        options.forEach { (k, label) ->
-            val col = if (k == selected) c.tint else c.secondaryLabel
-            Text(
-                label, style = AppType.footnote.copy(fontWeight = FontWeight.Medium), color = if (k == selected) c.tint else c.label,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(col.copy(alpha = 0.16f))
-                    .clickable(role = Role.RadioButton) { haptic.tick(); pick(k) }.padding(horizontal = 14.dp, vertical = 9.dp),
-            )
-        }
+        options.forEach { (k, label) -> Chip(label, k == selected, { haptic.tick(); pick(k) }) }
     }
     AlertDialog(
-        onDismissRequest = onDismiss, containerColor = c.card, titleContentColor = c.label, textContentColor = c.label,
+        onDismissRequest = onDismiss,
         title = { Text("Test it yourself", style = AppType.title) },
         confirmButton = {
-            TextButton({ haptic.tick(); kind?.let { onStart(it, metric) } }, enabled = kind != null) { Text("Start", color = if (kind != null) c.tint else c.secondaryLabel) }
+            TextButton({ haptic.tick(); kind?.let { onStart(it, metric) } }, enabled = kind != null) { Text("Start") }
         },
-        dismissButton = { TextButton({ haptic.tick(); onDismiss() }) { Text("Cancel", color = c.tint) } },
+        dismissButton = { TextButton({ haptic.tick(); onDismiss() }) { Text("Cancel") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 Text("Habit", style = AppType.footnote, color = c.secondaryLabel)
@@ -299,10 +360,9 @@ private fun TestDialog(felt: Boolean, onDismiss: () -> Unit, onStart: (String, S
     )
 }
 
-/** `/experiments.active`: running = today's instruction over the coin strip; done = the delta, one sentence, "Run again" / "Done". */
+/** `/experiments.active`: running = today's instruction over the plan strip; done = the delta, one sentence, "Run again" / "Done". */
 @Composable
-private fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Unit) {
-    val c = AppTheme.colors
+internal fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val kind = x["kind"].str().orEmpty()
     val metric = x["metric"].str().orEmpty()
@@ -312,100 +372,90 @@ private fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Uni
     val done = x["status"].str() == "done"
     fun days(k: String) = (x[k] as? JsonArray)?.mapNotNull { it.num()?.toInt() }.orEmpty().toSet()
     // Yesterday is listed as skipped until its night has synced: not a miss yet.
-    val pending = runCatching { ChronoUnit.DAYS.between(LocalDate.parse(x["start"].str()), LocalDate.now()).toInt() - 1 }.getOrNull()
+    val start = runCatching { LocalDate.parse(x["start"].str()) }.getOrNull()
+    val pending = start?.let { ChronoUnit.DAYS.between(it, LocalDate.now()).toInt() - 1 }
     val kept = days("kept")
     val crossed = days("skipped") - setOfNotNull(pending)
     val today = if (done) null else (x["day"].num()?.toInt() ?: 1) - 1
     val counted = "${kept.size} of ${kept.size + crossed.size} days counted"
     val instruction = (if (x["today"].str() == "on") "" else "no ") + on.replaceFirstChar { it.lowercase() }
-    Section("Experiment") {
+    InsetCard(color = MaterialTheme.colorScheme.primaryContainer) {
         Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            if (today != null) {
-                Row {
-                    Text("Day ${today + 1} of ${plan.length} · watching $name", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.weight(1f))
-                    // Ends the test the same way "Done" does, so a mis-started one does not block the next for 14 days.
-                    Text("Stop", style = AppType.footnote, color = c.tint, modifier = Modifier.padding(start = AppSpace.m).clickable(role = Role.Button) { haptic.tick(); onDone() })
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                Icon(KIND_ICON[kind] ?: Icons.Rounded.Science, null, Modifier.size(24.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (done) "Experiment · finished" else "Experiment · running", style = AppType.footnote)
+                    Text(if (done) "$on · $name" else "Today: $instruction", style = AppType.headline)
                 }
-                Text("Today: $instruction", style = AppType.headline)
-            } else {
-                Text("$on · $name", style = AppType.footnote, color = c.secondaryLabel)
+                // Ends the test the same way "Done" does, so a mis-started one does not block the next for 14 days.
+                if (!done) TextButton({ haptic.tick(); onDone() }) { Text("Stop") }
+            }
+            if (today != null) Text("Day ${today + 1} of ${plan.length} · watching $name", style = AppType.subhead)
+            else {
                 val e = (x["result"].obj()?.get("all") as? JsonArray)?.firstOrNull().obj()
                 val d = e?.get("delta").num()
                 val strong = e?.get("strong").str() == "true"
                 if (e != null && d != null) {
-                    // "−20 min" → sign, number, unit.
-                    val s = metricDelta(metric, d, e["pct"].num())
-                    val sign = s.takeWhile { !it.isDigit() }
-                    val n = s.drop(sign.length).takeWhile { it.isDigit() }
-                    val col = if (strong) effectColor(metric, d) else c.secondaryLabel
-                    val style = if (strong) AppType.display else AppType.title
-                    Row {
-                        Text(sign, style = style, color = col, modifier = Modifier.alignByBaseline())
-                        Text("${n.toIntOrNull() ?: 0}", Modifier.alignByBaseline(), color = col, style = style)
-                        Text(s.drop(sign.length + n.length), style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-                    }
+                    Text(circa(metricDelta(metric, d, e["pct"].num())), style = if (strong) AppType.display else AppType.title)
                     sentence(kind, e)?.let { Text(it, style = AppType.subhead) }
                 }
-                if (!strong) Text("No clear difference in this test.", style = AppType.subhead, color = c.secondaryLabel)
+                if (!strong) Text("No clear difference in this test.", style = AppType.subhead)
             }
-            CoinStrip(
+            PlanStrip(
                 plan, kept, crossed, today,
                 (if (today != null) "Day ${today + 1} of ${plan.length}, today: $instruction" else "${plan.length}-day plan") +
                     if (kept.size + crossed.size > 0) ". $counted, ${crossed.size} skipped." else ".",
             )
-            if (kept.size + crossed.size > 0) Text(counted, style = AppType.footnote, color = c.secondaryLabel)
-            if (done) Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                TintButton("Run again", Modifier.weight(1f)) { haptic.tick(); onAgain() }
-                TintButton("Done", Modifier.weight(1f)) { haptic.tick(); onDone() }
+            val ends = start?.takeIf { !done }?.plusDays(plan.length - 1L)?.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+            val foot = listOfNotNull(if (kept.size + crossed.size > 0) counted else null, ends?.let { "ends $it" }).joinToString(" · ")
+            if (foot.isNotEmpty()) Text(foot.replaceFirstChar { it.uppercase() }, style = AppType.footnote)
+            if (done) Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalAlignment = Alignment.CenterVertically) {
+                TintButton("Run again", Modifier.weight(1f), main = true) { haptic.tick(); onAgain() }
+                TextButton({ haptic.tick(); onDone() }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Done") }
             }
         }
     }
 }
 
-/** The week before a "sick" day as dots: calm on the line, the last [days] walking up to the day itself. */
+/** The week before a "sick" day, a stroke a day: calm on the line, the last [days] thick and walking up to the notch of the day itself. */
 @Composable
 private fun LeadStrip(days: Int) {
-    val c = AppTheme.colors
+    val s = MaterialTheme.colorScheme
     val reduce = LocalReduceMotion.current
     val rise = remember { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(rise) { rise.animateTo(1f, tween(600)) }
-    Canvas(
-        Modifier.fillMaxWidth().height(36.dp)
-            .semantics { contentDescription = "Seven days before feeling sick: signals raised on the last $days." },
-    ) {
-        val slot = size.width / 8
-        val r = minOf(slot * 0.3f, 5.dp.toPx())
-        val base = size.height - r * 1.4f
-        for (i in 0..7) {
-            val step = (i - 6 + days).coerceAtLeast(0) // 0 = calm, days + 1 = the sick day
-            val o = Offset(slot * (i + 0.5f), base - (base - r * 1.4f) * rise.value * step / (days + 1))
-            drawCircle(if (i == 7) c.signalHigh else if (step > 0) c.signalElevated else c.signalCalm, if (i == 7) r * 1.4f else r, o)
+    Row(Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = "Seven days before feeling sick: signals raised on the last $days." }) {
+        Canvas(Modifier.weight(1f).fillMaxHeight()) {
+            val slot = size.width / 7
+            val half = slot * 0.3f
+            val pad = 3.dp.toPx()
+            for (i in 0..6) {
+                val step = (i - 6 + days).coerceAtLeast(0) // 0 = calm, days + 1 = the sick day
+                val y = size.height - pad - (size.height - 2 * pad) * rise.value * step / (days + 1)
+                val x = slot * (i + 0.5f)
+                drawLine(if (step > 0) s.primary else s.outline, Offset(x - half, y), Offset(x + half, y), (if (step > 0) 6.dp else 2.dp).toPx(), StrokeCap.Round)
+            }
         }
+        Notch(Modifier.size(2.dp, 36.dp))
     }
 }
 
-/** One coin per plan day: filled = do it, hollow = skip it; counted days solid, days to come faint, a skipped day a faint cross; today's halo pulses. */
+/** One stroke per plan day, on the upper lane to do it and on the lower to skip it: counted days thick, days to come thin, a day that did not count a gap, today the dot. */
 @Composable
-private fun CoinStrip(plan: String, kept: Set<Int>, crossed: Set<Int>, today: Int?, describe: String) {
-    val c = AppTheme.colors
-    val pulse = if (today == null || LocalReduceMotion.current) null
-        else rememberInfiniteTransition(label = "coin").animateFloat(0f, 1f, infiniteRepeatable(tween(600, easing = EaseInOut), RepeatMode.Reverse), label = "coin")
-    Canvas(Modifier.fillMaxWidth().height(28.dp).semantics { contentDescription = describe }) {
-        val slot = size.width / plan.length.coerceAtLeast(1)
-        val r = minOf(slot * 0.36f, 7.dp.toPx())
-        val w = r * 0.3f
-        plan.forEachIndexed { i, p ->
-            val o = Offset(slot * (i + 0.5f), size.height / 2)
-            if (i in crossed) {
-                val k = r * 0.6f
-                val faint = c.secondaryLabel.copy(alpha = 0.45f)
-                drawLine(faint, Offset(o.x - k, o.y - k), Offset(o.x + k, o.y + k), w, StrokeCap.Round)
-                drawLine(faint, Offset(o.x - k, o.y + k), Offset(o.x + k, o.y - k), w, StrokeCap.Round)
-                return@forEachIndexed
+private fun PlanStrip(plan: String, kept: Set<Int>, crossed: Set<Int>, today: Int?, describe: String) {
+    val s = MaterialTheme.colorScheme
+    Row(Modifier.height(IntrinsicSize.Min).clearAndSetSemantics { contentDescription = describe }, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+        Column { listOf("Do it", "Skip it").forEach { Text(it, style = AppType.footnote) } }
+        Canvas(Modifier.weight(1f).fillMaxHeight()) {
+            val slot = size.width / plan.length.coerceAtLeast(1)
+            plan.forEachIndexed { i, p ->
+                if (i in crossed) return@forEachIndexed
+                val o = Offset(slot * (i + 0.5f), size.height * if (p == '1') 0.25f else 0.75f)
+                if (i == today) return@forEachIndexed drawCircle(s.primary, 6.dp.toPx(), o)
+                val half = Offset(slot * 0.28f, 0f)
+                val known = i in kept
+                drawLine(if (known) s.primary else s.outline, o - half, o + half, (if (known) 6.dp else 2.dp).toPx(), StrokeCap.Round)
             }
-            val col = c.tint.copy(alpha = if (i in kept || i == today) 1f else 0.35f)
-            if (p == '1') drawCircle(col, r, o) else drawCircle(col, r - w / 2, o, style = Stroke(w))
-            if (i == today) drawCircle(c.tint.copy(alpha = 0.3f), r + w * (1.2f + 0.8f * (pulse?.value ?: 0.5f)), o, style = Stroke(w))
         }
     }
 }
@@ -470,32 +520,20 @@ private fun markSentence(e: JsonObject): String? {
 }
 
 /** What comes before one thing the user named (`/marks.things[]`): its name, the clock line of its marks and the sentences. Read-only; marking is on Today. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MarkInsight(t: JsonObject) {
+internal fun MarkInsight(t: JsonObject) {
     val c = AppTheme.colors
     val times = (t["marks"] as? JsonArray)?.mapNotNull { it.num()?.toLong()?.times(1000) }.orEmpty()
     InsetCard {
         Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            Text(t["name"].str().orEmpty(), style = AppType.headline)
+            val n = t["n"].num()?.roundToInt() ?: times.size
+            SaidRow(Icons.Rounded.Flag, t["name"].str().orEmpty(), null) { Text("$n ${if (n == 1) "time" else "times"}", style = AppType.headline) }
             if (times.isNotEmpty()) ClockLine(times)
             if (t["status"].str() != "ok") Text(
                 "Mark it on 3 days to see what comes before. ${t["n_with"].num()?.roundToInt() ?: 0} so far.", style = AppType.subhead, color = c.secondaryLabel,
             ) else {
                 val top = (t["top"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
                 if (top.isEmpty()) Text("Nothing stands out before your marks so far.", style = AppType.subhead, color = c.secondaryLabel)
-                else FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                    top.forEach { e ->
-                        val m = e["metric"].str().orEmpty()
-                        val d = e["delta"].num() ?: 0.0
-                        val col = effectColor(m, d)
-                        Text(
-                            "${METRIC[m]?.first ?: m} ${metricDelta(m, d, e["pct"].num())}",
-                            style = AppType.footnote.copy(fontWeight = FontWeight.SemiBold), color = col,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(col.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                }
                 top.mapNotNull(::markSentence).forEach { Text(it, style = AppType.subhead) }
                 t["pattern"].obj()?.let { p ->
                     val hits = p["hits"].num()?.roundToInt() ?: return@let
@@ -512,22 +550,22 @@ private fun MarkInsight(t: JsonObject) {
     }
 }
 
-/** The clock line: 24 hours left to right, one dot per mark at its time of day; marks close in time stack. */
+/** The clock line: 24 hours left to right, a notch across it per mark at its time of day; marks close in time are counted upwards. */
 @Composable
 private fun ClockLine(times: List<Long>) {
     val c = AppTheme.colors
-    // 32 slots of 45 minutes: marks in one slot stack. Five dots of room at most; a taller stack stays at the top.
+    // 32 slots of 45 minutes: marks in one slot stack, five at most.
     val stacks = times.groupingBy { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime().toSecondOfDay() / 2700 }.eachCount()
-    val describe = "A 24-hour line with one dot per mark: ${times.size} ${if (times.size == 1) "mark" else "marks"}, the latest at ${clock(times.max() / 1000.0)}."
-    Column {
-        Canvas(Modifier.fillMaxWidth().height((12 + 9 * stacks.values.max().coerceAtMost(5)).dp).semantics { contentDescription = describe }) {
-            val w = 1.dp.toPx()
-            val r = minOf(4.dp.toPx(), size.width / 64 - w / 2)
-            val base = size.height - 6.dp.toPx()
-            drawLine(c.secondaryLabel, Offset(0f, base), Offset(size.width, base), w)
-            for (h in 0..24 step 6) (w / 2 + (size.width - w) * h / 24).let { x -> drawLine(c.secondaryLabel, Offset(x, base), Offset(x, size.height), w) }
+    val describe = "A 24-hour line with one notch per mark: ${times.size} ${if (times.size == 1) "mark" else "marks"}, the latest at ${clock(times.max() / 1000.0)}."
+    val tall = 12.dp
+    val step = 9.dp // a 6 dp stroke and its gap
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(tall + step * (stacks.values.max().coerceAtMost(5) - 1)).semantics { contentDescription = describe }) {
+            Box(Modifier.align(Alignment.BottomStart).padding(bottom = tall / 2 - 1.dp).fillMaxWidth().height(2.dp).background(c.separator, CircleShape))
             stacks.forEach { (slot, n) ->
-                repeat(n) { i -> drawCircle(c.tint, r, Offset(size.width * (slot + 0.5f) / 32, maxOf(base - 2 * w - r - i * (2 * r + w), r))) }
+                repeat(n.coerceAtMost(5)) { i ->
+                    Notch(Modifier.align(Alignment.BottomStart).offset(maxWidth * ((slot + 0.5f) / 32) - 1.dp, if (i == 0) 0.dp else -(tall + 3.dp + step * (i - 1))).size(2.dp, if (i == 0) tall else 6.dp))
+                }
             }
         }
         Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween) {
