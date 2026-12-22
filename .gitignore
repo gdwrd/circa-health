@@ -60,3 +60,7 @@ emu/firmware/dump_*/
 # the ledger and the R09 probe captures name the rings' Bluetooth addresses: on the owner's machine only
 NEXTSTEPS.md
 emu/testdata/r09/capture*.txt
+
+# our firmware: Realtek SDK (no licence, never commit it; fw/get_sdk.py fetches it) and build output
+fw/sdk/
+fw/build/

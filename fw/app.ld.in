@@ -1,0 +1,70 @@
+/* Run through the C preprocessor (sizes from cfg/).  The __*__ names are the ones the SDK's system_rtl876x.c asks for.
+   The entry is SystemInit, called by the ROM through the image header's exe_base. */
+#include "mem_config.h"
+ENTRY(SystemInit)
+
+MEMORY
+{
+    FLASH (rx) : ORIGIN = BANK0_APP_ADDR, LENGTH = BANK0_APP_SIZE
+    RAM (rwx)  : ORIGIN = APP_GLOBAL_ADDR, LENGTH = APP_GLOBAL_SIZE
+    TRACE (r)  : ORIGIN = 0x08800000, LENGTH = 4096K      /* format strings of the log calls: addresses only, not in the image */
+}
+
+SECTIONS
+{
+    .header :
+    {
+        KEEP(*(.app.flash.header))
+        KEEP(*(.app.flash.header.auth))
+        . = ALIGN(4);
+    } > FLASH
+    ASSERT(SIZEOF(.header) == 0x400, "the image header must be 0x400 bytes")
+
+    .text :
+    {
+        *(.text* .app.flash.text .app.overlay_a)
+        *(.glue_7* .vfp11_veneer .v4_bx .iplt .rel.iplt .igot.plt)      /* linker stubs, all empty here */
+        *(.rodata* .app.flash.rodata)
+        . = ALIGN(4);
+        __ram_vector_load_ad__ = .;     /* copied entry by entry into the ROM's table at 0x200000 */
+        KEEP(*(VECTOR))
+        __ram_vector_table_end__ = .;
+    } > FLASH
+    __ram_vector_table_length__ = __ram_vector_table_end__ - __ram_vector_load_ad__;
+
+    .data :
+    {
+        . = ALIGN(4);
+        __ram_dataon_ro_start__ = .;
+        *(.app.data_ram.text)
+        . = ALIGN(4);
+        __ram_dataon_rw_start__ = .;
+        *(.data* .ram.dataon.data)
+        . = ALIGN(4);
+        __ram_dataon_rw_end__ = .;
+    } > RAM AT > FLASH
+    __ram_ro_load_ad__ = LOADADDR(.data);
+    __ram_dataon_ro_length__ = __ram_dataon_rw_start__ - __ram_dataon_ro_start__;
+    __ram_rw_load_ad__ = __ram_ro_load_ad__ + __ram_dataon_ro_length__;
+    __ram_dataon_rw_length__ = __ram_dataon_rw_end__ - __ram_dataon_rw_start__;
+
+    .bss (NOLOAD) :
+    {
+        . = ALIGN(4);
+        __ram_dataon_zi_start__ = .;
+        *(.bss* COMMON .ram.dataon.bss)
+        . = ALIGN(4);
+        __ram_dataon_zi_end__ = .;
+    } > RAM
+    __ram_dataon_zi_length__ = __ram_dataon_zi_end__ - __ram_dataon_zi_start__;
+
+    /* no code in the shared cache RAM: SystemInit copies nothing there */
+    __cache_dataon_start__ = 0;
+    __cache_data_load_ad__ = 0;
+    __cache_dataon_length__ = 0;
+
+    end = 0;        /* newlib's own heap, linked in by the SDK's vsnprintf: there is none, a use faults at once */
+
+    App.trace (NOLOAD) : { *(.TRACE*) } > TRACE
+    /DISCARD/ : { *(.comment .debug* .ARM.attributes .ARM.exidx* .ARM.extab* .note*) }
+}
