@@ -110,6 +110,9 @@ static bool at_rest(void)
     return mo.mode == ACCEL_WATCH || (mo.mode == ACCEL_STREAM && mo.m.still_run >= SETTLE_S && now_ms() - mo.since >= SETTLE_S * SECOND);
 }
 
+/* In a row of steps: the swinging hand moves the light as a pulse does. */
+static bool stepping(void) { return mo.mode == ACCEL_STREAM && mo.m.loose.row >= 6 && mo.m.since <= MOTION_HZ; }
+
 static uint8_t epoch_length(void)
 {
     if (ring.state == WORKOUT) { return 0; }
@@ -403,6 +406,7 @@ static void adjust_led(uint32_t mean)
 static void on_green(const uint16_t *green, uint32_t frames, uint32_t t)
 {
     uint32_t gone = 0, passed_frames = (t - li.read_at) / 200, sum = 0;
+    bool hand = ring.state != WORKOUT && stepping();    /* no pulse from these: a workout wants one all the same */
     beat_t b;
 
     if (passed_frames >= frames + 4) { gone = (passed_frames - frames + 4) / 8 * 8; }      /* its queue holds 8 frames: we came too late */
@@ -415,11 +419,11 @@ static void on_green(const uint16_t *green, uint32_t frames, uint32_t t)
     if (!frames) { return; }
     if (!li.samples) { li.clock_at = t; li.samples = 1; }  /* counted from the end of these */
     else { li.samples += 5 * frames; }
-    if (win.kind == BEATS && gone) { beats_skip(&li.b, 5 * gone); }
+    if (win.kind == BEATS && (gone || hand)) { beats_skip(&li.b, 5 * (gone + (hand ? frames : 0))); }
     for (uint32_t i = 0; i < 5 * frames; i++)
     {
         sum += green[i];
-        if (win.kind != BEATS || !beats_push(&li.b, green[i], &b)) { continue; }        /* less light comes back when blood arrives [assumed: as on the RY02] */
+        if (win.kind != BEATS || hand || !beats_push(&li.b, green[i], &b)) { continue; }        /* less light comes back when blood arrives [assumed: as on the RY02] */
         win.any |= b.kind == TAPE_BEAT_OK;
         if (ring.economy && ring.state != WORKOUT) { continue; }
         if (!beats_frame_add(&li.frame, &b, li.on_with)) { beats_flush(); beats_frame_add(&li.frame, &b, li.on_with); }
@@ -430,7 +434,7 @@ static void on_green(const uint16_t *green, uint32_t frames, uint32_t t)
         if (is > 2490 && is < 2752) { li.period = (uint16_t)(was + ((int32_t)(is - was) + 2) / 4); }
         li.samples = 0;
     }
-    adjust_led(sum / (5 * frames));
+    if (win.contact == t) { adjust_led(sum / (5 * frames)); }               /* in the air it would go up to the top, and stay there on the finger */
 }
 
 static void light_read_out(uint32_t t)
@@ -491,7 +495,7 @@ static void light_plan(uint32_t t)
     if (!passed(t, li.due)) { wake_by(li.due); return; }
     if (ring.state == DAY)
     {
-        if (!every || (!at_rest() && !passed(t, li.due + LATE_MS) && ring.accel_ok)) { return; }
+        if (!every || stepping() || (!at_rest() && !passed(t, li.due + LATE_MS) && ring.accel_ok)) { return; }
         li.due = t + every;
         if (pay(DAY_S)) { window(BEATS, PERIOD_DAY, t); }
     }

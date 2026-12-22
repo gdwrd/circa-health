@@ -22,18 +22,6 @@ static bool bus_ready;
 
 void bus_lost(void) { bus_ready = false; }
 
-/* A reset in the middle of a read leaves a chip holding SDA: nine clocks by hand let it go. */
-static void bus_free(void)
-{
-    for (int i = 0; i < 9; i++)
-    {
-        btaon_fast_write_safe(0xC8, 0x116);             /* P2_4 by hand, low */
-        ((void (*)(uint32_t))platform_delay_us)(5);
-        btaon_fast_write_safe(0xC8, 0x114);             /* the pull-up's again */
-        ((void (*)(uint32_t))platform_delay_us)(5);
-    }
-}
-
 static bool bus_failed(void)
 {
     bus_free();

@@ -114,7 +114,7 @@ other header there the ROM takes an image id and stores its verdict at an addres
 **Main must set the charger itself, first thing in `main()`**, before Bluetooth and before anything that can fail: on a direct start nobody else has.
 After its own reset the chip's current limit is 128 mA, for a 14 mAh cell. Call `charger_setup()` of `fw/charger.c`, the rescue's own function: it writes `02` = `01` (16 mA), then
 `05` = `1A` (chip watchdog off), the rest, and `01` = `A4` (charging on) last and only after `02` was read back. Repeat it when power appears and now and
-then: it writes only what differs, and gives up without an error when the bus is dead. It blocks for some ms; one task only.
+then: it writes only what differs. When a transfer fails it gives nine clocks on SCL and gives up without an error; the next call finds the bus free. It blocks for some ms; one task only.
 
 Main links `fw/startlog.c` and calls:
 
@@ -196,7 +196,7 @@ while the ROM copies makes the ROM start over.
 
 | | Bytes | Budget |
 |---|---|---|
-| rescue + selector, SDK glue and 1 KB header included | 13,296 | 40,960 |
+| rescue + selector, SDK glue and 1 KB header included | 13,372 | 40,960 |
 | RAM of the rescue (`.data` + `.bss`) | 1,520 | 8,192 |
 | test main | 8,552 | 102,400 |
 | `rescue.bin`, `first_stub.bin` (rescue and test main) | 41,040, 49,592 | 147,536 |
@@ -217,12 +217,12 @@ while the ROM copies makes the ROM start over.
 | 10 ROM harness, exact file | pass; the harness stops at the selector's entry, `ringemu.py` goes on from its flash |
 | 11 rescue alone | pass |
 | selector's table | pass: the compiled selector against a model written from section 3, for every bit-subset of every mark after 0..3 earlier starts of four kinds, warm and cold; full, zeroed, half-erased and random logs |
-| 12 second reader of the disassembly | **to do again**: a first reading of the built code led to NW7b, which changed the selector (NW13b did not: `0x826400`..`0x826618` is byte for byte the same). `arm-none-eabi-objdump -d --start-address=0x826400 fw/build/rescue.elf`, about 240 lines |
+| 12 second reader of the disassembly | **to do again**: a first reading of the built code led to NW7b, which changed the selector (NW13b and NW13c did not: `0x826400`..`0x826618` is byte for byte the same). `arm-none-eabi-objdump -d --start-address=0x826400 fw/build/rescue.elf`, about 240 lines |
 
 ## 9. Not known about the real ring
 
-- **Open: a sensor that holds SDA low.** Stock then gives nine clocks on SCL; the rescue does not, and the emulator has no model of the two lines to test it with.
-  The rescue still advertises and updates, but the charger stays as it is: after a power loss that means charging off, and the ring lives only as long as the cell.
+- A chip that holds SDA low, after a reset in the middle of a read: nine clocks on SCL free it, as stock gives them (NW13c, `bus_free` in `charger.c`; tested with the emulator's bus only).
+  One that never lets go: the rescue still advertises and updates, but the charger stays as it is.
 - Charger, pad, clock and ADC registers in `charger.c` are what stock writes in the emulator; the emulator accepts more than the chip does.
 - One word stored to flash before the OS runs (NW4). If it does not take, main never starts, and the rescue's window opens again and again.
 - What a cut erase really leaves in a sector: the tests take bytes that are old or erased, the selector's also zeros and noise.

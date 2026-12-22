@@ -52,7 +52,7 @@ def start(fw):
 def tool(name, *a): return subprocess.run([build.compiler().replace("gcc", name), *map(str, a)], capture_output=True, text=True, check=True).stdout
 def symbols():
     return {m[2]: int(m[1], 16) for m in re.finditer(r"^([0-9a-f]{8}) .* (\S+)$", tool("objdump", "-t", build.OUT / "main.elf"), re.M)}
-def quiet(e): return e.resets == 0 and not e.cut and not [t for t in e.trace if t["kind"] in ("fault", "heap", "reset")]
+def quiet(e): return e.resets == 0 and not e.i2c_cuts and not [t for t in e.trace if t["kind"] in ("fault", "heap", "reset")]
 
 
 # ---- the files
@@ -193,7 +193,7 @@ def test_a_lost_notification_is_read_again(start):
     e = start(30 * MINUTE, prepare=lambda e: setattr(e, "mtu", 23))
     e.ask("HELLO")
     e.link_rate = 20
-    def lose(): e.drop = 1
+    def lose(): e.lose = 1
     e.later(lose, 1000)
     d = e.read(0)
     assert d.lost and 0 < d.next < d.end
@@ -220,6 +220,51 @@ def test_a_dropped_link_and_a_stopped_read(start):
     e.go(1500)
     assert e.notified[n:] == [] and quiet(e)
     assert e.ask("LOG_READ", position=1 << 20, length=1)["status"] == "BAD_POSITION"
+
+
+@pytest.mark.parametrize("nth", [0, 1, 4, -1])
+def test_any_notification_of_a_download_may_get_lost(start, nth):
+    """The reply, the first data, one in the middle, the LOG_END: reading on from what came gives the same bytes."""
+    e = start(30 * MINUTE, prepare=lambda e: setattr(e, "mtu", 23))
+    e.ask("HELLO")
+    total = 2 + -(-len(e.read(0).data) // 15)
+    seen, real = [], e.phone_rx
+    def rx(acl):                                                 # MTU 23: a notification is one packet
+        if acl[8] == 0x1B:
+            if len(seen) == nth % total: e.lose = 1
+            seen.append(acl)
+        real(acl)
+    e.phone_rx = rx
+    d = e.read(0, ms=5000)
+    assert len(e.lost) == 1 and not d.complete
+    del e.phone_rx
+    d2 = e.read(d.next)
+    assert d2.complete and bytes(d.data + d2.data) == e.tape_bytes[:d2.end] and quiet(e)
+
+
+def test_the_supervision_timeout_in_a_download(start):
+    def prepare(e): e.mtu, e.phone_link = 23, (24, 0, 300)        # the phone hears nothing for 3 s: gone
+    e = start(30 * MINUTE, prepare=prepare)
+    e.ask("HELLO")
+    e.link_rate, e.link_stalls = 20, ((e.now + 1500, e.now + 9000),)
+    d = e.read(0, ms=6000)
+    assert not d.over and 0 < d.next < d.end and "reason 0x8" in [t["text"] for t in e.trace if t["kind"] == "ble_conn"][-1]
+    e.go(5000)
+    assert e.advertised == "Circa" and e.ask("HELLO")["boot"] == 1
+    d2 = e.read(d.next)
+    assert d2.complete and bytes(d.data + d2.data) == e.tape_bytes[:d2.end] and quiet(e)
+
+
+@pytest.mark.parametrize("length", [27, 251])
+def test_a_phone_that_changes_the_link_in_a_download(start, length):
+    def prepare(e): e.mtu, e.phone_len = 247, length              # 27: long packets go in pieces
+    e = start(30 * MINUTE, prepare=prepare)
+    e.ask("HELLO")
+    e.link_rate = 2
+    e.later(lambda: e.link_change(100, 3, 600), 500)
+    e.later(lambda: e.link_change(6, 0, 300), 6000)
+    d = e.read(0)
+    assert d.complete and whole(e, d) and not e.param_wishes and quiet(e)
 
 
 def sector(number, frames, boot=5, uptime=1000):
@@ -355,8 +400,10 @@ def test_stream(start):
         assert p[0]["count"] == 0 and all(proto.missing(a, b) == 0 for a, b in zip(p, p[1:]))
         assert low <= sum(len(m["items"]) for m in p) <= high
         assert all(b - a <= 500 for t in when.values() for a, b in zip(t, t[1:])) and abs(p[-1]["time"] - p[0]["time"] - 40 * p[-1]["count"]) <= 200
-    assert all(19000 < v < 21000 for m in got if m["packet"] == "LIGHT" for v in m["items"])
-    assert e.link_wishes == [(80, 100, 3, 600)]
+    light = [v / ringemu.LIGHT_DC - 1 for m in got if m["packet"] == "LIGHT" for v in m["items"]]      # LED 40: the model's level at rest and its pulse,
+    swing = abs(e.perfusion)                                                                         # a wave of -1.1 to 0.9
+    assert max(map(abs, light)) < 1.15 * swing and max(light) - min(light) > 1.8 * swing
+    assert e.param_wishes == [(80, 100, 3, 600)]
     n = len(e.notified)
     e.go(5000)
     assert e.notified[n:] == []
@@ -370,6 +417,22 @@ def test_stream(start):
     e.go(3000)
     assert proto.decode(e.notified[-1]) == {"packet": "STREAM_END", "reason": 2}
     assert e.ask("STREAM", mask=1, seconds=5)["status"] == "NOT_NOW" and quiet(e)
+
+
+@pytest.mark.parametrize("answer", [None, False, (24, 0, 500), (39, 4, 500)])
+def test_other_link_parameters_are_asked_for_once(start, answer):
+    """The phone agrees, refuses, or takes its own: nothing of the streams is lost, and it is not asked again."""
+    e = start(5000, still=False)
+    e.walk_hz, e.phone_params = 2, answer
+    e.ask("STREAM", mask=3, seconds=20)
+    n = len(e.notified)
+    e.go(23_000)
+    got = [m for m in map(proto.decode, e.notified[n:]) if m and "packet" in m]
+    for kind in ("LIGHT", "MOTION"):
+        p = [m for m in got if m["packet"] == kind]
+        assert sum(len(m["items"]) for m in p) >= 480 and all(proto.missing(a, b) == 0 for a, b in zip(p, p[1:]))
+    assert e.param_wishes == [(80, 100, 3, 600)] and got[-1]["packet"] == "STREAM_END" and quiet(e)
+    assert e.read(0).complete
 
 
 def test_idle_links_are_closed(start):
@@ -552,7 +615,7 @@ def test_economy(start):
 
 @pytest.mark.parametrize("dead", [(ACCEL,), (OPTIC,), (MP2662,), (ACCEL, OPTIC, MP2662)])
 def test_a_chip_that_does_not_answer(start, dead):
-    e = start(3000, prepare=lambda e: setattr(e, "dead", dead))
+    e = start(3000, prepare=lambda e: e.absent.update(dead))
     h = e.ask("HELLO")
     assert h["bits"] >> 2 == (OPTIC not in dead) + 2 * (ACCEL not in dead) and e.advertised is not None
     assert (e.ask("STATUS")["charger"] == 8) == (MP2662 in dead)
@@ -564,7 +627,7 @@ def test_a_chip_that_does_not_answer(start, dead):
 
 def test_a_chip_that_dies_and_comes_back(start):
     e = start(MINUTE)
-    e.dead = (ACCEL, OPTIC)
+    e.absent |= {ACCEL, OPTIC}
     e.still, e.walk_hz = False, 2
     e.go(10 * MINUTE)
     asleep = e.time_account()["dlps"]
@@ -572,7 +635,7 @@ def test_a_chip_that_dies_and_comes_back(start):
     assert e.time_account()["dlps"] - asleep > 0.99 * 10 * MINUTE * 1000
     assert e.ask("HELLO")["bits"] >> 2 == 0
     e.ble_disconnect()
-    e.dead = ()
+    e.absent.clear()
     e.go(HOUR)                                                    # looked for again once an hour
     assert e.ask("HELLO")["bits"] >> 2 == 3 and quiet(e)
     e.ble_disconnect()
@@ -582,10 +645,10 @@ def test_a_chip_that_dies_and_comes_back(start):
 def test_one_refused_transfer_does_not_turn_walking_into_sleep(start):
     e = start(MINUTE)
     e.set_time(); e.ble_disconnect(); e.go(1000)
-    e.nack = (ACCEL, 0x2E)                                        # in the middle of the change from watching to streaming
+    e.i2c_nack(ACCEL, reg=0x2E)                                       # in the middle of the change from watching to streaming
     e.walk_hz, e.still = 2, False
     e.go(10 * MINUTE)
-    assert e.nack is None
+    assert not e.i2c_faults
     e.still = True
     e.go(2 * MINUTE)
     assert sum(v for _, v in metrics(e.records)["biometric_steps"]) == pytest.approx(1200, rel=0.03) and quiet(e)
@@ -626,9 +689,9 @@ def test_a_short_glitch_of_the_bus_disables_nothing(start):
     e.ask("WORKOUT", on=1, type=0); e.ble_disconnect()            # both sensors at work
     e.go(MINUTE)
     for _ in range(3):
-        e.dead = (ACCEL, OPTIC, MP2662)
+        e.absent |= {ACCEL, OPTIC, MP2662}
         e.go(1000)
-        e.dead = ()
+        e.absent.clear()
         e.go(30_000)
     assert e.ask("HELLO")["bits"] >> 2 == 3 and e.ask("STATUS")["state"] == WORKOUT
     e.ble_disconnect()
@@ -641,9 +704,9 @@ def test_a_longer_glitch_costs_a_minute_and_the_light_goes_out(start):
     e.walk_hz = 2
     e.ask("WORKOUT", on=1, type=0); e.ble_disconnect()
     e.go(MINUTE)
-    e.dead = (ACCEL, OPTIC)
+    e.absent |= {ACCEL, OPTIC}
     e.go(6000)
-    e.dead = ()
+    e.absent.clear()
     assert e.ask("HELLO")["bits"] >> 2 == 0 and "vc30" in e.hw    # its light is on: nothing could be said to it
     off = []
     real = e.vc30_work
@@ -656,8 +719,8 @@ def test_a_light_that_does_not_hear_stop_is_told_again(start):
     e = start(500)
     assert e.until(lambda: "vc30" in e.hw, 5 * MINUTE)            # a window has begun
     e.go(30_000)
-    e.nack = (OPTIC, 0x7B)
-    assert e.until(lambda: e.nack is None, 2 * MINUTE)
+    e.i2c_nack(OPTIC, reg=0x7B)
+    assert e.until(lambda: not e.i2c_faults, 2 * MINUTE)
     e.go(5000)
     assert "vc30" not in e.hw and quiet(e)
 
@@ -668,23 +731,109 @@ def test_the_last_byte_to_the_charger_is_not_cut_off(start):
     regs = e.bus["I2C0"]["devs"][MP2662]
     regs[1] = 0x0C
     e.charging = True; e.raise_pin(CHARGER_PIN); e.go(3000)
-    assert regs[1] == 0xA4 and e.cut == [] and e.ask("STATUS")["charger"] == 3
+    assert regs[1] == 0xA4 and e.i2c_cuts == [] and e.ask("STATUS")["charger"] == 3
 
 
 @pytest.mark.parametrize("why", ["silent", "not charging"])
 def test_a_charger_that_was_not_set_up_is_tried_every_minute(start, why):
     def prepare(e):
         e.charging = True
-        if why == "silent": e.dead = (MP2662,)
+        if why == "silent": e.absent.add(MP2662)
     e = start(3000, prepare=prepare)
     regs = e.bus["I2C0"]["devs"].setdefault(MP2662, dict(enumerate(ringemu.MP2662_REGS)))
     assert why != "silent" or e.ask("STATUS")["charger"] == 8
     e.ble_disconnect()
     e.go(10_000)
     regs[1] |= 8                                                  # charging disabled, as after its own reset
-    e.dead = ()
+    e.absent.clear()
     e.go(2 * MINUTE + 5000)
     assert (regs[1], regs[2]) == (0xA4, 1) and e.ask("STATUS")["charger"] == 3 and quiet(e)
+
+
+def test_a_chip_that_holds_sda_is_clocked_free_before_the_chip_sleeps(start):
+    """The transfer that waited for the bus used to be left in the controller, for deep sleep to cut off."""
+    e = start(5000, still=False)
+    e.walk_hz = 2
+    e.ask("WORKOUT", on=1, type=0); e.ble_disconnect(); e.go(20_000)     # both sensors at work
+    for i in range(8):
+        e.sda_low = 9
+        e.go(5000 + 170 * i)
+        assert not e.sda_low
+    cuts = [t["text"] for t in e.trace if t["kind"] == "cut"]
+    assert len(cuts) == 8 and all("controller turned off" in c and "nothing on the wire" in c for c in cuts), cuts
+    e.go(MINUTE)
+    assert e.ask("HELLO")["bits"] >> 2 == 3 and e.ask("STATUS")["state"] == WORKOUT and len(e.i2c_cuts) == 8
+    ends = [r.fields["end"] for r in e.records if r.type == "OPTIC" and r.uptime > 10]
+    assert ends and set(ends) == {6} and e.resets == 0
+
+
+# ---- the pulse through the model of the optical chip
+def true_rmssd(e, a, b):
+    """Of the beats the model made between a and b seconds."""
+    d = [(y - x) / 1000 for x, y in zip(e.beats, e.beats[1:]) if a * 1e6 <= x and y <= b * 1e6]
+    return (sum((y - x) ** 2 for x, y in zip(d, d[1:])) / (len(d) - 1)) ** 0.5
+
+
+@pytest.mark.parametrize("bpm, rmssd", [(55, 0), (55, 40), (75, 0), (75, 40), (110, 0), (110, 15)])
+def test_pulse_and_rmssd_at_rest(start, monkeypatch, bpm, rmssd):
+    monkeypatch.setattr(ringemu, "PULSE_BPM", bpm)
+    e = start(1000, prepare=lambda e: setattr(e, "rmssd_ms", rmssd))
+    e.set_time(); e.ble_disconnect()
+    e.go(22 * MINUTE)
+    m = metrics(e.records)
+    found, hrv = m["biometric_hr_bpm"], m["biometric_hrv_rmssd"]
+    assert len(found) >= 3 and all(abs(v - bpm) < 2 for _, v in found), found
+    assert len(hrv) >= 2
+    for t, v in hrv:
+        end = next(r.uptime for r in e.records if r.type == "OPTIC" and r.uptime > t)
+        assert v == pytest.approx(true_rmssd(e, t, end), rel=0.2, abs=4), (t, v)      # MAIN.md section 3: 13 % too much at 55, 4 % at 75; 25 Hz alone makes 3 ms
+    assert quiet(e)
+
+
+@pytest.mark.parametrize("bpm, hz, artefact", [(55, 1.8, 0.2), (75, 2.0, 0.1)])
+def test_no_pulse_is_taken_from_a_walking_hand(start, monkeypatch, bpm, hz, artefact):
+    """Without a workout.  The light follows the hand 3 to 7 times as much as the pulse, and the steps would pass as clean beats."""
+    monkeypatch.setattr(ringemu, "PULSE_BPM", bpm)
+    e = start(1000, prepare=lambda e: vars(e).update(walk_hz=hz, artefact=artefact), still=False)
+    e.set_time(); e.ble_disconnect()
+    e.go(15 * MINUTE)
+    assert e.ask("COUNTERS", first=0)["c2"] == 0                  # no light for it either
+    e.ble_disconnect()
+    e.still = True
+    e.go(2 * MINUTE)                                              # it stops: the window that was due
+    for i in range(24):                                           # 40 s, 45 s still: some windows begin at rest and end in steps
+        e.still = bool(i % 2)
+        e.go(45_000 if i % 2 else 40_000)
+    m = metrics(e.records)
+    assert len(m["biometric_hr_bpm"]) >= 2 and all(abs(v - bpm) < 2 for _, v in m["biometric_hr_bpm"])
+    assert all(v < 5 for _, v in m.get("biometric_hrv_rmssd", [])) and all(abs(r.fields["bpm"] - bpm) < 4 for r in e.records if r.type == "OPTIC" and r.fields["valid"])
+    assert quiet(e)
+
+
+@pytest.mark.parametrize("dc, ambient, led", [(26000, 30000, (0x20, 0x3F)), (200_000, 0, (8, 0x10)), (6000, 0, (0x7F, 0x7F))])
+def test_the_led_follows_the_level(start, monkeypatch, dc, ambient, led):
+    """Much light from outside, a finger that sends the light back into saturation, a dark one."""
+    monkeypatch.setattr(ringemu, "LIGHT_DC", dc)
+    e = start(1000, prepare=lambda e: setattr(e, "ambient", ambient))
+    e.set_time(); e.ble_disconnect()
+    e.go(12 * MINUTE)
+    o = [r.fields for r in e.records if r.type == "OPTIC"]
+    assert len(o) == 2 and all(led[0] <= x["led"] <= led[1] and x["bpm"] == 75 for x in o) and o[1]["valid"] > 90 and o[1]["level"] <= 52000
+    assert quiet(e)
+
+
+@pytest.mark.parametrize("ambient", [0, 60_000])
+def test_off_the_finger_there_is_no_pulse_and_the_led_stays(start, ambient):
+    def prepare(e): e.on_finger, e.ambient = False, ambient
+    e = start(3 * MINUTE, prepare=prepare)
+    assert e.ask("STATUS")["state"] == OFF
+    e.ble_disconnect()
+    e.on_finger, e.ambient, e.still = True, 0, False
+    e.go(20_000)
+    e.still = True
+    e.go(4 * MINUTE)
+    o = [r.fields for r in e.records if r.type == "OPTIC"]
+    assert o[0]["valid"] == 0 and o[-1]["bpm"] == 75 and {x["led"] for x in o} == {0x40} and quiet(e)
 
 
 def test_nearly_flat(start):
@@ -771,7 +920,7 @@ def test_a_phone_in_a_loop_does_not_fill_the_tape(start):
 # ---- a day
 def test_a_day(start, monkeypatch):
     """24 h from 8:00: a desk with fidgeting, two walks, 45 minutes without the ring, an hour on the charger, a night of 8 h with a turn
-    every 25 minutes; the phone syncs every hour by day.  All of it through the backend.  About 12 minutes."""
+    every 25 minutes; the phone syncs every hour by day.  All of it through the backend.  About 20 minutes."""
     r = random.Random(1)
     rests = [(0, 0, 1000), (400, 0, 917), (0, 500, 866), (-300, 300, 906)]
     desk = [tuple(int(v + (r.gauss(0, 70) if i % 1125 < 450 else 0)) for v in rests[i // 1125]) for i in range(4500)]      # 18 s of every 45, then a new posture
@@ -825,6 +974,7 @@ def test_a_day(start, monkeypatch):
     day, night = at("biometric_hr_bpm", 8, 22.9), at("biometric_hr_bpm", 23.2, 30.9)
     # The ring finds a pulse in every window by day; the backend drops those near a step gap of this made-up fidgeting, although its rhythm is weak.
     found = [v for t, v in tape_metrics.pulse(records, []) if clock(8) <= (t - UTC0) * 1000 < clock(22.9)]
+    print(f"pulses: {len(found)} by day on the tape, {len(day)} after the backend, {len(night)} at night")
     assert len(found) > 65 and all(abs(v - 75) < 1.5 for v in found)
     assert len(day) > 20 and all(abs(v - 75) < 1.5 for v in day)
     assert len(night) > 80 and all(abs(v - 55) < 1.5 for v in night)

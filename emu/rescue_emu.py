@@ -29,10 +29,6 @@ class Emu(ringemu.Emu):
     @property
     def flash(self): return bytes(self.uc.mem_read(FLASH, SIZE))
 
-    def rom_refuses(self, a, image_id):
-        """The ROM keeps a code only for the ids 0x278D..0x279A (0x4C7A); ringemu.py would store one for any (for ringemu.py)."""
-        return super().rom_refuses(a, image_id) if 0x278D <= image_id < 0x279B else ringemu.REFUSED[0x14]
-
     # ---- every flash operation: ("erase", address, 0x1000) or ("write", address, data)
     def rom_flash_write_locked(self):
         self.ops.append(("write", self.arg(0) & ~ALIAS, bytes(self.uc.mem_read(self.arg(2), self.arg(1)))))
@@ -41,7 +37,7 @@ class Emu(ringemu.Emu):
     def rom_flash_auto_write_locked(self):
         self.ops.append(("write", self.arg(0) & ~ALIAS, struct.pack("<I", self.arg(1))))
         return super().rom_flash_auto_write_locked()
-    rom_flash_auto_write = rom_flash_auto_write_locked      # the selector's, before the OS
+    rom_flash_auto_write = rom_flash_auto_write_locked      # the selector's, before the OS: recorded too
 
     def rom_flash_erase_locked(self):
         assert self.arg(0) == 2, "only sector erases"
