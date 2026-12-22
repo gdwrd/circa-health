@@ -97,8 +97,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.Brush
@@ -496,8 +494,8 @@ private fun SetupCard(ring: Boolean, server: Boolean, you: Boolean, onOpen: (Str
     }
 }
 
-/** One My day line; [color] null = a quiet intake (rounded square), else a disc in that colour, as the My day tiles. [onTap] null = not tappable. */
-private class DayLine(val t: LocalTime, val title: String, val detail: String?, val icon: ImageVector, val color: Color?, val onTap: (() -> Unit)? = null)
+/** One My day line; [measured] = the ring or phone saw it, not something logged. [onTap] null = not tappable. */
+private class DayRow(val t: LocalTime, val title: String, val detail: String?, val icon: ImageVector, val measured: Boolean = false, val onTap: (() -> Unit)? = null)
 
 /**
  * Fix one tap: [label] and the time as the title, then "Change time" (the cancel value [cancel] at [tsMs], [value] at the picked time the same day,
@@ -575,22 +573,22 @@ private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, ta
         when {
             e.metric.startsWith("mark_") -> {
                 val label = things.getOrNull(e.metric.removePrefix("mark_").toInt() - 1)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                DayLine(t, label, null, Icons.Rounded.Flag, c.tint, fixTap(label, e.metric, e.ts, 1.0, 2.0))
+                DayRow(t, label, null, Icons.Rounded.Flag, onTap = fixTap(label, e.metric, e.ts, 1.0, 2.0))
             }
             e.v != null -> {
                 val label = (if (e.metric == "mood_energy") "Energy " else "Mood ") + e.v
-                DayLine(t, label, null, Icons.Rounded.LinearScale, if (e.metric == "mood_energy") c.energy else c.mood, fixTap(label, e.metric, e.ts, e.v.toDouble(), 9.0))
+                DayRow(t, label, null, Icons.Rounded.LinearScale, onTap = fixTap(label, e.metric, e.ts, e.v.toDouble(), 9.0))
             }
-            e.metric == "dose" -> DayLine(
-                t, "Dose", now?.get("dose_end").str()?.takeIf { t.format(DateTimeFormatter.ofPattern("HH:mm")) == now?.get("dose").str() }?.let { "Active until about ${clock(it)}" },
-                Icons.Rounded.Medication, null, onFix,
+            e.metric == "dose" -> DayRow(
+                t, "Dose", now?.get("dose_end").str()?.takeIf { t.format(DateTimeFormatter.ofPattern("HH:mm")) == now?.get("dose").str() }?.let { "Active until c. ${clock(it)}" },
+                Icons.Rounded.Medication, onTap = onFix,
             )
-            else -> DayLine(t, intakeLabel(k), null, feel[k]?.first ?: had[k] ?: Icons.Rounded.HorizontalRule, feel[k]?.second, fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
+            else -> DayRow(t, intakeLabel(k), null, feel[k]?.first ?: had[k] ?: Icons.Rounded.HorizontalRule, onTap = fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
         }
     } +
         (d["workouts"] as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { w ->
             val s = w["start"].num() ?: return@mapNotNull null
-            DayLine(Instant.ofEpochSecond(s.toLong()).atZone(zone).toLocalTime(), w["kind"].str().orEmpty().replaceFirstChar { it.uppercase() }, w["minutes"].num()?.roundToInt()?.let { duration(it) }, Icons.Rounded.FitnessCenter, c.activity)
+            DayRow(Instant.ofEpochSecond(s.toLong()).atZone(zone).toLocalTime(), w["kind"].str().orEmpty().replaceFirstChar { it.uppercase() }, w["minutes"].num()?.roundToInt()?.let { duration(it) }, Icons.Rounded.FitnessCenter, measured = true)
         }
     ).sortedBy { it.t }
     val facts = today.filter { it.kind != "medication" && it.kind != "breathe" && it.note != "auto" }
@@ -613,39 +611,8 @@ private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, ta
                     Text("Nothing yet today.", style = AppType.body)
                     Text("Tap Fill in and it shows up here.", style = AppType.footnote, color = c.secondaryLabel)
                 }
-                // Timeline: time | node on a rail | what. No spacing between rows, so the rail runs unbroken.
                 if (lines.isNotEmpty()) Column {
-                    lines.forEachIndexed { i, l ->
-                        Row(
-                            Modifier.fillMaxWidth().height(IntrinsicSize.Min)
-                                .then(if (l.onTap != null) Modifier.clip(AppShape.small).clickable(role = Role.Button, onClick = l.onTap) else Modifier)
-                                .semantics(mergeDescendants = true) {},
-                            horizontalArrangement = Arrangement.spacedBy(AppSpace.m),
-                        ) {
-                            Text(
-                                clock(l.t), style = AppType.footnote.copy(fontFeatureSettings = "tnum"), color = c.secondaryLabel,
-                                textAlign = TextAlign.End, // "12:10 AM" needs more than "12:10"; 18 sp line centred on the 28 dp node
-                                modifier = Modifier.width(if (clock(0.0).length > 5) 68.dp else 48.dp).padding(top = 5.dp),
-                            )
-                            Box(
-                                Modifier.width(28.dp).fillMaxHeight().drawBehind {
-                                    // rail segment from under this node to the next one, with breathing room at both ends
-                                    if (i < lines.lastIndex) drawLine(c.separator, Offset(size.width / 2, 32.dp.toPx()), Offset(size.width / 2, size.height - 4.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
-                                },
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
-                                Box(
-                                    Modifier.size(28.dp).background((l.color ?: c.secondaryLabel).copy(alpha = 0.14f), if (l.color != null) CircleShape else AppShape.small),
-                                    contentAlignment = Alignment.Center,
-                                ) { Icon(l.icon, null, tint = l.color ?: c.label, modifier = Modifier.size(16.dp)) }
-                            }
-                            Column(Modifier.weight(1f).padding(top = 3.dp, bottom = if (i < lines.lastIndex) AppSpace.l else 0.dp)) {
-                                Text(l.title, style = AppType.headline)
-                                l.detail?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel) }
-                            }
-                            if (l.onTap != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel, modifier = Modifier.padding(top = 4.dp).size(20.dp))
-                        }
-                    }
+                    lines.forEach { l -> EntryRow(l.icon, l.title, l.detail, clock(l.t), l.measured, l.onTap) }
                 }
                 if (facts.isNotEmpty()) {
                     if (lines.isNotEmpty()) Hairline()

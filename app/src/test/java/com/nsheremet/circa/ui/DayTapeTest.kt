@@ -67,11 +67,26 @@ class DayTapeTest {
         assertEquals(false, inLens(689f, 705f, true))
     }
 
-    @Test fun miniTapeStart() {
-        assertEquals(7, miniStart(430, 480, 900)) // woke 07:10
-        assertEquals(5, miniStart(430, 330, 900)) // first entry 05:30
-        assertEquals(6, miniStart(null, null, 900))
-        assertEquals(0, miniStart(null, null, 200)) // 03:20, before 06:00
+    @Test fun closeNotchesStandApartInOrder() {
+        assertEquals(listOf(100f, 104f, 108f), notchXs(listOf(100f, 100.2f, 100.4f), 4f, 288f)) // a minute apart
+        val hour = notchXs(List(20) { 276f + it * 0.6f }, 4f, 288f) // twenty in the last hour: pushed back, never past the end
+        assertEquals(288f, hour.last())
+        hour.zipWithNext().forEach { (a, b) -> assertEquals(4f, b - a, 0.01f) }
+        assertEquals(listOf(0f, 5f, 10f), notchXs(listOf(9f, 9f, 9f), 8f, 10f)) // no room for the step: it shrinks
+        assertEquals(emptyList<Float>(), notchXs(emptyList(), 4f, 288f))
+    }
+
+    @Test fun labelsOfNeighboursTakeTheirOwnLevel() {
+        assertEquals(listOf(2, 1, 0, 0), labelLevels(listOf(0f, 4f, 50f, 200f), List(4) { 60f }, 5))
+        assertEquals(listOf(null, 1, 0), labelLevels(listOf(0f, 4f, 8f), List(3) { 60f }, 2))
+    }
+
+    @Test fun ringOffIsAHoleWhileAwake() {
+        val hr = (0L..36_000L step 300).filter { it !in 3_601..7_199 && it !in 20_001..23_999 }
+        assertEquals(listOf(19_800L to 24_000L), ringOff(hr, listOf(0L to 10_000L), 0, 36_300))
+        assertEquals(listOf(5_000L to 7_200L), ringOff(hr.filter { it < 15_000 }, listOf(0L to 5_000L), 0, 14_700))
+        assertEquals(listOf(36_000L to 40_000L), ringOff(hr.filter { it > 25_000 }, listOf(0L to 27_000L), 0, 40_000))
+        assertEquals(emptyList<Pair<Long, Long>>(), ringOff(emptyList(), emptyList(), 0, 36_000)) // nothing read is not "ring off"
     }
 
     @Test fun partButtons() {
@@ -101,7 +116,7 @@ class DayFillTest {
     private fun body(date: LocalDate, until: Int): DayBody {
         val mid = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
         val hr = (0 until until step 5).map { m -> mid + m * 60L to if (m < 430) 54 + 2 * sin(m / 23.0) else 70 + 6 * sin(m / 41.0) + if (m in 1090..1135) 50.0 else 0.0 }
-        return DayBody(listOf(mid to mid + 430 * 60L), mid + 430 * 60L, hr, listOf(mid + 880 * 60L to mid + 975 * 60L), listOf(Triple(mid + 520 * 60L, mid + 545 * 60L, "Walk")))
+        return DayBody(listOf(mid to mid + 430 * 60L), mid + 430 * 60L, hr, listOf(Triple(mid + 520 * 60L, mid + 545 * 60L, "Walk")))
     }
 
     private fun show(dark: Boolean = false, content: @Composable () -> Unit): View {
