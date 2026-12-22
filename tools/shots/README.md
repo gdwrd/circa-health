@@ -5,7 +5,7 @@ the root of the checkout.
 
 ```bash
 # 1. The emulator (leave it running)
-"$LOCALAPPDATA/Android/Sdk/emulator/emulator.exe" -avd Pixel_9a -no-snapshot-save >/dev/null 2>&1 &
+"$LOCALAPPDATA/Android/Sdk/emulator/emulator.exe" -avd Pixel_9a -no-window -no-snapshot-save >/dev/null 2>&1 &
 
 # 2. The build to look at
 ./gradlew.bat :app:assembleDebug
@@ -92,7 +92,7 @@ Home-screen widgets and system dialogs are not in the kit.
 ## Windows traps
 
 - An agent's background shell has a time limit and takes the emulator down with it. Start it detached instead:
-  `powershell.exe -NoProfile -Command 'Start-Process "$env:LOCALAPPDATA\Android\Sdk\emulator\emulator.exe" -ArgumentList "-avd","Pixel_9a","-no-snapshot-save"'`
+  `powershell.exe -NoProfile -Command 'Start-Process "$env:LOCALAPPDATA\Android\Sdk\emulator\emulator.exe" -ArgumentList "-avd","Pixel_9a","-no-window","-no-snapshot-save"'`
 - Git Bash rewrites arguments such as `/sdcard/...` into Windows paths. For adb commands by hand that name one, put
   `MSYS_NO_PATHCONV=1` in front. The two scripts are not affected.
 - `adb shell screencap -p > file` can damage the picture; use `adb exec-out screencap -p > file`.
