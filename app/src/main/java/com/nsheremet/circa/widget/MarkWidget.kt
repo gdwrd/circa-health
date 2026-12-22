@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.GlanceTheme
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
@@ -21,7 +22,6 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
-import androidx.glance.color.ColorProvider
 import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -38,10 +38,8 @@ import androidx.glance.text.TextStyle
 import com.nsheremet.circa.MainActivity
 import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.mark
-import com.nsheremet.circa.ui.AppTheme
 import java.util.Date
 import java.util.TimeZone
-import androidx.glance.unit.ColorProvider as Solid
 
 private val MARKED = longPreferencesKey("marked") // Glance state of this widget, not Prefs
 private val NAMES = stringPreferencesKey("names") // only the redraw trigger; the content reads Prefs
@@ -53,28 +51,27 @@ private const val HOUR_MS = 60 * 60 * 1000L
  */
 class MarkWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        provideContent {
-            // Colours as RingWidget: Theme.kt's light palette, night reuses its card and brandTile.
-            val c = AppTheme.colors
-            val small = TextStyle(color = Solid(c.secondaryLabel), fontSize = 12.sp, textAlign = TextAlign.Center)
+        provideContent { WidgetTheme {
+            val c = GlanceTheme.colors
+            val small = TextStyle(color = c.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center)
             val name = context.markNames.firstOrNull { it.isNotEmpty() }
             val ms = currentState(MARKED) ?: 0L
             val now = System.currentTimeMillis()
             val off = TimeZone.getDefault().getOffset(now)
             Column(
-                GlanceModifier.fillMaxSize().appWidgetBackground().cornerRadius(16.dp)
-                    .background(ColorProvider(day = c.card, night = c.brandTile))
+                GlanceModifier.fillMaxSize().appWidgetBackground().cornerRadius(28.dp)
+                    .background(c.widgetBackground)
                     .padding(8.dp).clickable(if (name == null) actionStartActivity<MainActivity>() else actionRunCallback<MarkAction>()),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (name == null) Text("Name a thing to mark", style = small)
                 else {
-                    // The clock line's dot.
-                    Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(c.tint)) {}
+                    // The notch: something you say, as on the day line.
+                    Box(GlanceModifier.size(2.dp, 12.dp).cornerRadius(1.dp).background(c.onSurface)) {}
                     Spacer(GlanceModifier.height(4.dp))
                     Text(
                         name, maxLines = 2,
-                        style = TextStyle(color = ColorProvider(day = c.label, night = c.card), fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center),
+                        style = TextStyle(color = c.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center),
                     )
                     Text(
                         if ((ms + off) / HOUR_MS == (now + off) / HOUR_MS) "Marked " + DateFormat.getTimeFormat(context).format(Date(ms)) else "Tap to mark",
@@ -82,7 +79,7 @@ class MarkWidget : GlanceAppWidget() {
                     )
                 }
             }
-        }
+        } }
     }
 
     /** After the names changed. A live Glance session only recomposes when its state changes, so the names go in it too. */
