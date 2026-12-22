@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -423,7 +424,7 @@ fun ScoreRing(
             if (v > 0f) rotate(-90f) {
                 val sweep = 360f * v
                 if (size.minDimension >= 120.dp.toPx()) drawIntoCanvas { canvas ->
-                    val glow = Paint().asFrameworkPaint().apply {
+                    val glow = Paint().nativePaint.apply {
                         isAntiAlias = true
                         style = android.graphics.Paint.Style.STROKE
                         strokeWidth = w

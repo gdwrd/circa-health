@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -319,7 +320,7 @@ private fun Orb(scale: Float, fade: Float = 1f, box: Dp = 260.dp, content: @Comp
                 drawCircle(c.breathe.copy(alpha = 0.3f * (1 - f)), r * (1.04f + 0.2f * f), style = Stroke(1.5.dp.toPx()))
             }
             drawIntoCanvas {
-                val glow = Paint().asFrameworkPaint().apply {
+                val glow = Paint().nativePaint.apply {
                     isAntiAlias = true
                     color = c.breathe.copy(alpha = c.glow).toArgb()
                     maskFilter = BlurMaskFilter(r * 0.3f, BlurMaskFilter.Blur.NORMAL)

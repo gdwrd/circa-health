@@ -1438,10 +1438,10 @@ internal fun TimePickDialog(initial: String, onDismiss: () -> Unit, onTurnOff: (
             TimePicker(
                 state,
                 colors = TimePickerDefaults.colors(
-                    clockDialColor = faint, clockDialSelectedContentColor = knob, clockDialUnselectedContentColor = c.label,
+                    clockDialColor = faint, clockDialSelectedContentColor = knob, clockDialContentColor = c.label,
                     selectorColor = c.tint, containerColor = c.card,
-                    timeSelectorSelectedContainerColor = c.tint.copy(alpha = 0.16f), timeSelectorUnselectedContainerColor = faint,
-                    timeSelectorSelectedContentColor = c.tint, timeSelectorUnselectedContentColor = c.label,
+                    timeSelectorSelectedContainerColor = c.tint.copy(alpha = 0.16f), timeSelectorContainerColor = faint,
+                    timeSelectorSelectedContentColor = c.tint, timeSelectorContentColor = c.label,
                 ),
             )
         },
