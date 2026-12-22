@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -218,8 +219,11 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
                             d["off_gap"].obj()?.let { g -> Text("Ring was off ${span(g["start"].num() ?: 0.0, g["end"].num() ?: 0.0)}", style = AppType.footnote, color = c.secondaryLabel) }
                             if (napMin > 0) Text("+${napMin.roundToInt()} min nap", style = AppType.subhead, color = c.sleep)
                         }
-                        ScoreRing((score ?: 0.0).toFloat() / 100f, c.sleep, Modifier.size(64.dp), stroke = 7.dp) {
-                            Text(score?.roundToInt()?.toString() ?: "—", style = AppType.headline)
+                        ScoreRing(
+                            (score ?: 0.0).toFloat() / 100f, Modifier.size(64.dp), if (score == null) RingState.EMPTY else RingState.SOLID,
+                            label = "Sleep score, ${spokenScore(score?.roundToInt())}",
+                        ) {
+                            Text(score?.let { circa("${it.roundToInt()}") } ?: AnnotatedString("—"), style = AppType.headline)
                         }
                     }
                     naps.forEach { n ->

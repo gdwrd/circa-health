@@ -386,7 +386,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                         .clickable(role = Role.Button) { open("Ring") }.padding(AppSpace.l),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ScoreRing(if (battery < 0) 0f else battery / 100f, tone, Modifier.size(76.dp), stroke = 8.dp, animate = !reduce) {
+                    ScoreRing(battery / 100f, Modifier.size(76.dp), if (battery < 0) RingState.EMPTY else RingState.SOLID) {
                         Text(if (battery < 0) "—" else "$battery%", style = AppType.headline.copy(fontFamily = AppType.title.fontFamily, fontWeight = FontWeight.ExtraBold))
                     }
                     Column(Modifier.weight(1f).padding(start = AppSpace.l)) {

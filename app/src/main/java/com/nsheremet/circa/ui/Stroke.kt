@@ -1,100 +1,161 @@
 package com.nsheremet.circa.ui
 
-import android.graphics.BlurMaskFilter
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseOut
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.nativePaint
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
+import androidx.compose.ui.unit.em
+import kotlin.math.cos
+import kotlin.math.sin
 
-/** Activity-style ring: faint track, sweep-gradient arc (light end at the head) that springs to [progress] (0..1), or starts there when ![animate]; blurred glow when >= 120 dp. [alpha] fades the whole ring (0.6 = low confidence). [mark] (0..1) puts a hollow dot on the track. */
+/** What the open ring shows. [gap] is the free space between the stroke and the dot, in stroke widths: the less sure, the wider. */
+enum class RingState(val gap: Float) {
+    SOLID(0.5f), FAIR(1.3f), ROUGH(2.4f),
+    /** The baseline is still filling: the gap narrows to that of [ROUGH] over 14 nights. */
+    LEARNING(4.6f),
+    /** The progress of something, not a value: a stroke without a gap or a dot. */
+    PROGRESS(0f),
+    /** The hairline alone. */
+    EMPTY(0f),
+    /** The hairline, its opening travelling round once. */
+    LOADING(0f),
+}
+
+/** The backend's confidence word as a ring state; null when it sent none. */
+fun ringState(confidence: String?): RingState? = when (confidence) {
+    "low" -> RingState.ROUGH
+    "medium" -> RingState.FAIR
+    "high" -> RingState.SOLID
+    else -> null
+}
+
+/** The ring track in degrees, anticlockwise from 1 o'clock; the other 60 never fill. */
+internal const val RING_SPAN = 300f
+
+/** Radius of the dot in stroke widths. */
+internal const val RING_DOT = 0.58f
+
+/** Where the stroke ends and where the dot sits, in degrees along the track (the stroke starts at 0). */
+internal data class RingArc(val end: Float, val dot: Float)
+
+/** Geometry of the ring for [progress] 0..1; [radius] is that of the track in stroke widths. */
+internal fun ringArc(progress: Float, state: RingState, nights: Int, radius: Float): RingArc {
+    val dot = progress.coerceIn(0f, 1f) * RING_SPAN
+    if (state == RingState.PROGRESS) return RingArc(dot, dot)
+    val gap = state.gap - if (state == RingState.LEARNING) 2.2f * nights.coerceIn(0, 14) / 14 else 0f
+    // Half a stroke width more for the round cap.
+    val back = Math.toDegrees(((RING_DOT + gap + 0.5f) / radius).toDouble()).toFloat()
+    return RingArc((dot - back).coerceAtLeast(0f), dot)
+}
+
+/**
+ * The open stroke bent round (DESIGN.md, "1. The open stroke"): a hairline track, a stroke up to [progress] (0..1), a gap as wide as the app
+ * is unsure, and a dot at the value. A new value settles once, the dot last; a revisit, reduce motion and ![animate] show the final state.
+ * [nights] counts for [RingState.LEARNING] only. [mark] (0..1) puts a hollow dot on the track. [label] replaces the content for TalkBack.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ScoreRing(
     progress: Float,
-    color: Color,
     modifier: Modifier = Modifier.size(96.dp),
-    stroke: Dp = 12.dp,
+    state: RingState = RingState.SOLID,
+    nights: Int = 0,
     animate: Boolean = true,
-    alpha: Float = 1f,
     mark: Float? = null,
+    label: String? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
-    val p = remember { Animatable(if (animate) 0f else progress.coerceIn(0f, 1f)) }
-    LaunchedEffect(progress) {
-        p.animateTo(progress.coerceIn(0f, 1f), spring(Spring.DampingRatioLowBouncy, Spring.StiffnessVeryLow))
+    val loading = state == RingState.LOADING
+    var shown by rememberSaveable { mutableStateOf<Float?>(null) } // the last value that settled
+    val from = if (!animate || LocalReduceMotion.current || (!loading && shown == progress)) 1f else 0f
+    val stroke = remember(progress, loading) { Animatable(from) }
+    val dot = remember(progress, loading) { Animatable(from) }
+    val slow = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
+    val fast = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(progress, loading) {
+        if (loading) stroke.animateTo(1f, tween(2200))
+        else {
+            shown = progress
+            stroke.animateTo(1f, slow)
+            dot.animateTo(1f, fast)
+        }
     }
-    val colors = AppTheme.colors
-    val light = colors.light(color)
-    Box(modifier, contentAlignment = Alignment.Center) {
+    val scheme = MaterialTheme.colorScheme
+    val hole = AppTheme.colors.card
+    Box(if (label == null) modifier else modifier.clearAndSetSemantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val w = stroke.toPx()
-            val topLeft = Offset(w / 2, w / 2)
-            val arc = Size(size.width - w, size.height - w)
-            drawArc(color.copy(alpha = 0.12f * alpha), 0f, 360f, false, topLeft, arc, style = Stroke(w))
-            val v = p.value
-            if (v > 0f) rotate(-90f) {
-                val sweep = 360f * v
-                if (size.minDimension >= 120.dp.toPx()) drawIntoCanvas { canvas ->
-                    val glow = Paint().nativePaint.apply {
-                        isAntiAlias = true
-                        style = android.graphics.Paint.Style.STROKE
-                        strokeWidth = w
-                        strokeCap = android.graphics.Paint.Cap.ROUND
-                        this.color = color.copy(alpha = colors.glow * alpha).toArgb()
-                        maskFilter = BlurMaskFilter(w * 1.2f, BlurMaskFilter.Blur.NORMAL)
-                    }
-                    canvas.nativeCanvas.drawArc(topLeft.x, topLeft.y, topLeft.x + arc.width, topLeft.y + arc.height, 0f, sweep, false, glow)
-                }
-                // Gradient returns to the base colour after the head so the start cap does not pick up the light end;
-                // a full ring peaks halfway and ends on the base colour so 12 o'clock has no seam.
-                val stops = if (v < 0.999f) arrayOf(0f to color, v to light, 1f to color) else arrayOf(0f to color, 0.5f to light, 1f to color)
-                drawArc(Brush.sweepGradient(*stops, center = center), 0f, sweep, false, topLeft, arc, alpha = alpha, style = Stroke(w, cap = StrokeCap.Round))
+            val s = size.minDimension
+            val w = maxOf(3.dp.toPx(), s * 0.09f)
+            val hair = if (s < 40.dp.toPx()) 1.5.dp.toPx() else 2.dp.toPx()
+            val r = s / 2 - w * RING_DOT - 1.dp.toPx()
+            // Degrees along the track; 1 o'clock is Compose's -60, and anticlockwise is negative.
+            fun arc(color: Color, a: Float, b: Float, width: Float) {
+                if (b - a > 0.5f) drawArc(color, -60f - a, a - b, false, center - Offset(r, r), Size(2 * r, 2 * r), style = Stroke(width, cap = StrokeCap.Round))
             }
-            // Hollow dot on the track at [mark] (Guess first): a card-coloured hole, so it reads on the arc and on the bare track.
-            if (mark != null) rotate(360f * mark.coerceIn(0f, 1f)) {
-                val o = Offset(center.x, w / 2)
-                drawCircle(colors.card, w * 0.36f, o)
-                drawCircle(color, w * 0.29f, o, style = Stroke(w * 0.14f))
+            fun at(a: Float): Offset = Math.toRadians(-60.0 - a).let { center + Offset(cos(it).toFloat(), sin(it).toFloat()) * r }
+
+            if (loading || state == RingState.EMPTY) {
+                val turn = if (loading) 360f * stroke.value else 0f
+                arc(scheme.outline, turn, turn + RING_SPAN, hair)
+            } else {
+                val g = ringArc(progress, state, nights, r / w)
+                val head = if (state == RingState.PROGRESS) 0.5f else RING_DOT
+                val clear = Math.toDegrees(((w * head + 4.dp.toPx()) / r).toDouble()).toFloat()
+                arc(scheme.outlineVariant, if (state == RingState.PROGRESS && g.end == 0f) 0f else g.dot + clear, RING_SPAN, hair)
+                // The spring may overshoot; the stroke may not run into the gap.
+                arc(scheme.primary, 0f, g.end * stroke.value.coerceIn(0f, 1f), w)
+                if (state != RingState.PROGRESS) drawCircle(scheme.primary, w * RING_DOT * dot.value.coerceAtLeast(0f), at(g.dot))
+            }
+            // Your guess (Guess first): a card-coloured hole, so it reads on the stroke, on the dot and on the bare track.
+            if (mark != null) {
+                val o = at(mark.coerceIn(0f, 1f) * RING_SPAN)
+                drawCircle(hole, w * 0.44f, o)
+                drawCircle(scheme.primary, w * 0.29f, o, style = Stroke(w * 0.14f))
             }
         }
         content()
     }
 }
 
-/** Integer that counts up from 0 to [value] in 600 ms (ease-out); starts there under reduce-motion or when ![animate]. */
+/** An estimate as the app writes it: a small quiet "c." before the figure. A measured, counted or entered value is written bare. */
 @Composable
-fun CountUp(value: Int, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified, animate: Boolean = true) {
-    val reduce = LocalReduceMotion.current
-    val n = remember { Animatable(if (reduce || !animate) value.toFloat() else 0f) }
-    LaunchedEffect(value) {
-        if (reduce) n.snapTo(value.toFloat()) else n.animateTo(value.toFloat(), tween(600, easing = EaseOut))
+fun circa(figure: String): AnnotatedString {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = quiet, fontSize = 0.5.em)) { append("c. ") }
+        append(figure)
     }
-    Text(n.value.roundToInt().toString(), modifier, color = color, style = style)
 }
+
+/** A score for TalkBack: "about 78 of 100, fair confidence"; the confidence only when the backend sent one. */
+fun spokenScore(score: Int?, confidence: RingState? = null): String =
+    if (score == null) "no score" else "about $score of 100" + when (confidence) {
+        RingState.SOLID, RingState.FAIR, RingState.ROUGH -> ", ${confidence.name.lowercase()} confidence"
+        else -> ""
+    }

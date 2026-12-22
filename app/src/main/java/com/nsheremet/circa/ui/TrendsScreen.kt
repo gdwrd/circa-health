@@ -256,7 +256,7 @@ private fun WeekCard(w: JsonObject) {
                 days.forEach { d ->
                     val r = d["readiness"].num()
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        ScoreRing(((r ?: 0.0) / 100).toFloat(), c.readiness, Modifier.size(28.dp), stroke = 3.dp) {
+                        ScoreRing(((r ?: 0.0) / 100).toFloat(), Modifier.size(28.dp), if (r == null) RingState.EMPTY else RingState.SOLID, label = "Readiness, ${spokenScore(r?.roundToInt())}") {
                             Text(
                                 r?.roundToInt()?.toString() ?: "–", style = AppType.tab.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (r == null) c.secondaryLabel else c.label,

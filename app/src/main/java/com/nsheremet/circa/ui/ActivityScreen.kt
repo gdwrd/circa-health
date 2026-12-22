@@ -160,8 +160,9 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
                         Text("${(total / goal * 100).roundToInt()}% of your ${"%,d".format(goal)} goal", style = AppType.subhead, color = c.secondaryLabel)
                     }
                     day?.get("activity").obj()?.get("score").num()?.let { s ->
-                        ScoreRing(s.toFloat() / 100f, c.activity, Modifier.size(64.dp), stroke = 7.dp) {
-                            Text(s.roundToInt().toString(), style = AppType.headline)
+                        val sure = ringState(day?.get("confidence").obj()?.get("activity").str())
+                        ScoreRing(s.toFloat() / 100f, Modifier.size(64.dp), sure ?: RingState.SOLID, label = "Activity score, ${spokenScore(s.roundToInt(), sure)}") {
+                            Text(circa(s.roundToInt().toString()), style = AppType.headline)
                         }
                     }
                 }
@@ -422,7 +423,7 @@ private fun CardioLoad(cd: JsonObject, today: Boolean) {
             }
             if (below) Text("Below your zones ${if (today) "today" else "that day"}", style = AppType.headline)
             else Row(verticalAlignment = Alignment.Bottom) {
-                if (load != null) CountUp(load.roundToInt(), AppType.title) else Text("—", style = AppType.title)
+                if (load != null) Text("${load.roundToInt()}", style = AppType.title) else Text("—", style = AppType.title)
                 if (lo != null && hi != null) Text(" of ${lo.roundToInt()}–${hi.roundToInt()}", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(bottom = 3.dp))
             }
             if (status == "learning") Text("Learning your usual load · ${cd["days"].num()?.roundToInt() ?: 0}/5 days", style = AppType.subhead, color = c.secondaryLabel)

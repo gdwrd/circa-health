@@ -333,7 +333,7 @@ private fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Uni
                 val d = e?.get("delta").num()
                 val strong = e?.get("strong").str() == "true"
                 if (e != null && d != null) {
-                    // "−20 min" → sign, counted-up number, unit.
+                    // "−20 min" → sign, number, unit.
                     val s = metricDelta(metric, d, e["pct"].num())
                     val sign = s.takeWhile { !it.isDigit() }
                     val n = s.drop(sign.length).takeWhile { it.isDigit() }
@@ -341,7 +341,7 @@ private fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Uni
                     val style = if (strong) AppType.display else AppType.title
                     Row {
                         Text(sign, style = style, color = col, modifier = Modifier.alignByBaseline())
-                        CountUp(n.toIntOrNull() ?: 0, style, Modifier.alignByBaseline(), color = col)
+                        Text("${n.toIntOrNull() ?: 0}", Modifier.alignByBaseline(), color = col, style = style)
                         Text(s.drop(sign.length + n.length), style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                     }
                     sentence(kind, e)?.let { Text(it, style = AppType.subhead) }

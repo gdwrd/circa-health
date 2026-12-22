@@ -343,7 +343,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
             val r = d["readiness"].obj()
             val score = r?.get("score").num()?.roundToInt()
             val mood = when { score == null -> c.moodFair.copy(alpha = 0f); score >= 80 -> c.moodGood; score >= 60 -> c.moodFair; else -> c.moodLow }
-            val low = d["confidence"].obj()?.get("readiness").str() == "low"
+            val sure = ringState(d["confidence"].obj()?.get("readiness").str())
             InsetCard {
                 Column(
                     Modifier.fillMaxWidth().background(Brush.radialGradient(listOf(mood, mood.copy(alpha = 0f))))
@@ -352,12 +352,17 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
                 ) {
                     // Calm mode: the word until the card is tapped open, then the number with its details.
                     val words = calm && open != "readiness"
-                    if (words) CalmArc(calmWord("readiness", score), if (low) 0.6f else 1f)
+                    if (words) CalmArc(calmWord("readiness", score), if (sure == RingState.ROUGH) 0.6f else 1f)
                     // The ring's own spring is the reveal after a guess; your dot marks what you said.
-                    else ScoreRing((score ?: 0) / 100f, c.readiness, Modifier.size(220.dp), stroke = 20.dp, animate = !LocalReduceMotion.current, alpha = if (low) 0.6f else 1f, mark = said?.let { it / 100f }) {
+                    else ScoreRing(
+                        (score ?: 0) / 100f, Modifier.size(220.dp), if (score == null) RingState.EMPTY else if (n < 14) RingState.LEARNING else sure ?: RingState.SOLID,
+                        nights = n, animate = !calm, mark = said?.let { it / 100f },
+                        label = "Readiness, ${spokenScore(score, sure)}" + if (n < 14) ", learning your normal, $n of 14 nights" else "",
+                    ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (score != null) Row { if (low) Text("~", style = AppType.display); CountUp(score, AppType.display) } else Text("—", style = AppType.display)
+                            if (score != null) Text(circa("$score"), style = AppType.display) else Text("—", style = AppType.display)
                             Text("Readiness", style = AppType.subhead, color = c.secondaryLabel)
+                            if (n < 14) Text("$n of 14 nights", style = AppType.footnote, color = c.secondaryLabel)
                         }
                     }
                     // One verdict: the day's report replaces the coach line; the two never show together.
@@ -679,14 +684,18 @@ private fun SmallRingsContent(d: JsonObject, open: String?, onOpen: (String?) ->
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val meta = mapOf("sleep" to ("Sleep" to c.sleep), "activity" to ("Activity" to c.activity))
-    @Composable fun ring(key: String, size: Int, stroke: Int, number: TextStyle) {
+    @Composable fun ring(key: String, size: Int, number: TextStyle) {
         val score = d[key].obj()?.get("score").num()?.roundToInt()
-        val low = d["confidence"].obj()?.get(key).str() == "low"
+        val sure = ringState(d["confidence"].obj()?.get(key).str())
         // Only while the expand runs: a lazy-list prefetch measures this item before SharedTransitionLayout is placed,
         // and a sharedElement measured then throws "Uninitialized LayoutCoordinates".
         val m = if (s == null || a == null || a.transition.currentState == a.transition.targetState) Modifier else with(s) { Modifier.sharedElement(rememberSharedContentState("ring-$key"), a) }
-        ScoreRing((score ?: 0) / 100f, meta.getValue(key).second, m.size(size.dp), stroke = stroke.dp, animate = animate, alpha = if (low) 0.6f else 1f) {
-            if (score != null) Row { if (low) Text("~", style = number); CountUp(score, number, animate = animate) } else Text("—", style = number)
+        // A copy made by expand/collapse starts finished; only a score that changes while it is on screen settles again.
+        ScoreRing(
+            (score ?: 0) / 100f, m.size(size.dp), if (score == null) RingState.EMPTY else sure ?: RingState.SOLID,
+            animate = d["calm"].str() != "true" && (animate || score != remember { score }), label = spokenScore(score, sure),
+        ) {
+            if (score != null) Text(circa("$score"), style = number) else Text("—", style = number)
         }
     }
     // Calm mode: word pills; a tap opens the same details, ring and number included.
@@ -708,7 +717,7 @@ private fun SmallRingsContent(d: JsonObject, open: String?, onOpen: (String?) ->
                 Modifier.weight(1f).clip(AppShape.small).clickable { onOpen(key) }.padding(AppSpace.s),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ring(key, 96, 10, AppType.title)
+                ring(key, 96, AppType.title)
                 Text(mt.first, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.s))
             }
         }
@@ -717,7 +726,7 @@ private fun SmallRingsContent(d: JsonObject, open: String?, onOpen: (String?) ->
             Modifier.fillMaxWidth().clickable { onOpen(null) }.padding(AppSpace.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ring(open, 168, 16, AppType.display)
+            ring(open, 168, AppType.display)
             Text(meta.getValue(open).first, style = AppType.headline, modifier = Modifier.padding(top = AppSpace.m))
         }
         val slide = if (a == null) Modifier else with(a) {
@@ -1397,9 +1406,10 @@ private fun WhatIfRing(name: String, b: JsonObject, modifier: Modifier) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$name: readiness $median, usually $lo to $hi." }) {
                 val w = 3.dp.toPx()
-                drawArc(c.readinessLight, -90f + 3.6f * lo, (3.6f * (hi - lo)).coerceAtLeast(1f), false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
+                drawArc(c.readinessLight, -60f - 3f * lo, -(3f * (hi - lo)).coerceAtLeast(1f), false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
             }
-            ScoreRing(median / 100f, c.readiness, Modifier.size(60.dp), stroke = 6.dp, animate = !LocalReduceMotion.current) { CountUp(median, AppType.title) }
+            // The line around it already says the number to TalkBack.
+            ScoreRing(median / 100f, Modifier.size(60.dp).clearAndSetSemantics {}) { Text(circa("$median"), style = AppType.headline) }
         }
         Text(name, style = AppType.subhead, modifier = Modifier.padding(top = AppSpace.xs))
         Text("usually $lo–$hi", style = AppType.footnote, color = c.secondaryLabel)

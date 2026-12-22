@@ -324,9 +324,9 @@ internal fun MeasureRing(sweep: Float, pulse: Float, bpm: Int?, light: List<Int>
     val c = AppTheme.colors
     val reduce = LocalReduceMotion.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        ScoreRing(sweep, c.heart, Modifier.size(160.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }, stroke = 12.dp) {
+        ScoreRing(sweep, Modifier.size(160.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }, RingState.PROGRESS, animate = false) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                bpm?.let { CountUp(it, AppType.largeTitle) } ?: Text("—", style = AppType.largeTitle, color = c.secondaryLabel)
+                bpm?.let { Text("$it", style = AppType.largeTitle) } ?: Text("—", style = AppType.largeTitle, color = c.secondaryLabel)
                 Text("bpm", style = AppType.footnote, color = c.secondaryLabel)
             }
         }

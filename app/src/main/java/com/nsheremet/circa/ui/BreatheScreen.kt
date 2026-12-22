@@ -225,7 +225,7 @@ fun BreatheScreen(onBack: () -> Unit) {
             else -> {
                 item {
                     HeroCard {
-                        ScoreRing(1f, c.breathe, Modifier.size(200.dp), stroke = 18.dp) {
+                        ScoreRing(1f, Modifier.size(200.dp), RingState.PROGRESS) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(mss((endMs - startMs) / 1000), style = AppType.display)
                                 Text("$done rounds", style = AppType.subhead, color = c.secondaryLabel)
@@ -233,9 +233,9 @@ fun BreatheScreen(onBack: () -> Unit) {
                         }
                         if (samples.isNotEmpty()) {
                             Row {
-                                CountUp(samples.first().second, AppType.largeTitle, Modifier.alignByBaseline())
+                                Text("${samples.first().second}", Modifier.alignByBaseline(), style = AppType.largeTitle)
                                 Text(" → ", style = AppType.title, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-                                CountUp(samples.last().second, AppType.largeTitle, Modifier.alignByBaseline(), color = c.heart)
+                                Text("${samples.last().second}", Modifier.alignByBaseline(), color = c.heart, style = AppType.largeTitle)
                                 Text(" bpm", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                             }
                             val low = samples.minBy { it.second }
