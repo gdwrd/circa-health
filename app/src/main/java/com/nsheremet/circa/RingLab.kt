@@ -1,7 +1,14 @@
 package com.nsheremet.circa
 
 import android.content.Context
+import com.nsheremet.circa.Prefs.rememberRing
+import com.nsheremet.circa.Prefs.rings
+import com.nsheremet.circa.Prefs.vmUrl
 import com.nsheremet.circa.Prefs.ringFirmware
+import com.nsheremet.circa.Prefs.setTapeState
+import com.nsheremet.circa.Prefs.tapeState
+import com.nsheremet.circa.RingProtocol.Command
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.currentCoroutineContext
@@ -38,23 +45,71 @@ fun updatePacket(type: Int, payload: ByteArray = ByteArray(0)): ByteArray {
     return byteArrayOf(0xBC.toByte(), type.toByte(), payload.size.toByte(), (payload.size shr 8).toByte(), crc.toByte(), (crc shr 8).toByte()) + payload
 }
 
-/** A Colmi RY02 update file: an 80-byte wrapper (lengths, byte sum, version texts), then the Realtek app image. */
+// Our own firmware (docs/newfw/RESCUE.md, MAIN.md): the version texts it reports begin with these, and what it advertises.
+const val OUR_FW = "RT09_NF_"
+const val RESCUE_FW = "RT09_NF_rescue"
+const val MAIN_FW = "RT09_NF_main"
+const val RESCUE_NAME = "Circa rescue"
+const val MAIN_NAME = "Circa"
+
+fun isOurs(firmware: String?) = firmware?.startsWith(OUR_FW) == true
+fun isRescue(firmware: String?) = firmware?.startsWith(RESCUE_FW) == true
+/** After first.bin or a main file the ring runs main, whatever the file is called. */
+fun isMainFw(firmware: String?) = isOurs(firmware) && !isRescue(firmware)
+
+/** What an update file is. [STOCK]: any app image that is not ours, Colmi's or a patch of it. */
+enum class FirmwareKind(val label: String) { STOCK("vendor"), RESCUE("our rescue, without main"), FIRST("our rescue and main, first install"), MAIN("our main") }
+
+/** An update file: an 80-byte wrapper (lengths, byte sum, version texts), then the Realtek app image or our main (its own header). */
 class FirmwareFile(val bytes: ByteArray) {
     private fun le32(o: Int) = (0..3).sumOf { (bytes[o + it].toLong() and 0xff) shl (8 * it) }
     private fun le16(o: Int) = (bytes[o].toInt() and 0xff) or ((bytes[o + 1].toInt() and 0xff) shl 8)
     private fun text(o: Int) = String(bytes, o, 32, Charsets.US_ASCII).substringBefore('\u0000')
 
-    /** Why this is not an installable RY02 image; null when every field agrees. */
+    val version: String = if (bytes.size >= WRAP) text(0x10) else ""
+    val hardware: String = if (bytes.size >= WRAP) text(0x30) else ""
+    private fun mainAt(o: Int) = bytes.size >= o + 0x40 && le32(o) == MAIN_MAGIC
+
+    val kind: FirmwareKind = when {
+        mainAt(WRAP) -> FirmwareKind.MAIN
+        !isOurs(version) -> FirmwareKind.STOCK
+        mainAt(WRAP + RESCUE_SIZE) -> FirmwareKind.FIRST
+        else -> FirmwareKind.RESCUE
+    }
+
+    /** What the rescue's own check would refuse (RESCUE.md section 5); an image length off a multiple of 4 would leave a dead ring. */
+    private fun ourProblem(): String? {
+        val image = bytes.size - WRAP
+        return when {
+            le32(0) != 0x81BDC3E5L -> "Not an update file (wrong start)"
+            hardware != "RT09_V3.1" -> "Not for this ring's board (${hardware.ifEmpty { "none named" }})"
+            !version.startsWith("RT09_") -> "Not an R09 firmware (${version.ifEmpty { "no version" }})"
+            image % 4 != 0 -> "Image length is not a multiple of 4"
+            kind == FirmwareKind.MAIN -> when {
+                le32(WRAP + 4) != image.toLong() -> "Main's length does not match the file"
+                le32(WRAP + 0x0C) != 0x39305452L -> "Main is for another board"
+                image > 0x19000 -> "Main is too large"
+                else -> null
+            }
+            image > 0x24000 -> "The image is too large"
+            bytes[WRAP].toInt() != 0x0C || le16(WRAP + 2) or 0x80 != 0x0981 || le16(WRAP + 6) != 0 ||
+                !bytes.copyOfRange(WRAP + 0x0C, WRAP + 0x1C).contentEquals(ROM_UUID) || le32(WRAP + 0x28) != SLOT ||
+                le32(WRAP + 0x1C) !in SLOT + HEADER until SLOT + image -> "The image header is not the R09's"
+            else -> null
+        }
+    }
+
+    /** Why this is not an installable image; null when every field agrees. */
     val problem: String? = when {
         bytes.size < WRAP + HEADER || bytes.size > 400_000 -> "Not an update file (wrong size)"
         le32(4) != (bytes.size - WRAP).toLong() || le32(8) != le32(4) -> "Length fields do not match the file"
         le32(0x0C) != bytes.drop(WRAP).sumOf { (it.toInt() and 0xff).toLong() } and 0xFFFFFFFFL -> "Byte sum does not match (file damaged?)"
+        kind == FirmwareKind.MAIN -> ourProblem()
         le16(WRAP + 4) != 0x2793 -> "Not an RY02 app image"
         le32(WRAP + 8) != (bytes.size - WRAP - HEADER).toLong() -> "Image length does not match the file"
+        kind != FirmwareKind.STOCK -> ourProblem()
         else -> null
     }
-    val version: String = if (bytes.size >= WRAP) text(0x10) else ""
-    val hardware: String = if (bytes.size >= WRAP) text(0x30) else ""
 
     /** True when the image is already marked ready (our builds up to ca0008): the ring installs it without its integrity check. */
     val unchecked: Boolean = problem == null && le16(WRAP + 2) and 0x80 == 0
@@ -62,7 +117,14 @@ class FirmwareFile(val bytes: ByteArray) {
     /** Ours, not the vendor's: marked ready, or tagged _ca<nnnn> (from ca0009 the flag is the vendor's and the header's digest is true). */
     val modified: Boolean = unchecked || problem == null && Regex("_ca\\d{4}$").containsMatchIn(version)
 
-    private companion object { const val WRAP = 0x50; const val HEADER = 0x400 }
+    private companion object {
+        const val WRAP = 0x50
+        const val HEADER = 0x400
+        const val MAIN_MAGIC = 0x00804D43L
+        const val RESCUE_SIZE = 0xA000 // main's place in first.bin
+        const val SLOT = 0x826000L
+        val ROM_UUID = intArrayOf(0xF9, 0x4C, 0x6B, 0x7E, 0x11, 0xC5, 0xEB, 0x11, 0x82, 0x82, 0xF7, 0x4A, 0x0C, 0x0C, 0xEF, 0x5B).map { it.toByte() }.toByteArray()
+    }
 }
 
 /** SHA-256 of the R09 files the app carries: our builds RT09_3.10.22_ca0001..ca0005 and Colmi's RT09_3.10.22_260420 (the way back). */
@@ -88,10 +150,16 @@ fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").d
  * Why [fw] may not go on a ring that runs [running]; null when it may (the other checks in [flashFirmware] still follow).
  * An R09 on 3.10.22 takes only the six bundled R09 files: anything else was never run in the emulator on that model.
  * Of those, the stock file always and a build only right after the one before it, whatever version the screen last showed.
+ * Our own rescue or first.bin goes on there too. The rescue takes our files and Colmi's own; our main takes none.
  */
 fun installRefusal(running: String?, fw: FirmwareFile): String? = when {
     running?.startsWith("RY02") == true -> null
+    isRescue(running) -> if (fw.kind != FirmwareKind.STOCK || sha256Hex(fw.bytes) == R09_STOCK_SHA256) null
+        else "The rescue installs only our files and Colmi's own R09 file"
+    isOurs(running) -> "The ring runs our firmware: press Go to rescue first"
     running?.startsWith("RT09_3.10.22_") == true -> when {
+        fw.kind == FirmwareKind.RESCUE || fw.kind == FirmwareKind.FIRST -> null
+        fw.kind == FirmwareKind.MAIN -> "Main needs our rescue on the ring: install first.bin, or rescue.bin and then this file"
         sha256Hex(fw.bytes) !in setOf(R09_CA0001_SHA256, R09_CA0002_SHA256, R09_CA0003_SHA256, R09_CA0004_SHA256, R09_CA0005_SHA256, R09_STOCK_SHA256) ->
             "On an R09 only the built-in R09 files can be installed"
         fw.version != R09_CHAIN[0] && fw.version != nextR09Build(running) ->
@@ -101,11 +169,43 @@ fun installRefusal(running: String?, fw: FirmwareFile): String? = when {
     else -> "Install works only on a ring running RY02 or RT09_3.10.22 firmware; this ring reports ${running ?: "unknown"}"
 }
 
-data class RingInfo(val hardware: String?, val firmware: String?, val battery: ColmiProtocol.BatteryStatus?)
+/** What the user must know before [fw] goes on a ring that runs [running], where our own firmware is involved; null = nothing beyond the usual text. */
+fun installWarning(running: String?, fw: FirmwareFile): String? {
+    val rescue = isRescue(running)
+    return when {
+        fw.kind == FirmwareKind.MAIN -> "The rescue stays on the ring, so a main that does not work can be replaced. " +
+            "The ring must sync within 15 minutes of its start, or it goes back to the rescue."
+        rescue -> "This file replaces the rescue itself" + (if (fw.kind == FirmwareKind.STOCK) ", and our main with it. " else ". ") +
+            "If the new one does not start, the ring cannot be repaired."
+        fw.kind == FirmwareKind.STOCK -> null
+        else -> "This replaces the ring's firmware with our own. After it there is no way back except through the rescue: Colmi's app can no longer update the ring, " +
+            "and if the rescue does not start, the ring cannot be repaired. " +
+            (if (fw.kind == FirmwareKind.RESCUE) "The rescue records nothing: install main right after it. " else "") +
+            "Sync first: what the ring still holds is lost."
+    }
+}
+
+/** The rescue's answers 1..5 (RESCUE.md section 5). */
+fun rescueRefusal(status: Int): String = when (status) {
+    1 -> "a part came in the wrong order; start again"
+    2 -> "the file is not for this ring (size, board, version or header)"
+    3 -> "the file arrived damaged (checksum); start again"
+    4 -> "the ring's flash did not take it"
+    5 -> "the image's own hash is wrong"
+    else -> "status $status"
+}
+
+data class RingInfo(val hardware: String?, val firmware: String?, val battery: ColmiProtocol.BatteryStatus?, val state: String? = null)
 
 private suspend fun ringInfo(conn: ColmiConnection): RingInfo {
+    if (conn.isMain) {
+        val ring = MainRing(conn.notifyMain, {}, conn::writeMain)
+        val hello = ring.hello()
+        val status = ring.ask(Command.STATUS)?.fields.orEmpty()
+        return RingInfo(if (hello["board"] == 1L) "RT09_V3.1" else null, mainVersion(hello), mainBattery(status), mainState(status))
+    }
     val hw = conn.readString(ColmiProtocol.CHAR_HARDWARE_REV)
-    val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV)
+    val fw = conn.readString(ColmiProtocol.CHAR_FIRMWARE_REV) ?: RESCUE_FW.takeIf { conn.name == RESCUE_NAME }
     conn.writePacket(ColmiProtocol.batteryRequest())
     val battery = withTimeoutOrNull(5_000) {
         var b: ColmiProtocol.BatteryStatus?
@@ -120,7 +220,10 @@ suspend fun readRingInfo(ctx: Context, address: String): RingInfo? {
     val conn = ColmiConnection(ctx, address)
     SyncWorker.liveHrActive = true // keeps a background sync off the ring
     return try {
-        if (conn.connect()) ringInfo(conn) else null
+        if (conn.connect()) ringInfo(conn).also {
+            // to, from or within our firmware: the next connection must know which it is
+            if (it.firmware != null && (isOurs(it.firmware) || isOurs(ctx.rings.firstOrNull { r -> r.address == address }?.firmware))) ctx.rememberRing(address, null, it.firmware)
+        } else null
     } catch (t: Throwable) {
         null
     } finally {
@@ -133,6 +236,7 @@ suspend fun readRingInfo(ctx: Context, address: String): RingInfo? {
  * Sends [fw] to the ring the way the public web flasher does: start, announce (length, CRC, byte sum), 1 KB parts,
  * finish, apply. The ring answers each step; it restarts about a second after "apply".
  * Returns null when the ring took the whole file, else what went wrong. Until "apply" the ring keeps its old firmware.
+ * Our rescue speaks the same protocol, and says why it refuses.
  */
 suspend fun flashFirmware(ctx: Context, address: String, fw: FirmwareFile, onProgress: (String) -> Unit): String? {
     fw.problem?.let { return it }
@@ -154,13 +258,17 @@ suspend fun flashFirmware(ctx: Context, address: String, fw: FirmwareFile, onPro
         val chunk = minOf(200, conn.requestMtu(247) - 3) // the web flasher's 200-byte writes when the link allows
         suspend fun send(type: Int, payload: ByteArray = ByteArray(0)): Boolean =
             updatePacket(type, payload).asList().chunked(chunk).all { conn.writeCommand(it.toByteArray()) }
+        val rescue = isRescue(info.firmware)
+        var status = 0 // of the last answer
+        fun why(text: String) = if (rescue && status != 0) "The rescue refused: ${rescueRefusal(status)}" else text
         suspend fun answered(type: Int): Boolean {
             val p = withTimeoutOrNull(20_000) {
                 var p: ByteArray
                 do p = conn.notifyV2.receive() while (p.size < 7 || p[0] != 0xBC.toByte() || p[1].toInt() != type)
                 p
             }
-            return p != null && p[6].toInt() == 0
+            status = p?.get(6)?.toInt() ?: 0
+            return p != null && status == 0
         }
         suspend fun step(type: Int, payload: ByteArray = ByteArray(0)) = send(type, payload) && answered(type)
 
@@ -169,17 +277,22 @@ suspend fun flashFirmware(ctx: Context, address: String, fw: FirmwareFile, onPro
         val sum = image.sumOf { it.toInt() and 0xff } and 0xFFFF
         val announce = byteArrayOf(1) + ByteArray(4) { (image.size shr (8 * it)).toByte() } +
             byteArrayOf(crc.toByte(), (crc shr 8).toByte(), sum.toByte(), (sum shr 8).toByte())
-        if (!step(1)) return "The ring did not accept the update start"
-        if (!step(2, announce)) return "The ring refused the file (size or checksum)"
+        if (!step(1)) return why("The ring did not accept the update start")
+        if (!step(2, announce)) return why("The ring refused the file (size or checksum)")
         val parts = (image.size + 1023) / 1024
         for (i in 0 until parts) {
             if (!currentCoroutineContext().isActive) return "Cancelled"
             onProgress("Sending part ${i + 1} of $parts")
             val part = image.copyOfRange(i * 1024, minOf(image.size, (i + 1) * 1024))
-            if (!step(3, byteArrayOf((i + 1).toByte(), ((i + 1) shr 8).toByte()) + part)) return "The ring stopped answering at part ${i + 1} of $parts; its old firmware is untouched"
+            if (!step(3, byteArrayOf((i + 1).toByte(), ((i + 1) shr 8).toByte()) + part)) return why("The ring stopped answering at part ${i + 1} of $parts; its old firmware is untouched")
         }
-        if (!step(4)) return "The ring did not confirm the complete file; its old firmware is untouched"
+        if (!step(4)) return why("The ring did not confirm the complete file; its old firmware is untouched")
         onProgress("Applying…")
+        if (fw.kind != FirmwareKind.STOCK) { // before "apply": the ring is another one from there on, even if the app dies now
+            ctx.rememberRing(address, null, fw.version)
+            val s = ctx.tapeState(address)
+            ctx.setTapeState(address, (if (rescue) s else s.copy(tape = s.tape + 1, boot = 0, read = 0, acked = null, oldest = 0)).copy(unconfirmed = true))
+        }
         send(5) // no answer follows: the ring restarts
         SyncLog.add(ctx, "Firmware: sent ${fw.version} (${image.size} bytes${if (fw.modified) ", modified" else ""}) to the ring")
         null
@@ -187,6 +300,78 @@ suspend fun flashFirmware(ctx: Context, address: String, fw: FirmwareFile, onPro
         "Update stopped: ${t.message ?: t::class.simpleName}"
     } finally {
         conn.disconnect()
+        SyncWorker.liveHrActive = false
+    }
+}
+
+/**
+ * Main to rescue: reads what the ring still holds first (installing Colmi's firmware afterwards erases it), then GO_TO_RESCUE.
+ * Returns null when the ring restarts into its rescue, where it stays until a file is installed; else what went wrong.
+ */
+suspend fun goToRescue(ctx: Context, address: String, onProgress: (String) -> Unit): String? {
+    val conn = ColmiConnection(ctx, address)
+    SyncWorker.liveHrActive = true
+    val log = { msg: String -> SyncLog.add(ctx, msg) }
+    return try {
+        onProgress("Connecting…")
+        if (!conn.connect()) return "Could not connect to the ring"
+        if (!conn.isMain) return "The ring does not run our main firmware: press Check ring"
+        onProgress("Reading what the ring still holds…")
+        try {
+            readTape(ctx, address, conn, log)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) { // a main that cannot sync is what the rescue is for
+            log("Ring log: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        onProgress("Restarting into the rescue…")
+        val r = MainRing(conn.notifyMain, log, conn::writeMain).ask(Command.GO_TO_RESCUE, "guard" to RingProtocol.RESCUE_GUARD)
+            ?: return "The ring did not answer: press Check ring to see what it runs"
+        if (r.status != 0) return "The ring did not go to its rescue (${RingProtocol.STATUS.getOrNull(r.status) ?: r.status})"
+        ctx.rememberRing(address, null, RESCUE_FW)
+        conn.disconnect()
+        // the ring is in its rescue now, whatever becomes of this: the next sync posts what stays behind
+        if (ctx.vmUrl.isNotBlank()) runCatching { postTapes(ctx, log) }.onFailure { if (it is CancellationException) throw it; log("Ring log: ${it.javaClass.simpleName}: ${it.message}") }
+        null
+    } catch (t: Throwable) {
+        if (t is CancellationException) throw t
+        "Stopped: ${t.message ?: t::class.simpleName}. Press Check ring to see what the ring runs"
+    } finally {
+        conn.disconnect()
+        SyncWorker.liveHrActive = false
+    }
+}
+
+/**
+ * Holds the link to a ring in its rescue until cancelled, with a battery request every 30 s: the rescue drops a phone that is silent for
+ * 3 minutes, and after a power loss or crash it starts main 60 s after the last write. [onInfo] gets what each connection read.
+ * Returns when the ring runs something else or does not come back.
+ */
+suspend fun holdRescue(ctx: Context, address: String, onInfo: (RingInfo) -> Unit) {
+    SyncWorker.liveHrActive = true
+    try {
+        var failures = 0
+        while (failures < 5) {
+            val conn = ColmiConnection(ctx, address)
+            try {
+                if (conn.connect()) {
+                    val info = ringInfo(conn)
+                    onInfo(info)
+                    if (!isRescue(info.firmware)) return
+                    failures = 0
+                    while (conn.writePacket(ColmiProtocol.batteryRequest())) delay(30_000)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SyncLog.add(ctx, "Rescue: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                conn.disconnect()
+            }
+            failures++
+            delay(2_000)
+        }
+    } finally {
         SyncWorker.liveHrActive = false
     }
 }

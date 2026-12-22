@@ -51,6 +51,7 @@ object Prefs {
     private const val KEY_CLOUD_MODEL     = "cloud_model_"
     private const val KEY_RING_PICKED     = "ring_picked"
     private const val KEY_RING_SYNC_MS    = "ring_sync_ms_"
+    private const val KEY_RING_TAPE       = "ring_tape_"
     /** API keys live here; backup_rules.xml and data_extraction_rules.xml keep this file out of backups. */
     private const val KEYS_NAME = "cloud_keys"
 
@@ -91,6 +92,16 @@ object Prefs {
     /** Firmware string the last sync read from [ringAddress]; null = not read yet, so a switch never inherits another ring's. */
     val Context.ringFirmware: String?
         get() = rings.firstOrNull { it.address == ringAddress }?.firmware
+
+    /** What the phone keeps of the log of a ring on our main firmware; a new random id until the first [setTapeState]. */
+    fun Context.tapeState(address: String): TapeState = prefs(this).getString(KEY_RING_TAPE + address, null)?.split('|')
+        ?.let { f -> TapeState(f[0], f[1].toInt(), f[2].toLong(), f[3].toLong(), f[4].toLongOrNull(), f[5].toLong(), f[6] == "true") }
+        ?: TapeState(java.util.UUID.randomUUID().toString())
+
+    /** commit, not apply: the files on disk are found by this id. */
+    fun Context.setTapeState(address: String, s: TapeState) {
+        prefs(this).edit().putString(KEY_RING_TAPE + address, listOf(s.ring, s.tape, s.boot, s.read, s.acked ?: "", s.oldest, s.unconfirmed).joinToString("|")).commit()
+    }
 
     var Context.vmUrl: String
         get() = prefs(this).getString(KEY_VM_URL, "") ?: ""

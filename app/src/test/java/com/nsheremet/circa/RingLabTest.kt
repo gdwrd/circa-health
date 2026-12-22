@@ -324,6 +324,87 @@ class RingLabTest {
         assertFalse(DUMP_FIRMWARE.matches("RT09_3.10.22_260420") || DUMP_FIRMWARE.matches("RT09_3.10.21_ca0001") || DUMP_FIRMWARE.matches("RY02_3.00.33_circa9"))
     }
 
+    /** Our files as docs/newfw/RESCUE.md sections 4 and 5 lay them out; [edit] gets the image before the wrapper's lengths and sum are made. */
+    private fun ours(kind: FirmwareKind, version: String = "RT09_NF_x_1", board: String = "RT09_V3.1", cut: Int = 0, edit: (ByteArray) -> Unit = {}): FirmwareFile {
+        fun ByteArray.le(o: Int, v: Long) { for (i in 0..3) this[o + i] = (v shr (8 * i)).toByte() }
+        fun main(size: Int) = ByteArray(size) { (it * 5).toByte() }.also { it.le(0, 0x00804D43); it.le(4, size.toLong()); it.le(8, 0x830101); it.le(12, 0x39305452) }
+        val slot = ByteArray(if (kind == FirmwareKind.FIRST) 0xA000 + 2048 else 0xA000) { (it * 7).toByte() }.also {
+            hex("0c 00 81 09 93 27 00 00").copyInto(it)
+            it.le(8, it.size - 0x400L)
+            hex("f9 4c 6b 7e 11 c5 eb 11 82 82 f7 4a 0c 0c ef 5b").copyInto(it, 0x0C)
+            it.le(0x1C, 0x826401); it.le(0x28, 0x826000)
+            if (kind == FirmwareKind.FIRST) main(2048).copyInto(it, 0xA000)
+        }
+        val image = (if (kind == FirmwareKind.MAIN) main(2048) else slot).also(edit).let { it.copyOf(it.size - cut) }
+        val wrap = ByteArray(0x50).also {
+            hex("e5 c3 bd 81").copyInto(it); it.le(4, image.size.toLong()); it.le(8, image.size.toLong())
+            it.le(12, image.sumOf { b -> (b.toInt() and 0xff).toLong() })
+            version.toByteArray().copyInto(it, 0x10); board.toByteArray().copyInto(it, 0x30)
+        }
+        return FirmwareFile(wrap + image)
+    }
+    private val rescueFile = ours(FirmwareKind.RESCUE, "RT09_NF_rescue_1")
+    private val firstFile = ours(FirmwareKind.FIRST, "RT09_NF_first_1")
+    private val mainFile = ours(FirmwareKind.MAIN, "RT09_NF_main_1")
+
+    @Test fun theFourKindsOfFile() {
+        for ((f, kind) in listOf(rescueFile to FirmwareKind.RESCUE, firstFile to FirmwareKind.FIRST, mainFile to FirmwareKind.MAIN, FirmwareFile(asset(R09_CHAIN[0])) to FirmwareKind.STOCK)) {
+            assertNull("$kind", f.problem)
+            assertEquals(kind, f.kind)
+            assertEquals("RT09_V3.1", f.hardware)
+            assertFalse(f.modified)
+        }
+    }
+
+    @Test fun badFilesOfOurs() {
+        val slots = listOf(FirmwareKind.RESCUE, FirmwareKind.FIRST)
+        for (kind in slots + FirmwareKind.MAIN) {
+            assertNull(ours(kind, "RT09_NF_x_1").problem)
+            assertNotNull("$kind board", ours(kind, "RT09_NF_x_1", board = "RT09_V3.0").problem)
+            assertNotNull("$kind cut", ours(kind, "RT09_NF_x_1", cut = 4).problem) // the image's own length no longer fits
+            for (cut in 1..3) assertTrue("$kind $cut", ours(kind, "RT09_NF_x_1", cut = cut) { b -> // every length agrees, but no multiple of 4
+                val n = b.size - cut - if (kind == FirmwareKind.MAIN) 0 else 0x400
+                for (i in 0..3) b[(if (kind == FirmwareKind.MAIN) 4 else 8) + i] = (n shr (8 * i)).toByte()
+            }.problem!!.contains("multiple of 4"))
+            val bytes = ours(kind, "RT09_NF_x_1").bytes
+            assertNotNull("$kind damaged", FirmwareFile(bytes.copyOf().also { it[0x450]++ }).problem)
+            assertNotNull("$kind start", FirmwareFile(bytes.copyOf().also { it[0]++ }).problem)
+            assertNotNull("$kind short", FirmwareFile(bytes.copyOf(bytes.size - 1)).problem)
+        }
+        for (kind in slots) for (at in listOf(0x02, 0x04, 0x06, 0x0C, 0x1E, 0x2A)) assertNotNull("$kind %x".format(at), ours(kind, "RT09_NF_x_1") { it[at]++ }.problem)
+        assertNotNull(ours(FirmwareKind.MAIN, "RT09_NF_main_1") { it[0x0C]++ }.problem)
+        assertNotNull(ours(FirmwareKind.MAIN, "HELLO_0.01").problem)
+    }
+
+    @Test fun whatGoesOnWhichFirmware() {
+        val stock = FirmwareFile(asset(R09_CHAIN[0]))
+        fun allowed(running: String) = listOf(stock, rescueFile, firstFile, mainFile).map { installRefusal(running, it) == null }
+        assertEquals(listOf(true, true, true, false), allowed("RT09_3.10.22_260420"))
+        assertEquals(listOf(true, true, true, false), allowed("RT09_3.10.22_ca0005"))
+        assertEquals(listOf(true, true, true, true), allowed("RT09_NF_rescue_1"))
+        assertEquals(listOf(false, false, false, false), allowed("RT09_NF_main_1"))
+        assertNotNull(installRefusal("RT09_NF_rescue_1", FirmwareFile(asset(R09_CHAIN[1])))) // our patches of stock never ran from the rescue
+    }
+
+    @Test fun warningsWhereOurFirmwareIsInvolved() {
+        val stock = FirmwareFile(asset(R09_CHAIN[0]))
+        for (f in listOf(rescueFile, firstFile)) {
+            assertTrue(installWarning("RT09_3.10.22_260420", f)!!.contains("no way back except through the rescue"))
+            assertTrue(installWarning("RT09_NF_rescue_1", f)!!.contains("replaces the rescue itself"))
+        }
+        assertTrue(installWarning("RT09_NF_rescue_1", stock)!!.contains("replaces the rescue itself"))
+        assertTrue(installWarning("RT09_NF_rescue_1", mainFile)!!.contains("within 15 minutes"))
+        assertNull(installWarning("RT09_3.10.22_ca0001", stock)) // the usual text
+        assertEquals(5, (1..5).map(::rescueRefusal).toSet().size)
+    }
+
+    @Test fun ourVersionTexts() {
+        assertTrue(isRescue("RT09_NF_rescue_1") && !isMainFw("RT09_NF_rescue_1"))
+        assertTrue(isMainFw("RT09_NF_main_258") && isMainFw("RT09_NF_first_1"))
+        assertFalse(isOurs("RT09_3.10.22_260420") || isOurs("RY02_3.00.33_ca0010") || isOurs(null))
+        assertEquals("RT09_NF_main_258", mainVersion(mapOf("build" to 258L)))
+    }
+
     @Test fun firmwareFileChecks() {
         val vendor = FirmwareFile(image(0x0981))
         assertNull(vendor.problem)

@@ -10,7 +10,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 /**
- * Ring lab: an ongoing "Recording…" notification while a motion or light recording runs. The recording itself stays in
+ * Ring lab: an ongoing notification while a recording runs, or while the link to a ring in its rescue is held. The recording itself stays in
  * the Ring lab screen's coroutine; this only keeps the process in the foreground (not frozen once the screen locks) and the CPU awake.
  */
 class RecordingService : Service() {
@@ -23,7 +23,7 @@ class RecordingService : Service() {
         val notif = NotificationCompat.Builder(this, "ring_sync")
             .setSmallIcon(R.drawable.ic_stat_circa)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Recording…")
+            .setContentText("Working with the ring…")
             .setOngoing(true)
             .build()
         startForeground(6, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)

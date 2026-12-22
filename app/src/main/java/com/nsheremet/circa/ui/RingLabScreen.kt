@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,10 +36,19 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.nsheremet.circa.ColmiProtocol
 import com.nsheremet.circa.FirmwareFile
+import com.nsheremet.circa.FirmwareKind
+import com.nsheremet.circa.SyncWorker
+import com.nsheremet.circa.goToRescue
+import com.nsheremet.circa.holdRescue
+import com.nsheremet.circa.installWarning
+import com.nsheremet.circa.isMainFw
+import com.nsheremet.circa.isOurs
+import com.nsheremet.circa.isRescue
 import com.nsheremet.circa.MOTION_LABELS
 import com.nsheremet.circa.motionFile
 import com.nsheremet.circa.Prefs.ringAddress
 import com.nsheremet.circa.Prefs.ringFirmware
+import com.nsheremet.circa.Prefs.tapeState
 import com.nsheremet.circa.RecordingService
 import com.nsheremet.circa.RingInfo
 import com.nsheremet.circa.dumpRing
@@ -57,6 +67,8 @@ import com.nsheremet.circa.recordMotion
 import com.nsheremet.circa.ringAfterUpdate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -76,12 +88,17 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val scope = (ctx as ComponentActivity).lifecycleScope
     val c = AppTheme.colors
     // A1 commands can wipe a stock ring's calibration (R09: A1 01): an R09 gets only the check, the next R09 build, the stock file and the dump.
-    val firmware = ctx.ringFirmware
+    var ringInfo by remember { mutableStateOf<RingInfo?>(null) }
+    val stored = ctx.ringFirmware
+    // Where our own firmware is involved, the last read decides: an install changes what the ring is before a sync stores it.
+    val firmware = ringInfo?.firmware?.takeIf { isOurs(it) || isOurs(stored) } ?: stored
+    val rescue = isRescue(firmware)
+    val main = isMainFw(firmware)
     val ry02 = firmware?.startsWith("RY02") == true
     val r09 = firmware?.startsWith("RT09_3.10.22_") == true
     // what the screen shows only: each recorder reads the ring's version itself before any A1 packet
     val r09Shown = r09Build(firmware) ?: 0
-    if (!ry02 && !r09) {
+    if (!ry02 && !r09 && !rescue && !main) {
         BackHandler { onBack() }
         return LargeTitleScaffold(
             "Ring lab",
@@ -130,12 +147,18 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     var hasDump by remember { mutableStateOf(newestDump() != null) }
 
     var file by remember { mutableStateOf<FirmwareFile?>(null) }
-    var ringInfo by remember { mutableStateOf<RingInfo?>(null) }
     var checking by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableIntStateOf(0) } // recordings to delete; 0 = dialog closed
     var flashing by remember { mutableStateOf(false) }
     var flashNote by remember { mutableStateOf("") }
+
+    var confirmRescue by remember { mutableStateOf(false) }
+    var hold by remember { mutableStateOf<Job?>(null) } // the kept link to a ring in its rescue
+    fun readUnconfirmed() = address != null && ctx.tapeState(address).unconfirmed
+    var unconfirmed by remember { mutableStateOf(readUnconfirmed()) }
+    LaunchedEffect(unconfirmed) { while (unconfirmed) { delay(2_000); unconfirmed = readUnconfirmed() } } // a sync clears it
+    DisposableEffect(Unit) { onDispose { hold?.cancel() } }
 
     val busy = recording != null || lightJob != null || beatsJob != null || flashing || checking || dumpJob != null
     val anyRecording = recording != null || lightJob != null || beatsJob != null
@@ -156,6 +179,29 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     val foreground = Intent(ctx, RecordingService::class.java)
     // a refused start leaves the recording as it was before the service: running while the screen is on
     fun holdForeground() { runCatching { ctx.startForegroundService(foreground) } }
+
+    /** Keeps a ring in its rescue connected while the user picks a file; Install and Check ring take the link over. */
+    fun holdLink() {
+        holdForeground()
+        hold = scope.launch {
+            try { withContext(Dispatchers.IO) { holdRescue(ctx, address!!) { ringInfo = it } } }
+            finally { ctx.stopService(foreground); hold = null }
+        }
+    }
+
+    fun rescueRing() {
+        flashing = true
+        scope.launch {
+            val error = withContext(Dispatchers.IO) { goToRescue(ctx, address!!) { flashNote = it } }
+            if (error == null) {
+                ringInfo = null
+                flashNote = "The ring is in its rescue. Choose an update file and install it."
+                delay(4_000) // the ring restarts
+                holdLink()
+            } else flashNote = error
+            flashing = false
+        }
+    }
 
     fun toggleRecording() {
         recording?.let { it.cancel(); return }
@@ -261,15 +307,24 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     fun flash(fw: FirmwareFile) {
         flashing = true
         scope.launch {
+            hold?.cancelAndJoin()
             val error = withContext(Dispatchers.IO) { flashFirmware(ctx, address!!, fw) { flashNote = it } }
-            if (error != null) flashNote = error
+            if (error != null) { flashNote = error; if (isRescue(ctx.ringFirmware)) holdLink() }
             else {
                 flashNote = "File sent. Waiting for the ring to restart…"
                 val after = withContext(Dispatchers.IO) { ringAfterUpdate(ctx, address!!) }
                 ringInfo = after
                 flashNote = if (after == null) "File sent, but the ring has not come back yet. Put it on the charger and try Check ring."
                 else "Done. The ring reports firmware ${after.firmware ?: "unknown"}." +
-                    if (r09) " If that is still the old version, the ring did not take the file; press Check ring to read it again." else ""
+                    if (r09 && fw.kind == FirmwareKind.STOCK) " If that is still the old version, the ring did not take the file; press Check ring to read it again." else ""
+                if (fw.kind != FirmwareKind.STOCK) {
+                    unconfirmed = readUnconfirmed()
+                    if (isRescue(after?.firmware)) {
+                        flashNote = if (fw.kind == FirmwareKind.RESCUE) "The rescue runs. Choose main.bin and install it."
+                        else "The ring is in its rescue. It may start main by itself: wait 2 minutes, then press Check ring."
+                        if (fw.kind == FirmwareKind.RESCUE) holdLink() // else holding it would keep main from starting
+                    } else SyncWorker.runNow(ctx) // confirms the build
+                }
             }
             flashing = false
         }
@@ -386,6 +441,16 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                     }
                     Hairline(Modifier.padding(start = AppSpace.l))
                     ButtonRow("Choose update file", enabled = !busy) { pick.launch(arrayOf("*/*")) }
+                } else if (main) {
+                    if (unconfirmed) {
+                        ValueRow("Build", "Unconfirmed build: sync within 15 min")
+                        Hairline(Modifier.padding(start = AppSpace.l))
+                        ButtonRow("Sync now", enabled = !busy) { SyncWorker.runNow(ctx) }
+                        Hairline(Modifier.padding(start = AppSpace.l))
+                    }
+                    ButtonRow("Choose update file", enabled = !busy) { pick.launch(arrayOf("*/*")) }
+                    Hairline(Modifier.padding(start = AppSpace.l))
+                    ButtonRow("Go to rescue", enabled = address != null && !busy) { confirmRescue = true }
                 } else {
                     val running = ringInfo?.firmware ?: firmware
                     val next = nextR09Build(running)
@@ -403,33 +468,37 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                         file = FirmwareFile(ctx.assets.open(BUNDLED_R09_STOCK).use { it.readBytes() })
                         flashNote = ""
                     }
+                    Hairline(Modifier.padding(start = AppSpace.l))
+                    ButtonRow("Choose update file", enabled = !busy) { pick.launch(arrayOf("*/*")) }
                 }
                 if (f != null) {
                     Hairline(Modifier.padding(start = AppSpace.l))
-                    ValueRow("File", f.problem ?: "${f.version}\nfor ${f.hardware} · ${f.bytes.size / 1024} KB · ${if (f.modified) "modified" else "vendor"}")
+                    ValueRow("File", f.problem ?: "${f.version}\nfor ${f.hardware} · ${f.bytes.size / 1024} KB · ${if (f.modified) "modified" else f.kind.label}")
                 }
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ButtonRow(if (checking) "Checking…" else "Check ring", enabled = address != null && !busy) {
                     checking = true
                     scope.launch {
+                        hold?.cancelAndJoin()
                         ringInfo = withContext(Dispatchers.IO) { readRingInfo(ctx, address!!) }
+                        if (isRescue(ringInfo?.firmware)) holdLink()
                         if (ringInfo == null) flashNote = "Could not reach the ring"
                         checking = false
                     }
                 }
                 ringInfo?.let {
                     Hairline(Modifier.padding(start = AppSpace.l))
-                    ValueRow("Ring", "${it.firmware ?: "unknown"}\n${it.hardware ?: "unknown"} · battery ${it.battery?.level?.let { b -> "$b%" } ?: "unknown"}")
+                    ValueRow("Ring", "${it.firmware ?: "unknown"}\n${it.hardware ?: "unknown"} · battery ${it.battery?.level?.let { b -> "$b%" } ?: "unknown"}${it.state?.let { s -> " · $s" }.orEmpty()}")
                 }
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow(if (flashing) "Installing…" else "Install on ring", enabled = address != null && f != null && f.problem == null && !busy) { confirm = true }
+                ButtonRow(if (flashing && !main) "Installing…" else "Install on ring", enabled = address != null && f != null && f.problem == null && !busy && !main) { confirm = true }
                 if (flashNote.isNotEmpty()) {
                     Hairline(Modifier.padding(start = AppSpace.l))
                     ValueRow("Update", flashNote)
                 }
             }
         }
-        item {
+        if (ry02 || r09) item {
             SettingsGroup(
                 "Memory dump",
                 "Reads the ring's whole memory (ROM, RAM, flash) into a zip file to share. Needs our firmware (on an R09: RT09_3.10.22_ca0001 or later). " +
@@ -458,7 +527,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         title = { Text("Install ${f.version}?") },
         text = {
             Text(
-                if (r09) when (f.version.substringAfterLast('_')) {
+                installWarning(firmware, f)?.let { "$it Keep the ring on its charger next to the phone." } ?: if (r09) when (f.version.substringAfterLast('_')) {
                     "ca0001" -> "This build adds a memory read, used by Memory dump. "
                     "ca0002" -> "This build adds a crash record, every motion sample, a motion-only stream and double tap. " +
                         "It is the first build that changes how the ring starts. It has run only in the emulator, from this ring's memory. "
@@ -477,6 +546,19 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         },
         confirmButton = { TextButton({ confirm = false; flash(f) }) { Text("Install", color = c.activity) } },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
+    )
+
+    if (confirmRescue) AlertDialog(
+        onDismissRequest = { confirmRescue = false },
+        title = { Text("Go to rescue?") },
+        text = {
+            Text(
+                "The app reads what the ring still holds, then the ring restarts into its rescue. There it records nothing and uses more battery, " +
+                    "and it stays there until a firmware file is installed: have the file ready and the ring on its charger.",
+            )
+        },
+        confirmButton = { TextButton({ confirmRescue = false; rescueRing() }) { Text("Go to rescue", color = c.activity) } },
+        dismissButton = { TextButton({ confirmRescue = false }) { Text("Cancel") } },
     )
 
     if (confirmDelete > 0) AlertDialog(

@@ -146,6 +146,8 @@ import com.nsheremet.circa.widget.MarkWidget
 import com.nsheremet.circa.Prefs.ringAddress
 import com.nsheremet.circa.Prefs.ringPicked
 import com.nsheremet.circa.Prefs.ringFirmware
+import com.nsheremet.circa.isOurs
+import com.nsheremet.circa.isRescue
 import com.nsheremet.circa.Prefs.rings
 import com.nsheremet.circa.Prefs.sleepNeedHours
 import com.nsheremet.circa.Prefs.usageAccess
@@ -1412,6 +1414,8 @@ internal fun FieldRow(
 /** What a ring gives, from its firmware string: our RY02 build has the A1 commands, an R?09 the temperature log. */
 private fun ringCaption(fw: String?) = when {
     fw == null -> "Firmware not read yet"
+    isRescue(fw) -> "In rescue: install a firmware file in Ring lab"
+    isOurs(fw) -> "Our firmware"
     fw.startsWith("RY02") -> "Wear state, motion log, stress readings"
     fw.take(4).endsWith("09") -> "Skin temperature"
     else -> fw
@@ -1505,6 +1509,7 @@ internal suspend fun runLiveHr(
     return try {
         val connected = shared != null || conn.connect()
         if (!connected) return "Could not connect (ring may be busy syncing — try again in a few seconds)"
+        if (conn.isMain) return "No live reading yet with our own ring firmware"
 
         onProgress("Measuring (keep ring still)…")
         conn.writePacket(ColmiProtocol.liveHrStartRequest())

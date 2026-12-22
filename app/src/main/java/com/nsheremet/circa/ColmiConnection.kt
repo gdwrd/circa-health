@@ -10,8 +10,10 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.nsheremet.circa.Prefs.rings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
@@ -38,6 +40,7 @@ class ColmiConnection(private val context: Context, private val address: String)
     // Incoming notification channels — unbounded so we never drop a packet
     val notifyV1 = Channel<ByteArray>(Channel.UNLIMITED)
     val notifyV2 = Channel<ByteArray>(Channel.UNLIMITED)
+    val notifyMain = Channel<ByteArray>(Channel.UNLIMITED) // our main firmware's one answer characteristic
 
     private val callback = object : BluetoothGattCallback() {
 
@@ -46,7 +49,7 @@ class ColmiConnection(private val context: Context, private val address: String)
             val ok = newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS
             connectedDeferred.complete(ok)
             // A lost link fails the pending receive() at once (ClosedReceiveChannelException) instead of a 10-20 s timeout each.
-            if (newState == BluetoothProfile.STATE_DISCONNECTED) { notifyV1.close(); notifyV2.close() }
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) { notifyV1.close(); notifyV2.close(); notifyMain.close() }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
@@ -98,6 +101,7 @@ class ColmiConnection(private val context: Context, private val address: String)
             when (uuid) {
                 ColmiProtocol.CHAR_NOTIFY_V1 -> notifyV1.trySend(copy)
                 ColmiProtocol.CHAR_NOTIFY_V2 -> notifyV2.trySend(copy)
+                RingProtocol.ANSWER -> notifyMain.trySend(copy)
                 else -> Log.w(TAG, "Notification on unknown char: $uuid")
             }
         }
@@ -120,6 +124,14 @@ class ColmiConnection(private val context: Context, private val address: String)
             return false
         }
 
+        // Main and rescue are two service lists behind one address: a ring last seen on our firmware is never read from Android's cache.
+        if (context.rings.any { it.address == address && isOurs(it.firmware) }) {
+            requestHighPriority()
+            // hidden API, no public one drops the cache
+            runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(gatt) }.onFailure { Log.w(TAG, "No service refresh", it) }
+            delay(300) // it works in the background
+        }
+
         gatt!!.discoverServices()
         val discovered = withTimeoutOrNull(10_000) { discoveredDeferred.await() } ?: false
         if (!discovered) {
@@ -139,6 +151,15 @@ class ColmiConnection(private val context: Context, private val address: String)
     suspend fun writeCommand(data: ByteArray, timeoutMs: Long = 5_000): Boolean {
         return writeToChar(ColmiProtocol.CHAR_COMMAND, data, timeoutMs)
     }
+
+    /** The ring runs our main firmware: it has our service, and none of stock's. */
+    val isMain: Boolean get() = gatt?.getService(RingProtocol.SERVICE) != null
+
+    /** The name Android last saw this address advertise. */
+    val name: String? get() = gatt?.device?.name
+
+    /** One command to our main firmware; the reply comes on [notifyMain]. */
+    suspend fun writeMain(data: ByteArray): Boolean = writeToChar(RingProtocol.COMMAND, data, 5_000)
 
     // Read a text characteristic (Device Information); null when the ring lacks it or the read fails.
     suspend fun readString(charUuid: UUID, timeoutMs: Long = 5_000): String? {
@@ -172,7 +193,7 @@ class ColmiConnection(private val context: Context, private val address: String)
         val g = gatt ?: return false
         val allChars = g.services.flatMap { it.characteristics }
 
-        for (notifyUuid in listOf(ColmiProtocol.CHAR_NOTIFY_V1, ColmiProtocol.CHAR_NOTIFY_V2)) {
+        for (notifyUuid in if (isMain) listOf(RingProtocol.ANSWER) else listOf(ColmiProtocol.CHAR_NOTIFY_V1, ColmiProtocol.CHAR_NOTIFY_V2)) {
             val char = allChars.find { it.uuid == notifyUuid }
             if (char == null) {
                 Log.w(TAG, "Notify char not found: $notifyUuid")

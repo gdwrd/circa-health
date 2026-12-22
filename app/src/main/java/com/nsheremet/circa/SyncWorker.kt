@@ -161,6 +161,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             runCatching { setForeground(buildForegroundInfo("Syncing ring…")) }
                 .onFailure { if (it is CancellationException) throw it; log("Sync: no foreground") }
 
+            // log bytes an earlier run read from a ring on our firmware and could not send; nothing to do for a stock ring
+            runCatching { postTapes(applicationContext, log) }
+                .onFailure { if (it is CancellationException) throw it; log("Ring log: ${it.javaClass.simpleName}: ${it.message}") }
+
             // The active ring first, then the others until one is worn: the worn ring becomes active unless the user picked one.
             val ctx = applicationContext
             val known = ctx.rings
@@ -241,6 +245,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 log("Ring: could not connect")
                 return null
             }
+            if (conn.isMain) return syncMain(conn, address, vmUrl, log)
 
             // ── Battery ───────────────────────────────────────────────────
             conn.writePacket(ColmiProtocol.batteryRequest())
@@ -268,6 +273,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val hasMotion = ry02 || (build ?: 0) >= 3
             val bleName = runCatching { applicationContext.getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice(address.uppercase()).name }.getOrNull()
             applicationContext.rememberRing(address, bleName, fw)
+            if (isRescue(fw) || fw == null && bleName == RESCUE_NAME) {
+                log("Ring: it is in its rescue and records nothing: install a firmware file in Ring lab")
+                return null
+            }
             if (ringVersionLogged != address) {
                 val hw = conn.readString(ColmiProtocol.CHAR_HARDWARE_REV)
                 if (hw != null || fw != null) {
@@ -476,37 +485,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 activitySamples, stressSamples, spo2Samples, sleepSessions, wear, motion, temps, tempMetric(build)
             )
 
-            // Everything read is kept on the phone; every unsent row goes out, so a failed push is retried with no age limit.
-            val store = SampleStore.get(applicationContext)
             val ctx = applicationContext
-            val now = System.currentTimeMillis()
-            val phone = ctx.phoneSensor && ctx.usageAccess
-            val screen = if (phone) screenMetrics(ctx, if (ctx.lastScreenMs == 0L) now - 7 * 86_400_000L else ctx.lastScreenMs, now) else emptyList()
-            // shortcut: stamped at the hour and the larger value wins inside it, so an alarm moved earlier within the same hour is ignored until the next hour, upgrade if that bites
-            val alarm = (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).nextAlarmClock?.triggerTime
-            val alarmRows = if (phone && alarm != null) listOf(Metric("phone_next_alarm", mapOf("device" to "colmi_r02"), alarm / 1000.0, now - now % 3_600_000L)) else emptyList()
-            store.add(metrics + screen + alarmRows)
-            if (phone) ctx.lastScreenMs = screen.maxOfOrNull { it.timestampMs } ?: now
-            val pusher = MetricsPusher(vmUrl, applicationContext.apiToken)
-            var sent = 0
-            while (true) {
-                val chunk = store.unsent(5000)
-                if (chunk.isEmpty()) break
-                if (!pusher.push(chunk)) {
-                    log("Server: push FAILED for ${chunk.size} samples to $vmUrl (${pusher.lastResult}), ${store.stats().third} waiting")
-                    return RingSync(worn = false, sent = sent, deep = deep, pushed = false)
-                }
-                store.markSent(chunk)
-                sent += chunk.size
-            }
+            val sent = pushStored(metrics, vmUrl, log) ?: return RingSync(worn = false, sent = 0, deep = deep, pushed = false)
             motionSeq?.let { ctx.setMotionSeq(address, it) }
             temps.maxOfOrNull { it.timestampMs }?.let { ctx.lastTempMs = it }
-            if (sent == 0) {
-                Log.i(TAG, "No new metrics to push")
-                log("Server: nothing new to push")
-            } else {
-                log("Server: pushed $sent samples to $vmUrl (${pusher.lastResult})")
-            }
             // ── Automatic pulse reading (ST3): after the push, so a failed reading never costs the sync's data ──
             when (val skip = autoReadingSkip(ctx.autoReadings, ctx.lastAutoReadingMs, System.currentTimeMillis(), battery, wear?.worn, liveHrActive, ry02)) {
                 null -> autoReading(conn, address)
@@ -522,6 +504,69 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         } finally {
             conn.disconnect()
         }
+    }
+
+    /** Stores [metrics] and the phone's own rows, then sends every unsent row; how many went, null when a push failed (logged). */
+    private fun pushStored(metrics: List<Metric>, vmUrl: String, log: (String) -> Unit): Int? {
+        // Everything read is kept on the phone; every unsent row goes out, so a failed push is retried with no age limit.
+        val store = SampleStore.get(applicationContext)
+        val ctx = applicationContext
+        val now = System.currentTimeMillis()
+        val phone = ctx.phoneSensor && ctx.usageAccess
+        val screen = if (phone) screenMetrics(ctx, if (ctx.lastScreenMs == 0L) now - 7 * 86_400_000L else ctx.lastScreenMs, now) else emptyList()
+        // shortcut: stamped at the hour and the larger value wins inside it, so an alarm moved earlier within the same hour is ignored until the next hour, upgrade if that bites
+        val alarm = (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).nextAlarmClock?.triggerTime
+        val alarmRows = if (phone && alarm != null) listOf(Metric("phone_next_alarm", mapOf("device" to "colmi_r02"), alarm / 1000.0, now - now % 3_600_000L)) else emptyList()
+        store.add(metrics + screen + alarmRows)
+        if (phone) ctx.lastScreenMs = screen.maxOfOrNull { it.timestampMs } ?: now
+        val pusher = MetricsPusher(vmUrl, applicationContext.apiToken)
+        var sent = 0
+        while (true) {
+            val chunk = store.unsent(5000)
+            if (chunk.isEmpty()) break
+            if (!pusher.push(chunk)) {
+                log("Server: push FAILED for ${chunk.size} samples to $vmUrl (${pusher.lastResult}), ${store.stats().third} waiting")
+                return null
+            }
+            store.markSent(chunk)
+            sent += chunk.size
+        }
+        if (sent == 0) {
+            Log.i(TAG, "No new metrics to push")
+            log("Server: nothing new to push")
+        } else {
+            log("Server: pushed $sent samples to $vmUrl (${pusher.lastResult})")
+        }
+        return sent
+    }
+
+    /**
+     * A ring on our own main firmware ([MainRing]): its log goes to the server as it is, which makes the samples from it.
+     * An exception (link lost, no answer) is syncRing's: what was read stays on disk and the next run sends it.
+     */
+    private suspend fun syncMain(conn: ColmiConnection, address: String, vmUrl: String, log: (String) -> Unit): RingSync? {
+        val ctx = applicationContext
+        ctx.rememberRing(address, MAIN_NAME, ctx.rings.firstOrNull { it.address == address }?.firmware?.takeIf(::isMainFw) ?: MAIN_FW)
+        val r = readTape(ctx, address, conn, log)
+        conn.disconnect() // the link never waits for the server
+        ctx.rememberRing(address, MAIN_NAME, mainVersion(r.hello))
+        if (r.status == null) {
+            val version = r.hello.getValue("protocol")
+            val what = if (version > RingProtocol.VERSION) "Update the app" else "Update the ring's firmware in Ring lab"
+            log("Ring: it speaks protocol $version, this app ${RingProtocol.VERSION}. $what")
+            if (!protocolTold && canNotify()) { post(7, "Ring and app do not match", "$what: the ring keeps about a day of data."); protocolTold = true }
+            return null
+        }
+        val battery = mainBattery(r.status)
+        if (battery != null) onBattery(battery)
+        log("Ring: our firmware build ${r.hello["build"]}, read ${r.bytes} bytes of its log" +
+            (battery?.let { ", battery ${it.level}%" } ?: "") + (mainState(r.status)?.let { ", $it" } ?: ""))
+        val taped = postTapes(ctx, log)
+        val sent = pushStored(emptyList(), vmUrl, log) // the phone's own rows and what waited from a stock ring
+        if (!taped || sent == null) return RingSync(worn = false, sent = sent ?: 0, deep = false, pushed = false)
+        ctx.setRingSyncMs(address, System.currentTimeMillis())
+        // + 1: the log itself, so the run fetches the server's notifications
+        return RingSync(ringWorn(battery, r.status["worn"] == 1L, emptyList(), System.currentTimeMillis()), sent + 1, deep = false, pushed = true)
     }
 
     /** 75 s of light on the sync's connection through runLiveHr (its stop sequence, gate and push); ends after 10 s without an `A1 0C`. */
@@ -901,6 +946,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     companion object {
         /** True while runLiveHr (Measure now, Breathe) holds the ring; a sync then skips its turn. */
         @Volatile internal var liveHrActive = false
+        @Volatile private var protocolTold = false                 // one notification per process: the tape waits only a day
         @Volatile private var ringVersionLogged: String? = null   // the ring address the version line was logged for
 
         // Kick off the first sync immediately; each run re-schedules the next one.
