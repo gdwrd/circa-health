@@ -65,16 +65,25 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
-import androidx.compose.material.icons.rounded.IosShare
+import com.nsheremet.circa.Prefs.ownColors
+import com.nsheremet.circa.Prefs.pureBlack
+import com.nsheremet.circa.Prefs.themeMode
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import com.nsheremet.circa.Prefs.hiddenTiles
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RemoveCircle
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -213,6 +222,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     var pickCar by remember { mutableStateOf<List<BluetoothDevice>?>(null) } // the bonded devices while the Car dialog is open
     var driveNow by remember { mutableStateOf(System.currentTimeMillis()) }
     var pickInterval by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Confirm?>(null) }
     var showLog by remember { mutableStateOf(false) }
     var showLab by remember { mutableStateOf(false) }
     val stopScan = remember { arrayOfNulls<() -> Unit>(1) } // set while a scan runs
@@ -337,21 +347,20 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     }
 
     // MH0: null is the root list of groups; a group's name opens its page (pages, not nav routes, as Sync log is).
-    var page by rememberSaveable { mutableStateOf(initialPage) }
-    fun up(p: String?) = if (p == "My day tiles") "You" else null // the tiles page opens from You
-    BackHandler(enabled = page != null) { page = up(page) }
+    var page by rememberSaveable { mutableStateOf(firstPage(initialPage, backTo, ring.isNotEmpty(), url.isNotEmpty())) }
+    BackHandler(enabled = page != null) { page = null }
 
     if (showLog) return SyncLogScreen { showLog = false }
     if (showLab) return RingLabScreen { showLab = false }
 
-    fun synced(ms: Long) = if (ms == 0L) "Never" else SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(ms)) + clock(ms / 1000.0)
     fun open(group: String) { haptic.tick(); page = group }
+    val version = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() }
     val reduce = LocalReduceMotion.current
     AnimatedContent(
         page, label = "page",
         transitionSpec = {
             // iOS push: the page comes in from the right over the root, which drifts a third to the left; Back reverses it.
-            val push = targetState != null && up(initialState) != targetState
+            val push = targetState != null
             val move = spring<IntOffset>(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
             when {
                 reduce -> EnterTransition.None togetherWith ExitTransition.None
@@ -362,69 +371,95 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     ) { p ->
     LargeTitleScaffold(
         p ?: "Settings",
-        back = { if (p == null) onBack() else page = up(p) },
+        back = { if (p == null) onBack() else page = null },
     ) {
         when (p) {
         null -> {
         item {
             // The ring itself: its battery as the app's ring, its name, the last sync.
             val battery = ctx.lastBatteryPct
-            val low = battery in 0..20
-            val tone = if (low) c.signalHigh else c.readiness
             val name = remember(ring) {
                 if (ring.isEmpty()) "No ring set"
                 else runCatching { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter.getRemoteDevice(ring).name }.getOrNull() ?: "Your ring"
             }
             InsetCard {
-                Row(
-                    Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(tone.copy(alpha = 0.12f), tone.copy(alpha = 0f))))
-                        .clickable(role = Role.Button) { open("Ring") }.padding(AppSpace.l),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ScoreRing(battery / 100f, Modifier.size(76.dp), if (battery < 0) RingState.EMPTY else RingState.SOLID) {
-                        Text(if (battery < 0) "—" else "$battery%", style = AppType.headline.copy(fontFamily = AppType.title.fontFamily, fontWeight = FontWeight.ExtraBold))
+                Row(Modifier.fillMaxWidth().padding(AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
+                    ScoreRing(
+                        battery / 100f, Modifier.size(104.dp), if (battery < 0) RingState.EMPTY else RingState.SOLID,
+                        label = if (battery < 0) "Battery not read yet" else "Battery $battery%",
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(if (battery < 0) "—" else "$battery%", style = AppType.title)
+                            Text("battery", style = AppType.footnote, color = c.secondaryLabel)
+                        }
                     }
-                    Column(Modifier.weight(1f).padding(start = AppSpace.l)) {
+                    Column(Modifier.weight(1f)) {
                         Text(name, style = AppType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            when { battery < 0 -> "Battery not read yet"; ctx.lastCharging -> "Charging"; low -> "Battery low"; else -> "Battery" },
-                            style = AppType.subhead, color = if (low && !ctx.lastCharging) c.badText else c.secondaryLabel,
-                        )
-                        Text(
-                            when {
-                                lastSync == 0L -> "Never synced"
-                                android.text.format.DateUtils.isToday(lastSync) -> "Synced " + clock(lastSync / 1000.0)
-                                else -> "Synced " + SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(lastSync))
-                            }, style = AppType.subhead, color = c.secondaryLabel)
+                        val synced = when {
+                            lastSync == 0L -> "Never synced"
+                            android.text.format.DateUtils.isToday(lastSync) -> "Synced " + clock(lastSync / 1000.0)
+                            else -> "Synced " + SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(lastSync)) + clock(lastSync / 1000.0)
+                        }
+                        Text(synced + if (interval <= 0) " · sync off" else " · every ${intervalLabel(interval)}", style = AppType.subhead, color = c.secondaryLabel)
+                        when { battery < 0 -> "Battery not read yet"; ctx.lastCharging -> "Charging"; battery <= 20 -> "Battery low"; else -> null }
+                            ?.let { Text(it, style = AppType.subhead, color = c.secondaryLabel) }
+                        FilledTonalButton({
+                            SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "Sync started", Toast.LENGTH_SHORT).show()
+                        }, Modifier.padding(top = AppSpace.s).heightIn(min = 48.dp)) {
+                            Icon(Icons.Rounded.Sync, null, Modifier.size(18.dp))
+                            Text("Sync now", Modifier.padding(start = AppSpace.s))
+                        }
                     }
                 }
             }
         }
         item {
-            Group {
-                GroupRow("Ring", if (interval <= 0) "Sync off" else "Every ${intervalLabel(interval)}", Icons.Rounded.RadioButtonUnchecked) { open("Ring") }
-                GroupRow("You", steps.toIntOrNull()?.let { "%,d steps".format(it) }.orEmpty(), Icons.Rounded.Person) { open("You") }
-            }
-        }
-        med?.let { s ->
-            item {
-                Group {
-                    val started = (s["medication_started"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    GroupRow("Medication", if (started.isEmpty()) "Off" else clock((s["medication_time"] as? JsonPrimitive)?.contentOrNull.orEmpty()), Icons.Rounded.Medication) { open("Medication") }
-                    val n = things.count(String::isNotBlank)
-                    GroupRow("Mind", when (n) { 0 -> "None"; 1 -> "1 thing"; else -> "$n things" }, Icons.Rounded.Psychology) { open("Mind") }
-                }
+            SettingsGroup("Ring and phone") {
+                val battery = ctx.lastBatteryPct
+                GroupRow(
+                    "Ring", (if (interval <= 0) "Sync off" else "Every ${intervalLabel(interval)}") + " · stress readings " + if (ctx.autoReadings) "on" else "off",
+                    lead = { ScoreRing(battery / 100f, Modifier.size(40.dp), if (battery < 0) RingState.EMPTY else RingState.SOLID, animate = false) },
+                ) { open("Ring") }
+                val phone = listOf(phoneOn, holdOn, movesOn).count { it }
+                GroupRow("Phone sensors", if (phone == 0) "Off" else "$phone on", Icons.Rounded.PhoneAndroid) { open("Phone sensors") }
             }
         }
         item {
-            Group {
+            SettingsGroup("You and your day") {
+                val need = sleepNeed.replace(',', '.').toFloatOrNull()?.let { duration((it * 60).roundToInt()) }
+                GroupRow("You", listOfNotNull(steps.toIntOrNull()?.let { "Step goal %,d".format(it) }, need?.let { "sleep need $it" }).joinToString(" · "), Icons.Rounded.Person) { open("You") }
+                val tiles = INTAKES.count { it.first !in hiddenTiles }
+                val marks = things.count(String::isNotBlank)
+                GroupRow(
+                    "Today and logging", (if (tiles == 1) "1 tile" else "$tiles tiles") + if (med == null) "" else if (marks == 1) " · 1 thing to mark" else " · $marks things to mark",
+                    Icons.Rounded.EditNote,
+                ) { open("Today and logging") }
+                GroupRow("Medication and mind", med?.let { s ->
+                    fun text(k: String) = (s[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    (if (text("medication_started").isEmpty()) "No medication" else "Dose at " + clock(text("medication_time"))) + " · questionnaire " + if (text("phq") == "1") "on" else "off"
+                } ?: "Needs the server", Icons.Rounded.Medication, enabled = med != null) { open("Medication and mind") }
+            }
+        }
+        item {
+            SettingsGroup("What Circa tells you") {
+                GroupRow("Reports", when {
+                    !writerOn -> "Written notes off"
+                    provider == "phone" -> "Written on this phone"
+                    else -> "Written by " + PROVIDERS.first { it.first == provider }.second
+                }, Icons.AutoMirrored.Rounded.Article) { open("Reports") }
                 val muted = (med?.get("muted") as? JsonPrimitive)?.contentOrNull.orEmpty().split(',')
                 val on = (if (med == null) 0 else NOTIFY_GROUPS.sumOf { g -> g.second.count { it.first !in muted } }) + (if (ctx.batteryAlerts) 1 else 0)
                 GroupRow("Notifications", if (!notifyGranted || on == 0) "Off" else "$on on", Icons.Rounded.Notifications) { open("Notifications") }
-                val phone = listOf(phoneOn, holdOn, movesOn).count { it }
-                GroupRow("Phone", if (phone == 0) "Off" else "$phone on", Icons.Rounded.PhoneAndroid) { open("Phone") }
-                GroupRow("Reports", if (writerOn) "On" else "Off", Icons.AutoMirrored.Rounded.Article) { open("Reports") }
-                GroupRow("Data", if (med == null) "Needs the server" else "", Icons.Rounded.IosShare, enabled = med != null) { open("Data") }
+            }
+        }
+        item {
+            SettingsGroup("The app") {
+                GroupRow(
+                    "Appearance", (if (ctx.ownColors) "Circa's own colours" else "Colour from your wallpaper") + " · ${ctx.themeMode} theme", Icons.Rounded.Palette,
+                ) { open("Appearance") }
+                GroupRow("Server and data", serverState(url, med != null), Icons.Rounded.Cloud) { open("Server and data") }
+                GroupRow("About", "Circa $version", Icons.Rounded.Info) { open("About") }
             }
         }
         item {
@@ -434,23 +469,15 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(c.brandTile), contentAlignment = Alignment.Center) {
                     Image(painterResource(R.drawable.ic_launcher_fg), contentDescription = null, modifier = Modifier.requiredSize(66.dp))
                 }
-                Text(
-                    "Circa " + ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName,
-                    style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs),
-                )
+                Text("Circa $version", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs))
             }
         }
         }
         "Ring" -> {
+        // Today's "Connect the server" row names this page too.
+        if (url.isEmpty()) item { Group { ChevronRow("Connect the server", "Set its URL and token") { open("Server and data") } } }
         item {
-            SettingsGroup(null, "Each sync reads new data from the ring and pushes it to the server.") {
-                ValueRow("Last sync", synced(lastSync))
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Sync now") {
-                    SyncWorker.runNow(ctx)
-                    Toast.makeText(ctx, "Sync started", Toast.LENGTH_SHORT).show()
-                }
-                Hairline(Modifier.padding(start = AppSpace.l))
+            SettingsGroup(null, "Each sync reads new data from the ring and pushes it to the server. Android delays background sync while battery optimisation is on.") {
                 val battery = ctx.lastBatteryPct
                 val stretch = when {
                     interval <= 0 -> ""
@@ -459,13 +486,16 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     else -> ""
                 }
                 ChevronRow("Sync every", intervalLabel(interval) + stretch) { pickInterval = true }
+                ChevronRow("Android battery", if (batteryOk) "Unrestricted" else "Optimised") {
+                    if (!batteryOk) MainActivity.requestBatteryExemption(ctx)
+                    else Toast.makeText(ctx, "Already unrestricted", Toast.LENGTH_SHORT).show()
+                }
             }
         }
         val known = ctx.rings
         if (known.isNotEmpty()) item {
             SettingsGroup("Rings", "Rings that have synced. The app follows the ring you are wearing; a ring you tap stays active until a sync sees it worn.") {
                 known.forEachIndexed { i, r ->
-                    if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
                     ChevronRow(r.name ?: r.address, if (r.address == ring) "Active" else "", ringCaption(r.firmware)) {
                         if (r.address != ring) { ring = r.address; ctx.ringAddress = ring; ctx.ringPicked = true }
                     }
@@ -473,52 +503,14 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
         }
         item {
+            SettingsGroup("Find your ring") {
+                FieldRow("Address", ring, "Not configured") { ring = it.trim(); ctx.ringAddress = ring.takeIf { a -> a.isNotEmpty() }; ctx.ringPicked = true; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
+                ButtonRow(if (scanning) "Scanning…" else "Scan for ring", enabled = !scanning, onClick = ::startScan)
+            }
+        }
+        item {
             SettingsGroup(null, "A sync takes a stress reading about every 30 minutes, day and night, while the ring is worn: about a minute of ring light each time. Uses ring battery.") {
                 SwitchRow("Automatic stress readings", ctx.autoReadings) { ctx.autoReadings = it }
-            }
-        }
-        item {
-            SettingsGroup(
-                "Setup",
-                "Point the server at the backend (:8429). " +
-                    "Android delays background sync while battery optimisation is on.\n\n" +
-                    if (stored.first == 0) "Stored on this phone: no samples yet"
-                    else "Stored on this phone: ${"%,d".format(stored.first)} samples since " +
-                        SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(stored.second)) + " · ${"%,d".format(stored.third)} waiting to send",
-            ) {
-                FieldRow("Address", ring, "Not configured") { ring = it.trim(); ctx.ringAddress = ring.takeIf { a -> a.isNotEmpty() }; ctx.ringPicked = true; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow(if (scanning) "Scanning…" else "Scan for ring", enabled = !scanning, onClick = ::startScan)
-                Hairline(Modifier.padding(start = AppSpace.l))
-                FieldRow("URL", url, "http://host:8429", KeyboardType.Uri) { url = it.trim(); ctx.vmUrl = url; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                FieldRow("Token", token, "Optional", KeyboardType.Password, password = true) { token = it.trim(); ctx.apiToken = token }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ChevronRow("Android battery", if (batteryOk) "Unrestricted" else "Optimised") {
-                    if (!batteryOk) MainActivity.requestBatteryExemption(ctx)
-                    else Toast.makeText(ctx, "Already unrestricted", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        item {
-            SettingsGroup("Developer", "For troubleshooting.") {
-                ChevronRow("Sync log", "") { showLog = true }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ChevronRow("Ring lab", "") { showLab = true }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Clear cached data") {
-                    Api.clearCache(ctx)
-                    Toast.makeText(ctx, "Cache cleared", Toast.LENGTH_SHORT).show()
-                }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Send all history") {
-                    activity.lifecycleScope.launch {
-                        withContext(Dispatchers.IO) { SampleStore.get(ctx).markAllUnsent() }
-                        storedTick++
-                        SyncWorker.runNow(ctx)
-                        Toast.makeText(ctx, "Sync started", Toast.LENGTH_SHORT).show()
-                    }
-                }
             }
         }
         }
@@ -533,7 +525,6 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                         if (birth.isEmpty()) patchMed("birth_year", JsonPrimitive(""))
                         else if (y != null && birth.length == 4 && y in 1900..LocalDate.now().year) patchMed("birth_year", JsonPrimitive(birth))
                     }
-                    Hairline(Modifier.padding(start = AppSpace.l))
                 }
                 // Out of range (NaN and Infinity fail both comparisons): nothing is stored or sent, the row shows the range.
                 fun goal(s: String) = s.toIntOrNull()?.takeIf { it in 1000..100000 }
@@ -542,7 +533,6 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     steps = it.filter(Char::isDigit)
                     saveGoal("step_goal", goal(steps))
                 }
-                Hairline(Modifier.padding(start = AppSpace.l))
                 FieldRow("Sleep need (h)", sleepNeed, "7.5", KeyboardType.Decimal, supporting = if (need(sleepNeed) == null) "Above 4, up to 12" else null) {
                     sleepNeed = it
                     saveGoal("sleep_need_min", need(it)?.let { h -> (h * 60).roundToInt() })
@@ -553,28 +543,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             item {
                 SettingsGroup(null, "Wake times set tonight's bedtime plan; weekends mean the nights before Saturday and Sunday.") {
                     listOf("wake_weekday" to "Wake up · weekdays", "wake_weekend" to "Wake up · weekends").forEachIndexed { i, (k, title) ->
-                        if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
                         ChevronRow(title, (s[k] as? JsonPrimitive)?.contentOrNull.orEmpty().ifEmpty { null }?.let(::clock) ?: "Off") { pickWake = k }
-                    }
-                }
-            }
-            item {
-                SettingsGroup(null, "Calm mode: words instead of numbers. Numbers stay one tap away.") {
-                    key(patchFailed) {
-                        SwitchRow("Calm mode", (s["calm"] as? JsonPrimitive)?.contentOrNull == "1") { on ->
-                            haptic.tick()
-                            patchMed("calm", JsonPrimitive(if (on) "1" else ""))
-                        }
-                    }
-                }
-            }
-            item {
-                SettingsGroup(null, "Guess first: say how recovered you feel before the scores show.") {
-                    key(patchFailed) {
-                        SwitchRow("Guess first", (s["guess"] as? JsonPrimitive)?.contentOrNull == "1") { on ->
-                            haptic.tick()
-                            patchMed("guess", JsonPrimitive(if (on) "1" else ""))
-                        }
                     }
                 }
             }
@@ -584,13 +553,47 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 }
             }
         }
+        }
+        "Today and logging" -> {
         item {
-            SettingsGroup(null) {
-                ChevronRow("My day tiles", "${INTAKES.count { it.first !in hiddenTiles }} on") { open("My day tiles") }
+            SettingsGroup("My day tiles", "The \"I had\" tiles in Fill in. A hidden tile keeps what it already logged.") {
+                INTAKES.forEach { (kind, label, icon) ->
+                    SwitchRow(label, kind !in hiddenTiles, lead = {
+                        Notch()
+                        Icon(icon, null, Modifier.size(24.dp))
+                    }) { on ->
+                        haptic.tick()
+                        hiddenTiles = if (on) hiddenTiles - kind else hiddenTiles + kind
+                        ctx.hiddenTiles = hiddenTiles
+                    }
+                }
+            }
+        }
+        med?.let { s ->
+            item {
+                SettingsGroup("Things to mark", "Name something that comes and goes: a migraine, an afternoon crash, heartburn. Tap it when it happens and " +
+                    "Circa shows what your body did the day before. Clear the name to stop; old marks are kept.") {
+                    things.forEachIndexed { i, name ->
+                        FieldRow("Thing ${i + 1}", name, "Not set") {
+                            things = things.toMutableList().also { l -> l[i] = it.take(24) }
+                            saveMark(i + 1, things[i])
+                        }
+                    }
+                }
+            }
+            item {
+                SettingsGroup("Morning") {
+                    key(patchFailed) {
+                        SwitchRow("Guess first", (s["guess"] as? JsonPrimitive)?.contentOrNull == "1", supporting = "Say how recovered you feel before the scores show") { on ->
+                            haptic.tick()
+                            patchMed("guess", JsonPrimitive(if (on) "1" else ""))
+                        }
+                    }
+                }
             }
         }
         }
-        "Medication" -> med?.let { s ->
+        "Medication and mind" -> med?.let { s ->
             val started = (s["medication_started"] as? JsonPrimitive)?.contentOrNull.orEmpty()
             item {
                 SettingsGroup(null, "Used to mark doses on the Heart screen and to compare your heart rate with the days before you started.") {
@@ -600,17 +603,13 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                         }
                     }
                     if (started.isNotEmpty()) {
-                        Hairline(Modifier.padding(start = AppSpace.l))
                         FieldRow("Name", medName, "Not set") {
                             medName = it.take(40)
                             goalJobs["medication_name"]?.cancel()
                             goalJobs["medication_name"] = activity.lifecycleScope.launch { delay(800); patchMed("medication_name", JsonPrimitive(medName.trim())) }
                         }
-                        Hairline(Modifier.padding(start = AppSpace.l))
                         ChevronRow("Started on", runCatching { LocalDate.parse(started).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())) }.getOrDefault(started)) { pickStart = true }
-                        Hairline(Modifier.padding(start = AppSpace.l))
                         ChevronRow("Usual time", clock((s["medication_time"] as? JsonPrimitive)?.contentOrNull.orEmpty())) { pickTime = true }
-                        Hairline(Modifier.padding(start = AppSpace.l))
                         ChevronRow("Active window", "${(s["medication_window_h"] as? JsonPrimitive)?.doubleOrNull?.toInt() ?: "—"} h") { pickWindow = true }
                     }
                 }
@@ -631,23 +630,8 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Icons.Rounded.RemoveCircle, "Delete", tint = c.tint, modifier = Modifier.size(22.dp)) }
                         }
-                        Hairline(Modifier.padding(start = AppSpace.l))
                     }
                     ButtonRow("Add dose step") { addStep = "" to LocalDate.now() }
-                }
-            }
-        }
-        "Mind" -> if (med != null) {
-            item {
-                SettingsGroup("Things to mark", "Name something that comes and goes: a migraine, an afternoon crash, heartburn. Tap it when it happens and " +
-                    "Circa shows what your body did the day before. Clear the name to stop; old marks are kept.") {
-                    things.forEachIndexed { i, name ->
-                        if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
-                        FieldRow("Thing ${i + 1}", name, "Not set") {
-                            things = things.toMutableList().also { l -> l[i] = it.take(24) }
-                            saveMark(i + 1, things[i])
-                        }
-                    }
                 }
             }
             item {
@@ -661,7 +645,36 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 }
             }
         }
+        "Reports" -> {
+        item {
+            val writer = PROVIDERS.first { it.first == provider }.second
+            SettingsGroup(null, if (provider == "phone") "Circa can write each report card as a short note, on this phone, with an open model (Gemma 4). " +
+                "Nothing you write or measure leaves the phone for it. Without the model the cards show their plain text."
+                else "Circa can write each report card as a short note with a model from $writer, using your own key. " +
+                    "The facts in the note's prompt, your health figures and your name, are sent to $writer for it.") {
+                SwitchRow("Write reports", writerOn) { on ->
+                    haptic.tick()
+                    ctx.reportWriter = on; writerOn = on
+                    offerModel = on
+                }
+                FieldRow("Your name", reportName, "Not set") { reportName = it.take(24); ctx.reportName = reportName }
+                ChevronRow("Written by", writer) { pickWriter = true }
+                if (provider == "phone") ReportModelRows(offerModel) { offerModel = false } else CloudModelRows(provider)
+            }
+        }
+        }
         "Notifications" -> {
+            if (!notifyGranted) item {
+                InsetCard(color = MaterialTheme.colorScheme.primaryContainer) {
+                    Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                        Text("Notifications are off", style = AppType.headline)
+                        Text("Allow notifications for Circa in Android settings to receive these.", style = AppType.subhead)
+                        TintButton("Open Android settings", main = true) {
+                            ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                        }
+                    }
+                }
+            }
             val muted = (med?.get("muted") as? JsonPrimitive)?.contentOrNull.orEmpty().split(',').filter(String::isNotEmpty)
             // Without the backend only the phone's own Ring battery alert is left (in Day).
             val groups = NOTIFY_GROUPS.filter { med != null || it.first == "Day" }
@@ -669,12 +682,9 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 item {
                     SettingsGroup(
                         header,
-                        if (gi < groups.lastIndex) null
-                        else if (notifyGranted) "Notifications arrive with a sync, so they can run a few minutes late."
-                        else "Allow notifications for Circa in Android settings to receive these.",
+                        if (gi < groups.lastIndex) null else "Notifications arrive with a sync, so they can run a few minutes late.",
                     ) {
                         if (med != null) kinds.forEachIndexed { i, (kind, title) ->
-                            if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
                             key(patchFailed) {
                                 SwitchRow(title, kind !in muted, enabled = notifyGranted) { on ->
                                     patchMed("muted", JsonPrimitive((if (on) muted - kind else muted + kind).joinToString(",")))
@@ -682,14 +692,13 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                             }
                         }
                         if (header == "Day") {
-                            if (med != null) Hairline(Modifier.padding(start = AppSpace.l))
                             SwitchRow("Ring battery", ctx.batteryAlerts, enabled = notifyGranted) { ctx.batteryAlerts = it }
                         }
                     }
                 }
             }
         }
-        "Phone" -> {
+        "Phone sensors" -> {
         item {
             SettingsGroup(null, "Screen on/off times fix nights where you scrolled in bed. Only the times are sent." +
                 (if (phoneOn && !usageOk) " Allow Usage access for Circa to start. Greyed out? In App info, tap ⋮ › Allow restricted settings first." else "")) {
@@ -699,7 +708,6 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     if (on && !ctx.usageAccess) ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                 }
                 if (phoneOn && !usageOk) {
-                    Hairline(Modifier.padding(start = AppSpace.l))
                     ChevronRow("Usage access", "Off") { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
                 }
             }
@@ -715,7 +723,6 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     if (on && !ctx.notificationAccess) ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
                 if (holdOn && !listenOk) {
-                    Hairline(Modifier.padding(start = AppSpace.l))
                     ChevronRow("Notification access", "Off") { haptic.tick(); ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 }
             }
@@ -741,7 +748,6 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     if (!hasPermissions()) requestPermissions()
                     else pickCar = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices.orEmpty().toList()
                 }
-                Hairline(Modifier.padding(start = AppSpace.l))
                 val facts = remember(driveNow) { driveFacts(ctx, driveNow) }
                 Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s), verticalArrangement = Arrangement.Center) {
                     Text("Right now", style = AppType.body)
@@ -751,48 +757,53 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
         }
         }
-        "My day tiles" -> {
+        "Appearance" -> {
         item {
-            SettingsGroup(null, "The \"I had\" tiles in My day. A hidden tile keeps what it already logged.") {
-                INTAKES.forEachIndexed { i, (kind, label, _) ->
-                    if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
-                    SwitchRow(label, kind !in hiddenTiles) { on ->
+            SettingsGroup("Colour") {
+                ChoiceRow("Colour source", "The wallpaper's colours or Circa's own indigo", Icons.Rounded.Palette, listOf("Wallpaper", "Circa"), if (ctx.ownColors) 1 else 0) { ctx.ownColors = it == 1 }
+            }
+        }
+        item {
+            SettingsGroup("Theme") {
+                val modes = listOf("system", "light", "dark")
+                ChoiceRow("Theme", "System follows the phone", Icons.Rounded.Contrast, listOf("System", "Light", "Dark"), modes.indexOf(ctx.themeMode)) { ctx.themeMode = modes[it] }
+                SwitchRow("Pure black", ctx.pureBlack, supporting = "A black page in the dark theme", icon = Icons.Rounded.DarkMode) { haptic.tick(); ctx.pureBlack = it }
+            }
+        }
+        item {
+            SettingsGroup("Numbers") {
+                key(patchFailed) {
+                    SwitchRow(
+                        "Calm mode", (med?.get("calm") as? JsonPrimitive)?.contentOrNull == "1", enabled = med != null,
+                        supporting = if (med == null) "Needs the server" else "Words instead of numbers. Numbers stay one tap away.", icon = Icons.Rounded.TextFields,
+                    ) { on ->
                         haptic.tick()
-                        hiddenTiles = if (on) hiddenTiles - kind else hiddenTiles + kind
-                        ctx.hiddenTiles = hiddenTiles
+                        patchMed("calm", JsonPrimitive(if (on) "1" else ""))
                     }
                 }
             }
         }
         }
-        "Reports" -> {
+        "Server and data" -> {
         item {
-            val writer = PROVIDERS.first { it.first == provider }.second
-            SettingsGroup(null, if (provider == "phone") "Circa can write each report card as a short note, on this phone, with an open model (Gemma 4). " +
-                "Nothing you write or measure leaves the phone for it. Without the model the cards show their plain text."
-                else "Circa can write each report card as a short note with a model from $writer, using your own key. " +
-                    "The facts in the note's prompt, your health figures and your name, are sent to $writer for it.") {
-                SwitchRow("Write reports", writerOn) { on ->
-                    haptic.tick()
-                    ctx.reportWriter = on; writerOn = on
-                    offerModel = on
-                }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                FieldRow("Your name", reportName, "Not set") { reportName = it.take(24); ctx.reportName = reportName }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                ChevronRow("Written by", writer) { pickWriter = true }
-                Hairline(Modifier.padding(start = AppSpace.l))
-                if (provider == "phone") ReportModelRows(offerModel) { offerModel = false } else CloudModelRows(provider)
+            SettingsGroup(
+                "Server",
+                "Point the server at the backend (:8429).\n\n" +
+                    if (stored.first == 0) "Stored on this phone: no samples yet"
+                    else "Stored on this phone: ${"%,d".format(stored.first)} samples since " +
+                        SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(stored.second)) + " · ${"%,d".format(stored.third)} waiting to send",
+            ) {
+                ValueRow("Status", serverState(url, med != null))
+                FieldRow("URL", url, "http://host:8429", KeyboardType.Uri) { url = it.trim(); ctx.vmUrl = url; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
+                FieldRow("Token", token, "Optional", KeyboardType.Password, password = true) { token = it.trim(); ctx.apiToken = token }
             }
         }
-        }
-        "Data" -> med?.let { s ->
+        med?.let { s ->
         item {
-            SettingsGroup(null, "The last 90 days as a one-page PDF or a spreadsheet file. Estimates from a consumer ring, not medical measurements.") {
+            SettingsGroup("Your data", "The last 90 days as a one-page PDF or a spreadsheet file. Estimates from a consumer ring, not medical measurements.") {
                 ButtonRow("Share report", enabled = !sharing) {
                     share("circa-report.pdf", "application/pdf") { Api.exportCsv(ctx)?.let { csv -> { f: File -> writeReport(ctx, csv, f) } } }
                 }
-                Hairline(Modifier.padding(start = AppSpace.l))
                 ButtonRow("Export CSV", enabled = !sharing) {
                     share("circa-export.csv", "text/csv") { Api.exportCsv(ctx)?.let { csv -> { f: File -> f.writeText(csv) } } }
                 }
@@ -809,8 +820,48 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
         }
         }
+        item {
+            SettingsGroup("Repair") {
+                ButtonRow("Clear cached data") {
+                    confirm = Confirm("Clear cached data?", "Removes the server's answers kept on this phone; they load again when it is reached. Your samples stay.", "Clear") {
+                        Api.clearCache(ctx)
+                        Toast.makeText(ctx, "Cache cleared", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                ButtonRow("Send all history") {
+                    confirm = Confirm("Send all history?", "Sends every sample stored on this phone to the server again. Nothing is deleted.", "Send") {
+                        activity.lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { SampleStore.get(ctx).markAllUnsent() }
+                            storedTick++
+                            SyncWorker.runNow(ctx)
+                            Toast.makeText(ctx, "Sync started", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+        }
+        "About" -> {
+        item { Group { ValueRow("Version", version) } }
+        item {
+            SettingsGroup("Developer", "For troubleshooting.") {
+                ChevronRow("Sync log", "") { showLog = true }
+                ChevronRow("Ring lab", "") { showLab = true }
+            }
+        }
+        }
         }
     }
+    }
+
+    confirm?.let { q ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(q.title) },
+            text = { Text(q.text, style = AppType.body) },
+            confirmButton = { TextButton({ confirm = null; q.act() }) { Text(q.button) } },
+            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
+        )
     }
 
     if (pickInterval) {
@@ -1112,7 +1163,7 @@ private fun writeReport(ctx: Context, csv: String, out: File) = onePage(ctx, out
  * step) and GET /mind?days=14. Only what was logged: no advice, no verdicts. A section with nothing to show is left out.
  */
 /**
- * A shared file (Settings › Data, Body › Mind): [load] fetches the data and returns the writer (null: could not load);
+ * A shared file (Settings › Server and data, Body › Mind): [load] fetches the data and returns the writer (null: could not load);
  * the file goes into cacheDir/share/[name], then the system share sheet. [busy] is true while it runs.
  */
 internal fun shareFile(activity: ComponentActivity, name: String, mime: String, busy: (Boolean) -> Unit, load: suspend () -> ((File) -> Unit)?) {
@@ -1256,6 +1307,24 @@ private fun writeTitration(ctx: Context, out: File, settings: JsonObject, medica
     put("Estimates from a consumer ring and the user's own ratings, not medical measurements.", 297.5f, 806f, 9f, grey, align = Paint.Align.CENTER)
 }
 
+/** The question before an action on all of the stored data; [act] runs on [button]. */
+private class Confirm(val title: String, val text: String, val button: String, val act: () -> Unit)
+
+/** The page Settings opens on. Today's setup card says "Ring" for the server too, and Reports opens Settings only for its own page. */
+internal fun firstPage(asked: String?, from: String, ringSet: Boolean, serverSet: Boolean): String? = when {
+    asked == "Ring" && ringSet && !serverSet -> "Server and data"
+    asked == null && from == "Reports" -> "Reports"
+    else -> asked
+}
+
+/** [answered]: the settings were read, from the server or from its last good answer. */
+private fun serverState(url: String, answered: Boolean) = when {
+    url.isEmpty() -> "Not set"
+    Api.unreachable.value || Api.stale.value != null -> "Server unreachable"
+    answered -> "Connected"
+    else -> "Not connected"
+}
+
 private val INTERVALS = listOf(5, 15, 30, 60, 0)
 
 private fun intervalLabel(m: Int) = if (m <= 0) "Off" else "$m min"
@@ -1284,14 +1353,12 @@ private fun SyncLogScreen(onBack: () -> Unit) {
         back = onBack,
     ) {
         item {
-            InsetCard {
+            Group {
                 ButtonRow("Refresh") { lines = SyncLog.read(ctx) }
-                Hairline(Modifier.padding(start = AppSpace.l))
                 ButtonRow("Sync now") {
                     SyncWorker.runNow(ctx)
                     Toast.makeText(ctx, "Sync started — tap Refresh in a minute", Toast.LENGTH_SHORT).show()
                 }
-                Hairline(Modifier.padding(start = AppSpace.l))
                 ButtonRow("Clear log") { SyncLog.clear(ctx); lines = emptyList() }
             }
         }
@@ -1393,9 +1460,22 @@ private fun ChevronRow(title: String, value: String, caption: String? = null, on
     GroupRow(title, caption ?: value.ifEmpty { null }, value = value.takeIf { caption != null && it.isNotEmpty() }, onClick = onClick)
 
 @Composable
-private fun SwitchRow(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(
+    title: String, checked: Boolean, enabled: Boolean = true, supporting: String? = null, icon: ImageVector? = null, lead: (@Composable () -> Unit)? = null,
+    onChange: (Boolean) -> Unit,
+) {
     var on by remember(checked) { mutableStateOf(checked) }
-    GroupRow(title, enabled = enabled, trailing = { AppSwitch(on, { on = it; onChange(it) }, enabled) })
+    GroupRow(title, supporting, icon, lead, enabled = enabled, trailing = { AppSwitch(on, { on = it; onChange(it) }, enabled) })
+}
+
+/** Row with its few choices as connected buttons under it. */
+@Composable
+private fun ChoiceRow(title: String, supporting: String, icon: ImageVector, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    Column {
+        GroupRow(title, supporting, icon)
+        Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { Segmented(options, selected) { haptic.tick(); onSelect(it) } }
+    }
 }
 
 /** Date picker limited to today and earlier; [onPick] gets an ISO date. */

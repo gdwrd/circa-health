@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -30,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nsheremet.circa.CloudModel
@@ -60,17 +57,7 @@ internal fun CloudModelRows(provider: String) {
     var result by remember(provider) { mutableStateOf<Pair<Boolean, String>?>(null) } // ok to the line shown
 
     FieldRow("API key", key, "Not set", KeyboardType.Password, password = true) { key = it.trim(); ctx.setCloudKey(provider, key); result = null }
-    Hairline(Modifier.padding(start = AppSpace.l))
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { picking = true }.padding(horizontal = AppSpace.l),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Model", style = AppType.body, modifier = Modifier.width(120.dp))
-        Text(model.ifEmpty { "Not chosen" }, style = AppType.body, color = c.secondaryLabel, textAlign = TextAlign.End,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text("  ›", style = AppType.body, color = c.secondaryLabel)
-    }
-    Hairline(Modifier.padding(start = AppSpace.l))
+    GroupRow("Model", model.ifEmpty { "Not chosen" }) { picking = true }
     ButtonRow(if (testing) "Testing…" else "Test", enabled = !testing && key.isNotEmpty() && model.isNotEmpty()) {
         testing = true; result = null
         scope.launch {
@@ -88,7 +75,7 @@ internal fun CloudModelRows(provider: String) {
         }
     }
     result?.let { (ok, line) ->
-        Text(line, style = AppType.footnote, color = if (ok) c.goodText else c.error, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s))
+        Text(line, style = AppType.footnote, color = if (ok) c.goodText else c.error, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.m))
     }
 
     if (picking) ModelPicker(provider, key, model, onDismiss = { picking = false }) { id ->
@@ -134,7 +121,7 @@ private fun ModelPicker(provider: String, key: String, current: String, onDismis
                     else -> {
                         BasicTextField(
                             query, { query = it },
-                            modifier = Modifier.fillMaxWidth().background(c.background, RoundedCornerShape(10.dp)).padding(horizontal = AppSpace.m, vertical = AppSpace.s),
+                            modifier = Modifier.fillMaxWidth().background(c.background, AppShape.small).padding(horizontal = AppSpace.m, vertical = AppSpace.s),
                             singleLine = true,
                             textStyle = AppType.body.copy(color = c.label),
                             cursorBrush = SolidColor(c.tint),

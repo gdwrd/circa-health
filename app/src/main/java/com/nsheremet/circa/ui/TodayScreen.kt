@@ -568,7 +568,7 @@ private fun SetupCard(ring: Boolean, server: Boolean, you: Boolean, onOpen: (Str
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     Section("Set up Circa") {
-        listOf(Triple("Find your ring", ring, "Ring"), Triple("Connect the server", server, "Ring"), Triple("About you", you, "You")).forEachIndexed { i, (label, done, page) ->
+        listOf(Triple("Find your ring", ring, "Ring"), Triple("Connect the server", server, "Server and data"), Triple("About you", you, "You")).forEachIndexed { i, (label, done, page) ->
             if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
             Row(
                 Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); onOpen(page) }.padding(AppSpace.l),
