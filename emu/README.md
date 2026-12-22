@@ -9,6 +9,8 @@ Tools for the Colmi RY02 ring's firmware (Realtek RTL8762E, image `RY02_3.00.33_
 | `viewer.html` | Replays a recorded run (`--trace trace.js`): spinning ring, chip-to-sensor diagram, event log. |
 | `test_ringemu.py` | End-to-end tests: heart rate, the patch, installing the patch over the emulated Bluetooth update, the exception layer and the real kernel. |
 | `test_replay.py` | Replay tests: round trips through our build's streams (no recording needed) and the recordings in `../recordings`, when there. |
+| `day.py` | A scripted 24 h day on the power meter, for stock or our `first.bin`: `python day.py --image stock`, `--variant workout`; results in `docs/newfw/POWER.md`. |
+| `test_power.py` | The meter's arithmetic, stock against `NF3`, and the battery budget of our firmware (2 h of the day; `RINGEMU_LONG=1`: whole days). |
 | `sweep.py` | Seeded sweep of the light-stream restart scenario under the real kernel (`python sweep.py --runs 300`, `--only SEED`; `--stack real` runs the ring's own Bluetooth upper stack; `--batch-hold LO HI` holds every PPG batch so the measurement stop can land inside it, FW17; `--image` runs an older build). |
 | `rombootprobe.py` | Runs the ROM's own reset handler through the Bluetooth lower stack's init to `os_sched_start`; `--hci` then sends the upper stack's HCI init through the ROM's real `hci_if` and lower stack, `--spin` runs its hardware polls with the hardware held busy. |
 | `ringprobe.py` | Talks to the real ring from a PC (`bleak`): timed command plans, and on ca0003 or later `peek` / `dump` memory (`A1 10`) and `crash` (`A1 11`, boot counter and crash record); on ca0004 `aon` (`A1 12`) and the watchdog latch in `crash`; on ca0005 also the watchdog experiment's counters (FW16f, never flashed); on ca0006 `fault-select` (`A1 13`) and a HardFault's chosen word in `crash` (FW16g). Any ring (T2a): `scan` (no connect), `info` (name, 2a26/2a27 revisions, every service), `plan` steps `t:v2:hex` (raw bytes to V2 `de5bf72a`) and `plan --out file`. `python ringprobe.py -h`. |
@@ -241,7 +243,7 @@ looks at no pad: test sleep with `kernel="real"`.
 - Wakes: the power manager's RTC comparators (RTOS timers and the radio), the app's RTC comparators with their wake bit, an enabled
   pad, a radio event. `Emu.wakes` counts them by kind; the AON watchdog runs on or stops as its bits say.
 - `Emu.time_account()`: microseconds active, idle and in deep sleep (they sum to the time since `boot`), and the time each block's
-  clock was on. No current in it yet (NW11).
+  clock was on. The currents: "The power meter" below.
 - After two equal wake-ups for the radio alone the next are counted, not run (two run again every 10 minutes). A test that looks inside them
   sets `Emu.naps = False`.
 - A still, unconnected stock R09 wakes 60 times a minute, all for advertising (1,005 ms), about 3 ms each: 99.7 % asleep.
@@ -257,6 +259,41 @@ uses everywhere on the ring: its clock divides by 32,768 only if the OTP flag `0
 **Only a ring can confirm**: the oscillator's true rate; which blocks lose their registers (taken from what is restored, not measured);
 that the accelerometer's level gives an edge when its pad is connected again; that stock's minute interrupt, which has no wake
 bit, waits for the next wake-up; what a wake-up costs (the 32 kHz settling and flash wake-up take no time here).
+
+### The power meter (NW11)
+
+Only the R09 under the real kernel: elsewhere code takes no time or never sleeps, and the meter raises. The emulator counts times and events as they
+happen (`Emu.use`); currents are applied when you ask, so one run can be read with other coefficients (`ringemu.charge`).
+
+- `Emu.power_mark()` starts an interval. `Emu.power()` gives `hours`, `uAh` per consumer, `uA` on average and `days` of 12.6 mAh, each as (value, low, high).
+- Low and high put **every** coefficient at that end of its band at once. `day.likely` takes them as independent (root of the sum of squares); `day.swings`
+  lists what each one alone moves.
+- On the charger the same load is counted, though the cell does not carry it; `day.py` leaves those parts out of the average.
+
+The coefficients are one table, `ringemu.POWER`, with the full source of each. DS = datasheet.
+
+| Coefficient | Value (low to high) | Rests on |
+|---|---|---|
+| Deep sleep, RAM kept | 3.9 µA (3 to 6) | DS RTL8762E |
+| CPU running | 3 mA (1.5 to 6) | **assumed**, not published |
+| CPU waiting (`wfi`) | 0.5 mA (0.25 to 1.5) | **assumed** |
+| A wake-up, beside its running time | 0.8 µC (0 to 3.9) | derived: what the DS average for 1 s advertising (16.5 µA) leaves after the time the ROM is awake here |
+| Radio sends / receives | 5.9 (4.1 to 6.8) / 5.3 (4.8 to 6) mA | DS |
+| Radio between two packets; listening after an advertising packet; clock error | 5 mA; 200 µs; 550 ppm | **assumed**, NF3 3 |
+| Accelerometer, per mode and rate | 2.5 µA at 12.5 Hz (ours at 25 Hz: 1.5 to 8.5 by mode); × 0.8 to × 2 | DS LIS2DW12 (AN5038) |
+| Optical chip off / on, without LEDs | 0.4 (0.2 to 2) / 15 (5 to 25) µA | DS / **assumed** |
+| LED current | (code + 1) × 1.25 mA | guess, NF2 2.2 |
+| Light per sample, green / red and infrared | 27.7 / 117 µs (× 0.5 to × 2) | derived: stock's settings then take the DS's typical 80 and 500 µA |
+| Charger chip: over-temperature function off / on / watchdog too | 6.5 / 14.5 / 22.5 µA | DS MP2662 |
+| Regulator | 3 µA (0.5 to 10) | **assumed**, part unknown |
+| Self-discharge | 0.6 µA (0.3 to 1.9) | **assumed** |
+| I2C pull-ups while the bus works | 0.7 mA (0.3 to 1.5) | **assumed**, one 4.7 kOhm line low |
+| ADC reading | 0.1 µC (0.02 to 1) | **assumed** |
+| Flash program and erase | 8 mA (3 to 20); 40 µs a word | **assumed** |
+
+Packet lengths and gaps are the Bluetooth standard's at 1 Mbit/s (an empty packet 80 µs, 150 µs between packets), not coefficients.
+
+Not in it: retransmissions, current that depends on voltage or cold, the regulator's efficiency.
 
 ### The parts around the CPU (NW10)
 

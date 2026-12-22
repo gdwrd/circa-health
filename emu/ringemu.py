@@ -276,6 +276,82 @@ IO_OFF = ((0x40000364, 0x40000388), (0x40008000, 0x40008150))      # enhanced ti
 SCRATCH = 0x23C000      # from here to HEAP_END: the Bluetooth stand-in's code, Emu.call's stack, the tests' own code
 
 
+# The power meter's coefficients (Emu.power): name -> (value, low, high, unit, source).  Every current it knows is here.  "NF3", "NF2": docs/newfw,
+# with the datasheet pages.  Nothing was measured on a ring: a band is the datasheet's spread where it has one, else how wrong the guess may be.
+POWER = {
+    "dlps": (3.9, 3.0, 6.0, "uA", "datasheet: RTL8762EMF table 26, deep sleep with RAM and timer (NF3 3); band assumed"),
+    "cpu": (3.0, 1.5, 6.0, "mA", "assumption: NF3 3, not published; its sensitivity table has 6"),
+    "idle": (0.5, 0.25, 1.5, "mA", "assumption: wfi with the clocks on, not published"),
+    "wake": (0.8, 0.0, 3.9, "uC", "derived: what the datasheet's 16.5 uA at 1 s of advertising leaves for the start of oscillator and radio, after the 0.60 ms "
+             "running and 2.58 ms waiting that such a wake-up takes here; high: NF3 3's whole 3.9"),
+    "tx": (5.9, 4.1, 6.8, "mA", "datasheet: table 27 at 0 dBm; band -20..+4 dBm"),
+    "rx": (5.3, 4.8, 6.0, "mA", "datasheet: table 27; band assumed"),
+    "turnaround": (5.0, 3.0, 5.9, "mA", "assumption: NF3 3, radio between two packets (150 us each)"),
+    "adv listen": (200, 100, 350, "us", "assumption: NF3 3, reception after each advertising packet"),
+    "drift": (550, 100, 1000, "ppm", "assumption: NF3 3, both sides' sleep clocks: how much earlier the ring listens"),
+    "listen": (16, 16, 32, "us", "standard: a peripheral listens 16 us early beside the drift"),
+    **{f"accel lp{m} {hz}": (ua, round(0.8 * ua, 2), 2 * ua, "uA", "datasheet: LIS2DW12 AN5038 (NF2 3.3) at 1.8 V; high: a clone, and the higher supply")
+       for m, row in enumerate(((0.38, 1, 1.5, 3, 5, 10), (0.45, 1.6, 3, 5.5, 10.5, 20.5), (0.55, 2.5, 4.5, 9, 17.5, 34.5), (0.65, 4, 8.5, 16, 32, 63)), 1)
+       for hz, ua in zip((1.6, 12.5, 25, 50, 100, 200), row)},
+    "accel high": (90, 72, 180, "uA", "the same, high-performance mode at any rate"),
+    "accel off": (0.05, 0.04, 0.5, "uA", "the same, power-down; high: SC7A20H"),
+    "optic off": (0.4, 0.2, 2.0, "uA", "datasheet: VC30F p. 4"),
+    "optic on": (15, 5, 25, "uA", "assumption: the front end without its LEDs; the older VC31B takes 25 with its LED"),
+    "led step": (1.25, 1.25, 1.25, "mA", "guess, NF2 2.2: LED current = (code + 1) steps, which gives the datasheet's 1.25..160 mA"),
+    "led green": (27.7, 13.9, 55.4, "us", "derived: light per sample so that stock's heart rate setting (code 40, 25 Hz) takes VC30F p. 4's typical 80 uA; band NF3 6.1's x 0.5 and x 2"),
+    "led red": (117, 58, 234, "us", "derived: the same for red and infrared, blood oxygen, 500 uA"),
+    "charger": (6.5, 6.0, 7.5, "uA", "datasheet: MP2662 p. 7, board over-temperature function off (register 07 bit 7)"),
+    "charger otp": (14.5, 13.0, 21.0, "uA", "the same with it on, as after a reset of the chip"),
+    "charger watchdog": (22.5, 20.0, 30.0, "uA", "the same with its watchdog running on battery too (05 bit 7 and bits 6:5)"),
+    "regulator": (3.0, 0.5, 10.0, "uA", "assumption: NF3 2, part unknown"),
+    "self-discharge": (0.6, 0.3, 1.9, "uA", "assumption: NF3 2, 3 % a month; high: a seller's 10 %"),
+    "pull-ups": (0.7, 0.3, 1.5, "mA", "assumption: NF3 4, one of the bus's 4.7 kOhm lines low while it works"),
+    "adc": (0.1, 0.02, 1.0, "uC", "assumption: a reading, divider included"),
+    "flash program": (8, 3, 20, "mA", "assumption: usual for a serial flash, beside the CPU that waits for it"),
+    "flash erase": (8, 3, 20, "mA", "the same"),
+    "flash word": (40, 20, 700, "us", "assumption: programming one word, which takes no time in the emulator"),
+}
+CELL_UAH = 12600        # what we plan on of the 14 mAh cell (NF3 2)
+
+
+def charge(n, c):
+    """Counts and times (Emu.power_counts) with coefficients c (name -> value) -> uC by consumer."""
+    ma = lambda name, us: c[name] * us / 1000           # mA for us -> uC
+    ua = lambda name, us: c[name] * us / 1e6
+    states = lambda what: sum(ua(k, us) for k, us in n.items() if k.startswith(what))
+    led = lambda width, steps: c["led step"] * steps * c[width] / 1000
+    return {"chip asleep": ua("dlps", n["dlps"]),
+            "CPU running": ma("cpu", n["active"]),
+            "CPU waiting": ma("idle", n["idle"]),
+            "wake-ups": c["wake"] * n["wakes"],
+            "advertising": ma("tx", n["adv sent"]) + ma("rx", n["adv packets"] * c["adv listen"]),
+            "link": ma("tx", 80 * n["link events"]) + ma("turnaround", 300 * n["link events"])
+                + ma("rx", (80 + c["listen"]) * n["link events"] + c["drift"] * n["link gaps"] / 1e6),
+            "link data": ma("tx", 80 * n["link packets"] + 8 * n["bytes sent"]) + ma("rx", 80 * n["link packets"] + 8 * n["bytes heard"])
+                + ma("turnaround", 300 * n["link packets"]),
+            "accelerometer": states("accel "),
+            "optical chip": ua("optic on", n["optic on"]) + ua("optic off", n["us"] - n["optic on"]),
+            "green light": led("led green", n["led green"]),
+            "red, infrared light": led("led red", n["led red"]),
+            "proximity light": led("led red", n["led proximity"]),
+            "sensor bus": ma("pull-ups", n["bus"]),
+            "ADC": c["adc"] * n["adc readings"],
+            "flash": ma("flash program", n["flash program"] + n["flash words"] * c["flash word"]) + ma("flash erase", n["flash erase"]),
+            "charger chip": states("charger"),
+            "regulator": ua("regulator", n["us"]),
+            "self-discharge": ua("self-discharge", n["us"])}
+
+
+def power_of(n):
+    """Counts and times -> {"hours", "uAh": consumer -> (value, low, high), "uA": the average, "days" of the cell}.  low and high: every
+    coefficient at that end of its band at once, so wider than is likely."""
+    three = [charge(n, {k: v[i] for k, v in POWER.items()}) for i in range(3)]
+    hours, total = n["us"] / 3.6e9, [sum(q.values()) / 3600 for q in three]
+    average = tuple(t / hours for t in total)
+    return {"hours": hours, "uAh": {k: tuple(q[k] / 3600 for q in three) for k in three[0]}, "uA": average,
+            "days": tuple(CELL_UAH / 24 / average[i] for i in (0, 2, 1))}
+
+
 class NotModelled(RuntimeError):
     """The firmware used something the emulator has no model of: going on would pass here and fail on the ring."""
 
@@ -321,6 +397,13 @@ class Lis2dw12:
         self.hp, self.over, self.run, self.quiet, self.delay, self.wu, self.pulse_end = (0, 0, 0), 0, 0, 0, 0, 0, 0
         self.asleep = False
         self.next = now + self.period() if self.regs[0x20] >> 4 else None
+        self.emu.tally("accel", self.draws())
+
+    def draws(self):
+        """Its line in POWER."""
+        c = self.regs[0x20]
+        if not c >> 4: return "accel off"
+        return "accel high" if c & 0x0C and not (self.asleep and not self.regs[0x35] & 0x10) else f"accel lp{(c & 3) + 1} {1e6 / self.period():g}"
 
     def period(self):
         if self.asleep and not self.regs[0x35] & 0x10: return 80000         # inactivity: 12.5 Hz whatever CTRL1 says
@@ -370,6 +453,7 @@ class Lis2dw12:
                 pulse = self.PULSE[r[0x20] & 3]
                 if r[0x20] & 0x0C: pulse = self.period() if was else 710 + pulse
                 self.pulse_end = t + pulse
+                self.emu.tally("accel", self.draws(), t)
                 if was: self.delay, self.woke = dur, self.over
         if not (self.latched() and self.wu): self.wu = wu
 
@@ -445,6 +529,7 @@ class Lis2dw12:
             if reg == 0x20 and b != old: self.restart(now)
             if reg == 0x2E and not b >> 5: self.fifo.clear(); self.ovr = False
             if reg == 0x3F and not b & 0x20: self.wu = self.over = self.run = self.quiet = self.delay = self.pulse_end = 0; self.asleep = False
+        if reg in (0x35, 0x3F): self.emu.tally("accel", self.draws())
         self.step()
         self.drive(now)
         self.arm()
@@ -611,6 +696,8 @@ class Emu:
         self.dlps, self.wakes = False, collections.Counter()    # in deep sleep; wake-ups by cause
         self.skipped, self.on_us = {"idle": 0, "dlps": 0}, collections.Counter()    # time_account, in us
         self.clk_on, self.clk_since = None, 0
+        self.use, self.steady, self.power_from = collections.Counter(), {}, collections.Counter()      # power meter: counts and times; what draws all the time -> (its state, since when)
+        self.adv_len, self.adv_ch = 31, 3       # advertising: bytes of payload and channels, for the stand-in stack stock's
         self.accel_drained = self.accel_k = 0
         self.still = False          # True: the fake accelerometer lies flat and motionless
         self.lie, self.turning = (0, 0, 1000), 0    # mg while still: where gravity points; turn() changes it and moves until then (ms)
@@ -1254,6 +1341,7 @@ class Emu:
     def dlps_exit(self, why):
         """The chip comes up through the reset vector; the ROM sees the DLPS bit and restores (0xD22C)."""
         self.dlps = False
+        self.use["wakes"] += 1
         planned = self.r32(0x200788) >> 16 == 3     # the power manager's note of what limited the sleep: 3 the radio's next event, 2 an RTOS timer or delay
         for name, hit in (("timer", why & 1 and not planned), ("radio", why & 1 and planned or why & 4), ("rtc", why & 2), ("pad", why & 8)):
             if hit: self.wakes[name] += 1
@@ -1269,6 +1357,40 @@ class Emu:
         self.pm_check()
         self.rtc_irq()
         self.uc.reg_write(UC_ARM_REG_PC, RESET_ENTRY)
+
+    # ---- the power meter: counts and times on the way, currents (POWER) only when asked.  R09, real kernel.
+    def tally(self, what, state, t=None):
+        """What draws all the time (the accelerometer, the charger chip) is in this state from t (us) on."""
+        t = self.us() if t is None else t
+        was, since = self.steady.get(what, (state, 0))
+        self.use[was] += t - since
+        self.steady[what] = state, t
+
+    def charger_draws(self, regs):
+        return "charger" if regs[7] & 0x80 else "charger watchdog" if regs[5] & 0x80 and regs[5] & 0x60 else "charger otp"
+
+    def power_counts(self):
+        """Everything the meter counts, since the start: times in us (states of POWER by name), events, bytes, LED steps x samples."""
+        if not self.real or not self.rt09: raise NotModelled("the power meter: only the R09 under the real kernel, whose code takes time and sleeps")
+        self.lis.wake()                     # its samples up to now: it may have gone to sleep by itself
+        self.tally("accel", self.lis.draws())
+        self.tally("charger", self.steady.get("charger", ("charger otp",))[0])
+        a = self.time_account()
+        return collections.Counter(self.use) + collections.Counter({"us": self.us(), **{k: a[k] for k in ("active", "idle", "dlps")}})
+
+    def power_mark(self):
+        """power() counts from here on."""
+        self.power_from = self.power_counts()
+
+    def power(self):
+        """What the ring took from the cell since power_mark(), or the start: power_of.  On the charger the same load, though the cell does not carry it."""
+        n = self.power_counts()
+        return power_of(collections.Counter({k: v - self.power_from[k] for k, v in n.items()}))
+
+    def on_link(self, gap_ms):
+        """One connection event with nothing in it, so long after the last: the phone's empty packet and the ring's."""
+        self.use["link events"] += 1
+        self.use["link gaps"] += gap_ms * 1000
 
     def account(self):
         self.clocks()
@@ -1299,6 +1421,7 @@ class Emu:
             self.pm_next[i] = self.low() + (self.r32(0x40000144 + 4 * i) - self.low() & FOREVER)
         self.w32(BT_UNIT + 0x24, self.r32(BT_UNIT + 0x24) + on)
         self.wakes["radio"] += 1
+        self.use["wakes"] += 1
         if self.aon_wdg & 0x10: self.aon_kick = self.now        # as dlps_exit; without bit 2 it counted while the chip was up
         elif not self.aon_wdg & 4: self.aon_kick -= self.nap_us["_up"] // 1000
         self.skipped["idle"] += self.nap_us["_idle"]
@@ -1423,6 +1546,7 @@ class Emu:
         while True:
             if st["line"]:
                 if st["line"][0] > now: break
+                self.use["bus"] += (st["line"][0] - st["t"]) / 40
                 (st["t"], what, v), st["line"] = st["line"], None
                 self.i2c_done(name, st, what, v)
             elif st["stop"]: st["line"] = st["t"] + st["bit"], "stop", 0
@@ -1571,10 +1695,13 @@ class Emu:
         accessible, yet the image sets its bit 2 at boot (0x829182) and reads e4 back on a real part or not; stored here.
         shortcut: the chip's I2C watchdog (40 s at reset, then the registers reset) is not timed; the image turns it off
         201 ms after boot (05 = 1a).  Time it if an image ever leaves it on."""
-        if reg == 0x02 and b & 0x80: return regs.update(enumerate(MP2662_REGS))
+        if reg == 0x02 and b & 0x80:
+            regs.update(enumerate(MP2662_REGS))
+            return self.tally("charger", self.charger_draws(regs))
         if reg == 0x02: b &= ~0x40
         if reg == 0x09: b = b & 0xC0 | regs[9] & 0x3F
         if reg != 0x08 and reg < len(MP2662_REGS): regs[reg] = b
+        self.tally("charger", self.charger_draws(regs))
 
     def accel_read(self, st, v):
         """RY02.  Fake motion: 1 g of gravity turning around the ring's axis, as if the ring spins on a finger (or lying still)."""
@@ -1736,6 +1863,9 @@ class Emu:
         t = self.vc30_t0 + self.vc30_k * n * step
         light = [self.vc30_light(regs, a, t + (i + 1) * step) for i in range(n) for a in slots]
         prox = VC30_PROX[self.on_finger] if r(0x48) & 0x80 else 0
+        self.use["optic on"] += n * step
+        for a in slots: self.use["led red" if r(a + 1) >> 6 else "led green"] += n * ((r(a + 2) & 0x7F) + 1)
+        if r(0x48) & 0x80: self.use["led proximity"] += (r(0x4A) & 0x7F) + 1       # assumed: once a frame, as it comes in the queue
         frame = light + [v for bit, v in ((0x80, 1000), (0x40, 1000), (0x20, prox)) if r(0x53) & bit]
         for b in struct.pack(f">{len(frame)}H", *frame):
             self.vc30_fifo[self.vc30_w] = b
@@ -1800,6 +1930,7 @@ class Emu:
         if 0x30 <= off < 0x50:
             # R09 image: the inverse of its own conversion (0x828896, no calibration: mV = (raw * 0.2511 - 32.7247) * 4.845161)
             raw = round((self.battery_mv / 4.845161 + 32.7247) / 0.2511) if self.rt09 else ADC_RAW
+            self.use["adc readings"] += 1
             self.ev(f"ADC sample read -> {raw:#x}", "adc")
             return raw
         return None
@@ -2437,17 +2568,20 @@ class Emu:
         a, n = self.arg(0) & ~FLASH_ALIAS, self.arg(1)
         old, new = self.uc.mem_read(a, n), self.uc.mem_read(self.arg(2), n)
         self.uc.mem_write(a, bytes(x & y for x, y in zip(old, new)))    # flash can only clear bits
+        self.use["flash program"] += FLASH_PAGE_MS * 1000 * -(-n // 256)
         if self.real: self.busy(FLASH_PAGE_MS * -(-n // 256))
         return 1
 
     def rom_flash_auto_write_locked(self):
         a = self.arg(0) & ~FLASH_ALIAS
         self.w32(a, self.r32(a) & self.arg(1))
+        self.use["flash words"] += 1
         return 1
     rom_flash_auto_write = rom_flash_auto_write_locked      # without the lock: before the OS runs
 
     def rom_flash_erase_locked(self):
         self.uc.mem_write(self.arg(1) & ~FLASH_ALIAS & ~0xFFF, b"\xff" * 0x1000)
+        self.use["flash erase"] += self.flash_erase_ms * 1000
         if self.real:
             self.ev(f"flash erase {self.arg(1) & ~FLASH_ALIAS & ~0xFFF:#x}: interrupts off for {self.flash_erase_ms} ms", "flash")
             self.busy(self.flash_erase_ms)
@@ -2619,6 +2753,8 @@ class Emu:
     def hci_command(self, op, p):
         h = p[:2]
         if op == 0x2006: self.adv_ms = struct.unpack("<H", h)[0] * 5 // 8 + 5     # interval, plus the random 0..10 ms at its mean
+        if op == 0x2006: self.adv_ch = bin(p[13]).count("1")
+        if op == 0x2008: self.adv_len = p[0]
         if op == 0x200A: self.advertise(self.adv_ms if p[0] else 0)
         done = {0x2016: lambda: self.hci_event(0x3E, b"\x04\x00" + h + bytes(8)),                 # LE remote features
                 0x041D: lambda: self.hci_event(0x0C, b"\x00" + h + struct.pack("<BHH", 9, 0x5D, 0)),  # remote version
@@ -2638,8 +2774,13 @@ class Emu:
     def advertise(self, ms):
         """Advertising every ms, or not (0): here only a moment the chip has to be up for."""
         self.hw.pop("adv", None)
-        if ms: self.hw["adv"] = {"at": self.now + ms, "interval": ms, "fire": lambda: None}
+        if ms: self.hw["adv"] = {"at": self.now + ms, "interval": ms, "fire": self.adv_event}
         if ms and self.phone_wait: self.later(self.phone_in, 1)     # on the first packet: after the command's own answer, or the stack loses track
+
+    def adv_event(self):
+        """On every channel: preamble 1, access address 4, header 2, address 6, payload, checksum 3 bytes at 8 us each; then it listens."""
+        self.use["adv packets"] += self.adv_ch
+        self.use["adv sent"] += self.adv_ch * (16 + self.adv_len) * 8
 
     def phone_in(self):
         """The phone that waited for an advertisement connects."""
@@ -2716,6 +2857,8 @@ class Emu:
         credit back to the stack), then the phone's packets come in."""
         c = self.hci["conn"]
         c["k"] = max(c["k"], math.floor((self.now - c["t0"]) / c["iv"]))      # those missed while something held the chip up
+        self.on_link(self.now - c["last"])
+        down = up = 0       # link-layer packets with data; the first each way is in the event anyway
         if any(a <= self.now < b for a, b in self.link_stalls):
             if self.now - c["last"] >= c["sup"]: self.link_down(0x08)      # supervision timeout
             else: self.conn_next(1)             # nothing heard: no event is skipped
@@ -2730,6 +2873,10 @@ class Emu:
             if c["left"]: break
             c["tokens"] -= 1
             c["down"].popleft()
+            pieces = -(-(len(acl) - 4) // c["len"])
+            self.use["link packets"] += pieces - (not down)
+            self.use["bytes sent"] += len(acl) - 4
+            down += pieces
             self.lower(3, buf, n)
             self.phone_rx(acl)
             if self.hci["conn"] is not c: return
@@ -2742,6 +2889,9 @@ class Emu:
             flag, data = pdu
             if len(data) > c["len"]: c["up"].appendleft([0x1000, data[c["len"]:]])
             data = data[:c["len"]]
+            up += 1
+            self.use["link packets"] += up > max(down, 1)
+            self.use["bytes heard"] += len(data)
             self.hci_rx(2, struct.pack("<HH", c["handle"] | flag, len(data)) + data)
             if self.leave_after is not None:
                 self.leave_after -= 1
@@ -2832,7 +2982,7 @@ class Emu:
             if self.real and self.rt09:         # an idle link's wake-ups instead of advertising's
                 self.hw.pop("adv", None)
                 ms = round(LINK_RT09[0] * 1.25 * (LINK_RT09[1] + 1))
-                self.hw["conn"] = {"at": self.now + ms, "interval": ms, "fire": lambda: None}
+                self.hw["conn"] = {"at": self.now + ms, "interval": ms, "fire": lambda: self.on_link(ms)}
             self.qsend(self.io_q, struct.pack("<HHBBH", 0, 2, 0, 2, 0))             # BT status: conn 0 is CONNECTED
             self.qsend(self.evt_q, bytes([2]))                                      # EVENT_IO_TO_APP
             if self.mtu > 23:
