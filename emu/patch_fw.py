@@ -99,10 +99,17 @@ sends one sample per second.  Patches, applied in this order to the stock image,
        the stock wrappers FLASH_WRITE / FLASH_ERASE, from qc_app (which also writes stock history through them; they hold
        the flash mutex).  a1 0e answers oldest seq, next seq, state; a1 0d <from 4 LE> answers a head (a1 0d 80 seq t n) and
        ceil(n / 3) data packets (a1 0d k <k records>), or a1 0d fe while LIGHT_ROOM packets wait.  Readers scan the flash.
+  MR7  honest pulse, ca0010 only (python patch_fw.py 10 -> firmware/RY02_3.00.33_ca0010.bin; no argument still builds ca0009
+       byte for byte).  Five 4-byte edits in place (HONEST), no new code, no RAM: the heart-rate log and the live 69 replies
+       carry what the algorithm measured.  Stock: a result under 40 is logged as a random 40..49; asleep (state byte
+       0x20B9C8 not 0) 100 and up as a random 90..99; awake, over 120 with fewer than 30 steps in this minute and the last
+       and no workout running (0x20B850 not 2) as a random 95..104; live, a pulse outside 40..220 becomes 0 and a 0 is sent
+       as a random 95..98 (every type but 0a).  Ours: the value is logged and sent, a 0 is sent as 0 and not logged; the
+       log's writer and reader (command 15) take 1..220.  The getter 0x830CC2 and the algorithm are untouched.
   Version: the firmware texts the ring reports end in _ca<VERSION, 4 digits> (e.g. _ca0001) instead of _250117, in the
   file's wrapper too.  Builds before ca0001 were tagged _circa<one character: 0-9, then A = 10>.
 
-Usage: python patch_fw.py [stock.bin] [patched.bin]      (needs: pip install keystone-engine)
+Usage: python patch_fw.py [10] [stock.bin] [patched.bin]      (needs: pip install keystone-engine)
 """
 import hashlib, struct, sys
 from pathlib import Path
@@ -141,7 +148,15 @@ VERSION = 9                             # build number, tag ca0009.  Old scheme 
                                         # flashed); 6 (ca0006) = FW16f removed, the HardFault's word in the latch (FW16g);
                                         # 7 (ca0007) = the PPG batch runs with the scheduler suspended (FW17); 8 (ca0008) =
                                         # motion log records (FW8b) stored in flash, a1 0d / 0e (FW8c); 9 (ca0009) = ca0008's code,
-                                        # ctrl_flag left 0x0981 and the header's SHA-256 recomputed: the vendor's update path (R09-18)
+                                        # ctrl_flag left 0x0981 and the header's SHA-256 recomputed: the vendor's update path (R09-18);
+                                        # 10 (ca0010, patch(stock, 10)) = ca0009 with the pulse as measured (MR7, HONEST)
+HONEST = {  # ca0010, in place, 4 bytes each: site -> (stock, ours)
+    0x8278BE: ("subs r0, #0x28\ncmp r0, #0xb5", "b 0x827932\nnop"),            # 69 01: a pulse outside 40..220 -> 0
+    0x827940: ("bl 0x8247c4", "b 0x827956\nnop"),                              # 69, every type but 0a: a value of 0 -> random 95..98
+    0x82FA98: ("cmp r0, #0x28\nbge 0x82faac", "b 0x82fae8\nnop"),              # HR log: under 40 -> random 40..49; asleep, 100 up -> 90..99; over 120, still -> 95..104
+    0x82F9C4: ("subs r1, #0x28\ncmp r1, #0xb4", "subs r1, #1\ncmp r1, #0xdb"), # HR log store: 40..220 only -> 1..220
+    0x82FA42: ("subs r5, #0x28\ncmp r5, #0xb5", "subs r5, #1\ncmp r5, #0xdc"), # command 15: slots outside 40..220 read as 0 -> outside 1..220 (blank flash is ff)
+}
 LIGHT_READ = 0x830238                   # optical read helper (reg, buf, len) for I2C 0x44; its epilogue below
 LIGHT_HOOK = 0x830268                   # mov r0, r4 ; pop {r1-r7, pc}: r4 = 0 if read, r6 = len, r7 = buf, [sp] = register,
 LIGHT_EPILOGUE = bytes.fromhex("2046febd")   # [sp + 28] = the helper's return address (only the helper reaches here)
@@ -1648,7 +1663,8 @@ def digest(img: bytes) -> bytes:
     return hashlib.sha256(h[0xC:DIGEST] + h[DIGEST + 32:0x2F0] + h[0x3F0:]).digest()
 
 
-def patch(stock: bytes) -> bytes:
+def patch(stock: bytes, version: int = VERSION) -> bytes:
+    assert version in (VERSION, 10)
     assert hashlib.sha256(stock).hexdigest().startswith(STOCK_SHA256), "not the stock RY02_3.00.33_250117.bin"
     assert digest(stock) == stock[WRAP + DIGEST:WRAP + DIGEST + 32]     # the routine gives the vendor's own digest
     img = bytearray(stock)
@@ -1669,7 +1685,7 @@ def patch(stock: bytes) -> bytes:
         img[off(site):off(site) + 4] = asm(f"bl 0x{new_addr:x}", site)
         return new_addr
 
-    text = b"3.00.33_ca%04d" % VERSION
+    text = b"3.00.33_ca%04d" % version
     assert len(text) == len(STOCK_TEXT) and img.count(STOCK_TEXT) == 3     # 4 digits keep the stock text's length (up to 9999)
     img[:] = img.replace(STOCK_TEXT, text)
     scan = append(TAP_SCAN.replace("SEND_TAP", hex(append(SEND_TAP))))                        # FW6
@@ -1705,6 +1721,10 @@ def patch(stock: bytes) -> bytes:
     assert img[off(BSS_LEN):off(BSS_LEN) + 4] == struct.pack("<I", 0x55DC)
     # FW6, FW12, FW7a, FW15b, FW16g: the startup zero-fill runs on over TAP_STATE, SEQ, LIGHT, FAULT_SEL and WEAR; the overlay is copied in over its part afterwards
     struct.pack_into("<I", img, off(BSS_LEN), WEAR + 8 - 0x208654)
+    if version >= 10:                                                   # MR7
+        for site, (old, new) in HONEST.items():
+            assert img[off(site):off(site) + 4] == asm(old, site), f"{site:#x} does not hold the expected code"
+            img[off(site):off(site) + 4] = asm(new, site)
     struct.pack_into("<I", img, WRAP + 8, len(img) - WRAP - HDR)        # Realtek header: payload length
     # ctrl_flag stays 0x0981 ("not ready") and the header's SHA-256 is recomputed, as patch_r09.py does: the ROM checks the
     # staged image, the running firmware marks it ready, the reset installs it; a wrong digest leaves the old firmware.
@@ -1717,8 +1737,10 @@ def patch(stock: bytes) -> bytes:
 
 
 if __name__ == "__main__":
+    version = int(sys.argv.pop(1)) if sys.argv[1:] and sys.argv[1].isdigit() else VERSION
+    name = "RY02_3.00.33_fullaccel.bin" if version == VERSION else f"RY02_3.00.33_ca{version:04d}.bin"
     src = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "firmware" / "RY02_3.00.33_250117.bin"
-    dst = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "firmware" / "RY02_3.00.33_fullaccel.bin"
-    out = patch(src.read_bytes())
+    dst = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "firmware" / name
+    out = patch(src.read_bytes(), version)
     dst.write_bytes(out)
     print(f"wrote {dst} ({len(out)} bytes, {len(out) - len(src.read_bytes())} added, sha256 {hashlib.sha256(out).hexdigest()})")

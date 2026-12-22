@@ -784,9 +784,9 @@ def test_bluetooth_update_restores_stock_firmware(tmp_path):
     assert after and not any(n[1] == 5 for n in after), after   # the stream runs, but at the stock 1-a-second rate
 
 
-def ry02_updates(images):
+def ry02_updates(images, asks=()):
     """A ring on the stock RY02 firmware; the phone sends each image 14 s apart from 3 s and asks the version (93) 11 s
-    after each.  Returns the emulator, every value the staged image's ctrl_flag took (read every 50 ms), the times the
+    after each, then sends the commands in asks (ms, bytes).  Returns the emulator, every value the staged image's ctrl_flag took (read every 50 ms), the times the
     ROM's own check_image_chksum was entered, and the version answers."""
     e = ringemu.Emu(quiet_mem=True, trace=True)
     flags, rom_checks = [], []
@@ -801,6 +801,7 @@ def ry02_updates(images):
         if i == 0: e.ota_start(t, image)
         else: e.hw[f"again{i}"] = {"at": t - 500, "interval": None, "fire": lambda t=t, image=image: e.ota_start(t, image)}
         e.command(t + 11000, bytes([0x93]))
+    for t, c in asks: e.command(t, c)
     e.boot()
     with contextlib.redirect_stdout(io.StringIO()):
         e.run(3000 + 14000 * len(images))
@@ -840,6 +841,75 @@ def test_damaged_built_image_is_not_installed():
     assert [ev["text"].split()[-1] for ev in e.trace if "ROM integrity check" in ev["text"]] == ([] if e.rom else ["FAIL"])
     assert len(rom_checks) == bool(e.rom)
     assert bytes(e.uc.mem_read(ringemu.APP_BASE + 4, len(stock) - ringemu.OTA_HDR - 4)) == stock[ringemu.OTA_HDR + 4:]
+
+
+# ---- ca0010: the pulse as measured (docs/FIRMWARE.md "Honest pulse").  Every case runs stock too: what it invents.
+CA10 = ringemu.HERE / "firmware" / "RY02_3.00.33_ca0010.bin"
+PULSE_OUT = (0x830CCC, 0x830CD0)        # the two returns of the pulse getter 0x830CC2
+ASLEEP = 0x20B9C8                       # the sleep state as the heart-rate log's tick reads it (0x82D120); 0 = awake
+
+
+@pytest.fixture(scope="module")
+def ca10():
+    import patch_fw
+    out = patch_fw.patch(ringemu.IMAGE.read_bytes(), 10)
+    CA10.write_bytes(out)
+    return out
+
+
+def ry02_pulse(image, bpm, force=None, asleep=False):
+    """Lying still, clock 06:04, heart-rate log on (every 5 minutes), the minute tick at 10 s starts the 06:05
+    measurement, a live 69 01 from 38 s, the day's log (command 15) at 72 s.  With `force` the pulse getter returns
+    that value to every caller: the model's light gives the algorithm no pulse under 40 and never none.  With `asleep`
+    the sleep state byte is set to 2 once the measurement runs: the model has no night.  Returns the 06:05 slot as
+    command 15 shows it (0 when the day has no record) and the live values of the ten replies that carry one."""
+    import cmdmap
+    old, ringemu.PULSE_BPM = ringemu.PULSE_BPM, bpm
+    try:
+        e = ringemu.Emu(quiet_mem=True, image=image, kernel="model")
+        e.still = True
+        for t, c in ((3000, "0125012006040001"), (3500, "16020105"), (38000, "6901"), (72000, "1580e38e67")): e.command(t, bytes.fromhex(c))
+        e.hw["rtc"] = {"at": 10000, "interval": 60000, "fire": cmdmap.minute_tick(e), "keep": True}
+        for a in PULSE_OUT if force is not None else ():
+            e.uc.hook_add(ringemu.UC_HOOK_CODE, lambda uc, *x: uc.reg_write(ringemu.UC_ARM_REG_R0, force), begin=a, end=a)
+        if asleep: e.hw["asleep"] = {"at": 12000, "interval": None, "fire": lambda: e.uc.mem_write(ASLEEP, b"\x02")}
+        e.boot()
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.run(75000)
+    finally:
+        ringemu.PULSE_BPM = old
+    log = [n for n in e.notified if n[0] == 0x15]
+    slots = log[1][6:15] + b"".join(n[2:15] for n in log[2:]) if log[1:] else bytes(288)    # no record: one packet, 15 ff
+    filled = {i: v for i, v in enumerate(slots) if v}       # the emulator's clock jumps 36 h in the minute tick: slot 221
+    assert len(slots) >= 288 and set(filled) <= {221}
+    live = [n[3] for n in e.notified if n[:3] == bytes([0x69, 1, 0])]
+    assert len(live) == 11 and not live[0]                  # the answer to the command, then 25.5 s later ten 500 ms apart
+    return filled.get(221, 0), set(live[1:])
+
+
+@pytest.mark.parametrize("bpm, force, asleep, ours, stock_log, stock_live", [
+    (60, 35, False, 35, range(40, 50), range(95, 99)),      # under 40: stock stores a random 40..49 and sends a random 95..98
+    (130, None, False, 130, range(95, 105), [130]),         # over 120 with a still hand: stock stores a random 95..104
+    (110, None, True, 111, range(90, 100), [111]),          # 100 and up asleep (the model's 110 measures as 111): a random 90..99
+    (60, 0, False, 0, range(40, 50), range(95, 99))])       # no value: ca0010 stores nothing and sends 0
+def test_ry02_pulse_is_stored_and_sent_as_measured(ca10, bpm, force, asleep, ours, stock_log, stock_live):
+    log, live = ry02_pulse(ringemu.IMAGE, bpm, force, asleep)
+    assert log in stock_log and live <= set(stock_live)
+    assert ry02_pulse(CA10, bpm, force, asleep) == (ours, {ours})
+
+
+def test_update_installs_ca0010_over_ca0009_and_the_earlier_commands_answer(ca10):
+    import patch_fw
+    ca9 = patch_fw.patch(ringemu.IMAGE.read_bytes())
+    assert hashlib.sha256(ca9).hexdigest().startswith("5f7d8aacf67556ee")     # the committed fullaccel.bin, unchanged
+    asks = [(28300 + 300 * i, bytes.fromhex(c)) for i, c in enumerate(("a111", "a10e", "a10f", "a1100000820004", "a10a", "a10b"))]
+    e, flags, rom_checks, versions = ry02_updates([ca9, ca10], asks)
+    assert e.resets == 3 and flags == [0xFFFF] + [0x0981, 0x0901, 0x0801] * 2
+    assert versions == [b"3.00.33_ca0009", b"3.00.33_ca0010"]
+    a1 = lambda sub: [n for n in e.notified if n[:2] == bytes([0xA1, sub])]
+    assert [n[2] for n in a1(0x11)] == list(range(6)) and len(a1(0x0E)) == len(a1(0x0F)) == len(a1(0x0A)) == len(a1(0x0B)) == 1
+    assert a1(0x10)[0][2:7] == b"\x04" + bytes(e.uc.mem_read(0x820000, 4)) and not a1(0xFF)
+    assert bytes(e.uc.mem_read(ringemu.APP_BASE + 4, len(ca10) - ringemu.OTA_HDR - 4)) == ca10[ringemu.OTA_HDR + 4:]
 
 
 def heap(e):

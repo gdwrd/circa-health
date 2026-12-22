@@ -52,11 +52,11 @@ Register values the stock image writes at the start of each mode. LED current is
 | Spot HR `69 01` | `23=AF 26=06 27=00 2A=20 2B=10 3D=83` | 30.5 s **[C]** | `90 15 40 95 .. 93 95 0B B5 C8 03 1F 04 00 A6 27 F2 04 BE 3F` | 30.5 s **[E]** |
 | Automatic HR (every N min) | same set as spot HR **[C]** | about 15 s **[C]** | same as spot HR | 15.0 s **[E]** |
 | SpO2 `69 03` and automatic | `23=7F 26=00 27=06 2A=02 2B=42 3D=80` | 30.5 s live | `94 95 40 95 94 55 40 95 .. 01 A9 ..` (`0x40`, `0x41`, `0x50`, `0x51` differ) | live 30.5 s; automatic 66 s **[E]** |
-| HRV `69 0A` | HR set | no stop within 52 s **[E]** | HR set | no stop within 52 s **[E]** |
+| HRV `69 0A` | HR set | until the value exists: 46..50.5 s after the command **[E]** | HR set | about 61 s after the command **[E]** |
 | Stress `69 08` | HR set | 30.5 s | HR set | 30.5 s; automatic 52 s with temperature **[E]** |
 | `69 09` | SpO2 set | 30.5 s | HR set | 30.5 s |
 | Temperature `69 0B` | none | none | HR set (same bytes); NTC is read inside the HR frame | 30.5 s live; 10 s inside the half-hour slot **[E]** |
-| Combined `69 0C` | HR set; reply = pulse only | 30.5 s | HR set; reply = pulse, beat interval, temperature, two more bytes | no stop within 52 s **[E]** |
+| Combined `69 0C` | HR set; reply = pulse only | 30.5 s | HR set; reply = pulse, beat interval, temperature, two more bytes | about 61 s after the command **[E]** |
 | Raw `A1 04` | `23=BF 28=F0 29=F0 2B=14` | until `A1 05` | `0x42=7F 0x46=7F 0x52=2E` | until `A1 05` |
 | Wear check | 2.5 s check (`0x82F608`) | 2.5 s | 6-byte not-worn frame; one 2.5 s start seen at 23:23 | 2.5 s **[E]** |
 
@@ -118,7 +118,7 @@ The first real measurement to make before any dense mode: one night with `69 0A`
 | Signal | RY02 | R09 | Reaches the phone today? | Mark |
 |---|---|---|---|---|
 | Raw pulse wave, 25 Hz | chip FIFO → batch `0x830898` → algorithm `0x839DC4` | frames → `0x83518E` → `0x834E4C` | only with our light copy (`A1 0A`/`0C`), or stock `C5 01` (unused) | **[C]**, **[E]**; RY02 light copy **[R]** |
-| Beat interval, ms | not located | `0x208610` (u32), sent in bytes 6..7 (counted from 0) of every `69` reply | sent, app ignores it | **[E]** |
+| Beat interval, ms | not located; not in any `69` reply (bytes 4..14 are zero) **[E]** | `0x208610` (u32), sent in bytes 6..7 (counted from 0) of every `69` reply | sent, app ignores it | **[E]** |
 | Last 20 pulse values | not located | 20 × u32 at `0x20D034..0x20D080` | no | **[E]** (all 60 vs all 80 in two runs) |
 | Pulse (current) | work area G=`0x208500` | `0x208560`, `0x20C012`, `0x20C01C` | yes, after substitution (below) | **[E]** |
 | Signal quality / confidence / perfusion | not located | not located; `dev[0xe]` gain index and table `0x8455BC` exist | no | **[C]** for the gain index only |
@@ -138,8 +138,8 @@ Values the stock firmware invents. Each one is data the app currently stores as 
 | Invented value | RY02 | R09 | Mark |
 |---|---|---|---|
 | Pulse below 40 logged as random 40..49 | yes | yes (awake) | **[C]** |
-| Pulse above 100/120 replaced by random 90..99 / 95..104 | yes, conditions not traced | above 120 with little motion | **[C]** |
-| Real-time reply of 0 replaced by `0x5F + rand%4` | not checked | yes, except types `0A`, `0B` | **[C]** `0x829F86` |
+| Pulse above 100/120 replaced by random 90..99 / 95..104 | yes: 100 and up asleep; above 120 awake with fewer than 30 steps in two minutes and no workout | above 120 with little motion | **[C]**, **[E]** |
+| Real-time reply of 0 replaced by `0x5F + rand%4` | yes, except type `0A` (`0x827940`); a pulse outside 40..220 is zeroed first | yes, except types `0A`, `0B` | **[C]** `0x829F86`, **[E]** |
 | Temperature: no value by second 50 → random 36.0 / 36.1 | none | yes | **[C]** `0x834B50` |
 | `69 0B` below 35.0 °C → random 36.0..36.9 | none | yes | **[C]** |
 | `69 0C` bytes 9..10 (`7A 50` = 122 / 80) look like a blood pressure pair with no sensor behind it | not seen | yes | bytes **[E]**, meaning **[G]** |
@@ -172,7 +172,7 @@ A worn R09 night writes 173 times, 299 bytes, with no erase; an RY02 day 44 writ
 | Space | RY02 | R09 | Mark |
 |---|---|---|---|
 | Code room after stock | 55,164 bytes (image ends `0x83F884`, staging at `0x84D000`) | 9,876 bytes (stock ends `0x84796C`, slot ends `0x84A000`) | **[C]** |
-| Code room after our latest build | not recomputed for `ca0009` | **6,908 bytes** (`ca0004` ends `0x848504`) | **[C]** |
+| Code room after our latest build | 52,384 bytes (`ca0009` and `ca0010` end `0x840360`) | **6,908 bytes** (`ca0004` ends `0x848504`) | **[C]** |
 | RAM free after our patches | 3,660 bytes (`0x20DDB4..0x20EC00`) | **864 bytes** (`0x20E8A0..0x20EC00`); power-up noise on a ring, must be cleared | **[C]**, noise **[R]** (dump) |
 | Heap | not measured | 264 bytes free, 104 lowest: a patch must not allocate | **[R]** (dump) |
 | Flash for new logs | `0x872000` (8 KB) and `0x87A000` (4 KB) if truly unused; else share the motion log | same two areas; motion log is 8 KB | **[C]** that they are declared; "unused" is **[G]** |
@@ -211,7 +211,7 @@ Full byte tables with handler addresses are in `docs/FIRMWARE.md` (73 rows) and 
 | `43` | activity history | yes | **[R]** |
 | `69 01` / `6A` | live HR start / stop | yes (byte 3 only) | **[R]** |
 | `69 03`, `08`, `09` | live SpO2, stress, a third value | no | **[E]** |
-| `69 0A` | live HRV: reply every 0.5 s; ends by itself about 61 s after the command (started at second 3, chip off in second 64), sent again every 40 s it ran 197 s with a reply in every second; `6A 0A` stops it at once; a dropped connection does not stop it, the same 61 s does; R09 carries beat interval ms; byte 3 is 0 until the last reply (`20` in the run) | no | **[E]** |
+| `69 0A` | live HRV: reply every 0.5 s; ends by itself about 61 s after the command (started at second 3, chip off in second 64), sent again every 40 s it ran 197 s with a reply in every second; `6A 0A` stops it at once; a dropped connection does not stop it, the same 61 s does; R09 carries beat interval ms; byte 3 is 0 until the last reply (`20` in the run). RY02: one answer at once, the next reply 25.5 s later, then every 0.5 s; bytes 4..14 zero (no beat interval); ends with the HRV value, 46..50.5 s after the command; `6A 0A` stops it at once, unanswered (`docs/FIRMWARE.md` "Honest pulse") | no | **[E]** |
 | `69 0B` | live temperature (R09) | no | **[E]** reply `A6` |
 | `69 0C` | combined: R09 pulse (byte 3) + interval (6..7) + temperature (8) + 2 bytes (9..10); ends by itself after about 61 s like `69 0A`; the last reply also fills bytes 4..5 (`25 30` in the run, not traced) | no | **[E]** |
 | `69 0D`, `0E` | timed variants with a duration byte; a second record stream is built at `0x835314` (sequence, pulse, three 16-bit values) and sent by `0x82C5AC` | no | **[C]** only, not run |
@@ -301,7 +301,7 @@ Rank = value for the app against cost and risk. "Size" is against R09's 6,908 by
 
 | # | Signal | Hook | Size | Power | Risk | Verify | Phone must |
 |---|---|---|---|---|---|---|---|
-| B1 | Honest values: no random pulse, no random or squeezed temperature; send 0 / "no value" instead | R09: branches at `0x834B50`, `0x835362..0x835398`, `0x829F86`, HR store `0x8341EC`; RY02: `0x82D120`, `0x82CF40` | under 100 bytes, no RAM | none | low: the stock app is not used | emulator, fully (`--skin 33.0` must come back as 33.0) | treat 0 as a gap; redo temperature baselines |
+| B1 | Honest values: no random pulse, no random or squeezed temperature; send 0 / "no value" instead | R09: branches at `0x834B50`, `0x835362..0x835398`, `0x829F86`, HR store `0x8341EC` (built: `ca0005`); RY02: `0x82FA98`, `0x82F9C4`, `0x82FA42`, `0x8278BE`, `0x827940` (built: `ca0010`, in place) | under 100 bytes, no RAM | none | low: the stock app is not used | emulator, fully (`--skin 33.0` must come back as 33.0) | treat 0 as a gap; redo temperature baselines |
 | B2 | Raw temperature at every 5-minute HR, R09 | set mask bit 12 in the scheduled HR start (`0x834328`); the frame handler already computes it (`0x83535A`, `0x834F8A`); store int16 from `0x208580` in a new area | about 200 bytes, 4 bytes RAM | no extra optical time | low; needs a flash area (4.2) | emulator with `--skin` | new read command; 288 values a day |
 | B3 | Night beat summary (RMSSD, mean interval, beat count per 5 min) | after the pulse algorithm updates `0x208610`; lengthen the scheduled HR from 15 s to 60 s while the sleep state says asleep (timer `0x834480`) | about 400 bytes, 16 bytes RAM | +1.2 h of optical a night | medium: longer measurements change the sleep library's input; RY02 needs the interval located first | replay harness; then a night on a ring | new read command; show overnight HRV |
 | B4 | HR every minute while asleep, own 1-byte log | second-tick scheduler `0x8271B2`; never the stock setting (page rewrites) | about 300 bytes | +4 × 15 s per 5 min: +1.6 h a night | medium (power) | emulator for schedule and storage | read command; denser night chart |

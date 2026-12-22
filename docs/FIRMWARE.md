@@ -402,6 +402,8 @@ ring):
 
 Update header, by build: up to ca0008 the header kept the stock SHA-256 (stale) and `ctrl_flag` was pre-cleared, `0x0981` → `0x0901` ("not ready" off), so the ROM's check failed and the boot step installed the image anyway (works on the real RY02). **ca0009** is ca0008's code byte for byte with `ctrl_flag` left `0x0981` and the digest recomputed (`digest()` in `patch_fw.py`, the routine the R09 builders use): the ROM's `check_image_chksum` passes, the running firmware clears "not ready", the reset installs it; a wrong digest or a damaged transfer leaves the old firmware. Built to prove on the RY02 that the ROM accepts a digest we compute, before the R09's first flash relies on it. Emulator: installed by the vendor's path, damaged copy refused (`test_bluetooth_update_installs_the_built_image_the_vendors_way`, `test_damaged_built_image_is_not_installed`); not yet flashed.
 
+**ca0010** (`python patch_fw.py 10` → `RY02_3.00.33_ca0010.bin`, a separate file; no argument still builds ca0009 as `RY02_3.00.33_fullaccel.bin`, byte for byte) is ca0009 plus five 4-byte edits in place: the pulse is stored and sent as measured. See "Honest pulse" at the end. Emulator only; not flashed.
+
 It adds these ring-to-phone packets:
 
 | Packet | Patch | Meaning |
@@ -1375,13 +1377,15 @@ second measurement → reading -200 → `0x20847D` = 0 at 606.4 s → `0x20BC87`
 check `0x830CAC`) stops the measurement at tick 7 (`0x82FBB6`) → no flash write, slot `0x8780E2` stays `0xFF`.
 
 Why the phone sees 0 (code): the log reader `0x82F9FE` (called from `0x828EF0`) copies the slots and sets every byte
-outside 40..220 to 0, so an unwritten `0xFF` slot reads as 0. In the emulator `15` reached `0x82F9FE` but took its
-"no data" exit, so the zeroing itself was not seen running.
+outside 40..220 to 0, so an unwritten `0xFF` slot reads as 0. Run (MR7): the command carries the day as Unix time
+(`15 <4 bytes LE>`, minus `0x386D4380` at `0x82585C`); asked for the day the record holds, the reader copies and
+zeroes the slots (asked for another day it takes its "no data" exit, `15 FF`).
 
 Never a 0: a measurement that runs to the end with a result below 40 logs a random 40..49 (`0x82FA9C`,
 `0x8247C4() % 10 + 40`); in the stock emulator with no light at all it logged `0x2A` and `0x30`. The same tick code
-also replaces results of 100 and up, or above 120, with random 90..99 or 95..104 under conditions not traced
-(`0x82D120`, `0x82CF40`, `0x20B850`).
+also replaces results of 100 and up, or above 120, with random 90..99 or 95..104. The conditions (traced in MR7, see
+"Honest pulse"): asleep (`0x82D120` returns the state byte `0x20B9C8`, not 0) for 100 and up; awake, fewer than 30
+steps in this minute and the last (`0x82CF40`) and no workout running (`0x20B850` not 2) for above 120.
 
 When it updates:
 
@@ -1398,3 +1402,74 @@ When it updates:
 No timestamp of the last change is kept (none found). Not established: whether the real ring's calibration is set
 (the real ring's 0s off the finger suggest it is: a measurement that runs to the end never logs 0), and what wakes
 the check again after the 6 retries.
+
+## Honest pulse (MR7, `ca0010`)
+
+`ca0010` = `ca0009` plus five 4-byte edits in place (`HONEST` in `emu/patch_fw.py`). Where stock invents a pulse,
+`ca0010` stores and sends what the algorithm measured, or 0. New code: 0 bytes; no RAM, no new command, no new flash
+write. The image ends at `0x840360` as `ca0009` does: code room left 52,384 bytes (to the staging area `0x84D000`),
+RAM left 3,660 bytes (`0x20DDB4`..`0x20EC00`). Emulator only; not flashed.
+
+| Site | Stock | `ca0010` |
+|---|---|---|
+| `0x82FA98`, heart-rate log tick `0x82FA60`, result ready or second 50 | under 40: a random 40..49 is stored. Asleep, 100 and up: a random 90..99. Awake, over 120, fewer than 30 steps in this minute and the last, no workout running: a random 95..104 | the algorithm's value goes to the log's writer |
+| `0x82F9C4`, heart-rate log writer `0x82F9C0` | stores 40..220 | stores 1..220: 0 is not stored (no record is opened, no `73 01`) |
+| `0x82FA42`, heart-rate log reader `0x82F9FE` (command `15`) | shows 40..220, anything else as 0 | shows 1..220 (blank flash `FF` still reads as 0) |
+| `0x8278BE`, live `69` replies `0x827812`, pulse types | a pulse outside 40..220 becomes 0 | the pulse is sent |
+| `0x827940`, live `69`, every type but `0A` | a value of 0 is sent as a random 95..98 | 0 is sent |
+
+The replacement's conditions, as traced:
+
+- "Asleep": `0x82D120` returns byte `0x20B9C8`, the copy the minute routine (`0x82CEB0`) takes of the sleep state
+  machine's state (`0x20B92C`, through `0x82C95A`): 0 awake, 1 not worn (no scheduled measurement starts then:
+  `0x82FB0A`), 2..5 its other states. Any value but 0 takes the "100 and up" branch.
+- "Still hand": `0x82CF40` returns the steps counted since the last minute tick plus the steps of the minute before
+  (`[0x20B9CC] - [0x20B9D4] + byte [0x20B9D8]`); under 30 counts as still.
+- `0x20B850` is the workout state of command `77` (handler `0x828D72`): 2 while a workout runs (written at its
+  start `0x82B842` and at `0x82BA28`), 1 at `0x82BA1E`, else 0; which sub-command is pause and which resume was
+  not traced. A running workout keeps a pulse over 120.
+- Live: the value is the getter's; outside 40..220 it is zeroed (`0x8278BE`), and a 0 of any type but `0A` then
+  becomes `0x5F + random % 4` (`0x827940`). So stock sends 95..98 for a pulse it did not get.
+
+Byte formats are stock's. The app's decoding holds; a 0 is a gap.
+
+**The vendor's algorithms read what they read on stock.** Checked in the image and in the emulator:
+
+- The pulse getter `0x830CC2`, its state (`0x20BC84`) and the algorithm are not touched. Its other callers get the
+  same value as on stock: the workout sum (`0x82BA92`), the workout packet `78` (`0x827758`), `69 06`
+  (`0x827AA2`, `0x827B58`, `0x827B8E`, `0x827C34`), the `6A` answer (`0x828448`).
+- The heart-rate log: its descriptor (`0x83E278`) is named once (literal `0x82FBD4`), used by the writer, the reader
+  and one storage call at start-up (`0x82FB90`, `0x827212`). A read hook on the slots over a run with two measurements and a `15` saw one
+  reader of slot values, the reader's copy loop (`0x82FA30`); its one caller is command `15` (`0x828EF0`). The
+  storage helpers (`0x82722E`, `0x827272`, `0x827352`) read record keys and test a slot for blank.
+- The sleep state, the step counts and the workout state are read by the replaced branch only to choose a random
+  number; nothing writes them there.
+
+**Left as stock, still invented or altered:**
+
+- `69 06`: the value is the pulse plus a random -1..+1 (the four sites above).
+- Live HRV and stress (`69 0A`, `69 08`): a value out of range (HRV 30..50, stress 20..65) is replaced by a random
+  30..49 (`0x827922`); `69 0A` still without a value 50.5 s after the command gets one (`0x8279CA`).
+- `69 02` and `69 05`: bytes 4 and 5 come from `0x82FD32` (kept at `0x20BD34`, read back by `0x82FBEC`), which
+  calls the random generator. By the look of it a blood-pressure pair with no sensor behind it; not traced, not run.
+- Live SpO2 and the third value (`69 03`, `69 09`) of 0 are now sent as 0 (the same edit, `0x827940`); their other
+  values are stock's.
+- The workout packet `78` zeroes a pulse outside 40..220 (`0x82775E`); the workout sum skips it. No random.
+- A pulse over 220 is sent live as it is and not stored.
+
+**Emulator limits.** The model's light gives the algorithm no pulse under 40 and never none, so the tests for 35
+and for 0 set the getter's return value (both images). The model has no night: the "asleep" test sets the state byte
+`0x20B9C8` to 2 once the measurement runs (both images); its pulse (110 fed, 111 measured) and the 130 with a still
+hand come from the model through the algorithm. The random generator is the image's own (state in RAM). The
+emulator's clock jumps 36 hours in the RY02 image's minute tick, so the 06:05 measurement lands in slot 221 of the
+next day; the tests read that day. Tests: `test_ry02_pulse_is_stored_and_sent_as_measured`,
+`test_update_installs_ca0010_over_ca0009_and_the_earlier_commands_answer`.
+
+**Live replies on the RY02 (measured in the emulator, stock = `ca0009` = `ca0010`).** After `69 0A` the ring
+answers once at once (`69 0A 00 00`), sends nothing for 25.5 s, then a reply every 0.5 s. Layout: byte 2 the error
+(0; 1 = not worn, from second 3.5 on, ending the measurement: code, not run), byte 3 the value, bytes 4..14 zero: **no beat
+interval**, in `69 0A` or `69 01` (`0x827812` fills byte 3 only; bytes 4 and 5 for types 2 and 5). Byte 3 stays 0
+until the HRV value exists; the reply that carries it is the last, and the chip stops with it: 50.5 s after the
+command at 60 bpm (`20`), 46 s at 80 bpm (`21`). `6A 0A` stops the chip at once and is not answered. `69 01`: the
+same quiet 25.5 s, then ten replies with the pulse, chip off 30 s after the command. The R09's replies start at
+once and carry the interval in bytes 6..7; the RY02's do not, so the app's beat recorder has nothing to read here.
