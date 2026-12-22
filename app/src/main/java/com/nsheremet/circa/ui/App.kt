@@ -1,41 +1,34 @@
 package com.nsheremet.circa.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.automirrored.rounded.ShowChart
-import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.DirectionsWalk
 import androidx.compose.material.icons.outlined.MonitorHeart
-import androidx.compose.material.icons.outlined.Today
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalHapticFeedback
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeChild
-import dev.chrisbanes.haze.haze
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,15 +39,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.nsheremet.circa.R
 import com.nsheremet.circa.Prefs.goalsPushed
 import com.nsheremet.circa.Prefs.hasStoredGoals
 import com.nsheremet.circa.Prefs.sleepNeedHours
@@ -65,12 +70,13 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlin.math.roundToInt
 import java.time.LocalDate
 
-private enum class TabItem(val route: String, val label: String, val icon: ImageVector, val outline: ImageVector) {
-    Today("today", "Today", Icons.Rounded.Today, Icons.Outlined.Today),
-    Sleep("sleep", "Sleep", Icons.Rounded.Bedtime, Icons.Outlined.Bedtime),
-    Activity("activity", "Activity", Icons.Rounded.DirectionsWalk, Icons.Outlined.DirectionsWalk),
-    Body("body", "Body", Icons.Rounded.MonitorHeart, Icons.Outlined.MonitorHeart),
-    Trends("trends", "Trends", Icons.AutoMirrored.Rounded.ShowChart, Icons.AutoMirrored.Outlined.ShowChart),
+/** [icon] null = the app's own mark, the open ring. */
+internal enum class TabItem(val route: String, val label: String, val icon: ImageVector?) {
+    Today("today", "Today", null),
+    Sleep("sleep", "Sleep", Icons.Outlined.Bedtime),
+    Activity("activity", "Activity", Icons.Outlined.DirectionsWalk),
+    Body("body", "Body", Icons.Outlined.MonitorHeart),
+    Trends("trends", "Trends", Icons.AutoMirrored.Outlined.ShowChart),
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -125,7 +131,6 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             }
         }
         val journalDate = link?.takeIf { it.first == "journal" }?.second
-        val haze = remember { HazeState() }
         // One day for Sleep, Activity and Body; a cold start begins at today. Reports and Trends keep their own.
         var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
         var settingsPage by remember { mutableStateOf<String?>(null) } // the page Settings opens on: Today's setup rows set it, the gear clears it
@@ -135,18 +140,18 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
                 // Only the five tabs draw the bar; Reports, Breathe and Settings keep just the system bar's inset.
-                if (TabItem.entries.any { it.route == route }) TabBar(route, Modifier.hazeChild(haze, AppTheme.bar)) { go(it) }
+                if (TabItem.entries.any { it.route == route }) TabBar(route) { go(it) }
                 else Spacer(Modifier.navigationBarsPadding())
             },
         ) { inner ->
-            // Content runs under the tab bar so the bar can blur it; LargeTitleScaffold pads its list end by this.
+            // Content scrolls under the floating toolbar; LargeTitleScaffold pads its list end by this.
             CompositionLocalProvider(
                 LocalBottomBar provides inner.calculateBottomPadding(),
                 LocalOpenSettings provides { settingsPage = null; nav.navigate("settings") { launchSingleTop = true } },
                 LocalOpenBreathe provides (if (backend == true) ({ nav.navigate("breathe") { launchSingleTop = true } }) else null),
             ) {
             SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) {
-            NavHost(nav, startDestination = TabItem.Today.route, modifier = Modifier.haze(haze)) {
+            NavHost(nav, startDestination = TabItem.Today.route) {
                 composable(TabItem.Today.route) {
                     CompositionLocalProvider(LocalNavScope provides this) {
                         TodayScreen(backend, { nav.navigate("breathe") }, journalDate, onLinkHandled, { settingsPage = it; nav.navigate("settings") { launchSingleTop = true } }) {
@@ -172,31 +177,48 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
     }
 }
 
+/** The five tabs as a floating toolbar: the selected one is a pill with its name, the rest are icons that carry theirs. */
 @Composable
-private fun TabBar(current: String?, modifier: Modifier, onSelect: (TabItem) -> Unit) {
-    val c = AppTheme.colors
+internal fun TabBar(current: String?, onSelect: (TabItem) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val reduce = LocalReduceMotion.current
-    Column(modifier.fillMaxWidth()) {
-        Hairline()
-        Row(Modifier.navigationBarsPadding().height(56.dp).selectableGroup()) {
+    Box(
+        Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(start = FloatingToolbarDefaults.ScreenOffset, end = FloatingToolbarDefaults.ScreenOffset, bottom = FloatingToolbarDefaults.ScreenOffset),
+        contentAlignment = Alignment.Center,
+    ) {
+        HorizontalFloatingToolbar(
+            expanded = true, modifier = Modifier.selectableGroup(),
+            // Cards scroll under it: a tone above theirs marks its edge, in dark too.
+            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = scheme.surfaceContainerHighest),
+            expandedShadowElevation = 6.dp, collapsedShadowElevation = 6.dp,
+        ) {
             TabItem.entries.forEach { t ->
                 val selected = current == t.route
-                val color = if (selected) c.tint else c.secondaryLabel
-                Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .selectable(selected, role = Role.Tab, onClick = { if (!selected) haptic.tick(); onSelect(t) }),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                Surface(
+                    selected = selected,
+                    onClick = { if (!selected) haptic.tick(); onSelect(t) },
+                    // The pill takes what the four icons leave, so a large font shrinks its name to fit and never pushes an icon out.
+                    // The stock toolbar gives every item a "collapse" action for TalkBack; nothing here collapses.
+                    modifier = (if (selected) Modifier.weight(1f, fill = false) else Modifier)
+                        .semantics { role = Role.Tab; contentDescription = t.label; customActions = emptyList() },
+                    shape = CircleShape,
+                    color = if (selected) scheme.primary else Color.Transparent,
+                    contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
                 ) {
-                    val scale by animateFloatAsState(
-                        if (selected && !reduce) 1.1f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "tab",
-                    )
-                    Icon(
-                        if (selected) t.icon else t.outline, contentDescription = null, tint = color,
-                        modifier = Modifier.size(26.dp).graphicsLayer { scaleX = scale; scaleY = scale },
-                    )
-                    Text(t.label, style = AppType.tab, color = color)
+                    Row(
+                        Modifier.animateContentSize(if (reduce) snap() else FloatingToolbarDefaults.animationSpec())
+                            .heightIn(min = 48.dp).padding(start = if (selected) 16.dp else 12.dp, end = if (selected) 20.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(t.icon?.let { rememberVectorPainter(it) } ?: painterResource(R.drawable.ic_stat_circa), null, Modifier.size(24.dp))
+                        if (selected) Text(
+                            t.label, Modifier.padding(start = 8.dp).clearAndSetSemantics {}, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            autoSize = TextAutoSize.StepBased(9.sp, MaterialTheme.typography.labelLarge.fontSize, 0.5.sp),
+                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
