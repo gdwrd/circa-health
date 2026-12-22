@@ -3,6 +3,7 @@ package com.nsheremet.circa
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.app.NotificationManagerCompat
 
 object Prefs {
@@ -30,6 +31,9 @@ object Prefs {
     private const val KEY_STALE_WARNED    = "stale_warned"
     private const val KEY_BREATH_ROUNDS   = "breath_rounds"
     private const val KEY_SUGGEST_DISMISSED = "suggest_dismissed"
+    private const val KEY_THEME_MODE      = "theme_mode"
+    private const val KEY_OWN_COLORS      = "own_colors"
+    private const val KEY_PURE_BLACK      = "pure_black"
     private const val KEY_HOLD_PLACE      = "hold_place"
     private const val KEY_HOLD_DISMISSED  = "hold_dismissed"
     private const val KEY_CAR_ADDRESS     = "car_address"
@@ -307,4 +311,22 @@ object Prefs {
     var Context.suggestDismissed: String
         get() = prefs(this).getString(KEY_SUGGEST_DISMISSED, "") ?: ""
         set(v) = prefs(this).edit().putString(KEY_SUGGEST_DISMISSED, v).apply()
+
+    /** Bumped by the three setters below and read by their getters, so the theme recomposes at once. */
+    private val themeChanges = mutableIntStateOf(0)
+
+    /** Theme: "system" (default), "light" or "dark". */
+    var Context.themeMode: String
+        get() = themeChanges.intValue.let { prefs(this).getString(KEY_THEME_MODE, "system") ?: "system" }
+        set(v) { prefs(this).edit().putString(KEY_THEME_MODE, v).apply(); themeChanges.intValue++ }
+
+    /** Circa's own colours instead of the wallpaper's; off by default. */
+    var Context.ownColors: Boolean
+        get() = themeChanges.intValue.let { prefs(this).getBoolean(KEY_OWN_COLORS, false) }
+        set(v) { prefs(this).edit().putBoolean(KEY_OWN_COLORS, v).apply(); themeChanges.intValue++ }
+
+    /** A black page in the dark theme; off by default. */
+    var Context.pureBlack: Boolean
+        get() = themeChanges.intValue.let { prefs(this).getBoolean(KEY_PURE_BLACK, false) }
+        set(v) { prefs(this).edit().putBoolean(KEY_PURE_BLACK, v).apply(); themeChanges.intValue++ }
 }

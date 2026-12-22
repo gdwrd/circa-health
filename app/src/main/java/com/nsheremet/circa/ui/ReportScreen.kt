@@ -85,7 +85,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -300,7 +299,7 @@ internal fun ReportCardView(
             if (rail) {
                 // DT4: the morning note is the rail's first node; [after] adds the day's events, updates and the pill.
                 RailRow(a, first = true, last = after == null, node = 28.dp, nodeTop = 0.dp, dot = {
-                    Box(Modifier.size(28.dp).background(a, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.WbSunny, null, tint = onTint(), modifier = Modifier.size(16.dp)) }
+                    Box(Modifier.size(28.dp).background(a, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.WbSunny, null, tint = AppTheme.colors.onTint, modifier = Modifier.size(16.dp)) }
                 }) {
                     Column {
                         NodeHeader(morningAt?.toDouble(), "Morning", a)
@@ -364,10 +363,6 @@ private fun AdviceRows(advice: List<String>, a: Color, modifier: Modifier = Modi
         }
     }
 }
-
-/** White on the accent in both themes, as the Today screen's filled chips. */
-@Composable
-private fun onTint() = AppTheme.colors.run { if (background.luminance() < 0.5f) label else card }
 
 /**
  * One timeline entry: a 28 dp gutter holding [dot] ([node] tall, [nodeTop] down) on the rail, then [content].
@@ -998,8 +993,8 @@ fun ReportScreen(backend: Boolean?, onBack: () -> Unit) {
                                 .clickable(enabled = !busy, role = Role.Button) { haptic.tick(); update() }.padding(horizontal = AppSpace.xl),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = onTint(), modifier = Modifier.size(18.dp))
-                            Text(if (updating) "Updating…" else "Update me", style = AppType.headline, color = onTint(), modifier = Modifier.padding(start = AppSpace.s))
+                            Icon(Icons.Rounded.AutoAwesome, null, tint = AppTheme.colors.onTint, modifier = Modifier.size(18.dp))
+                            Text(if (updating) "Updating…" else "Update me", style = AppType.headline, color = AppTheme.colors.onTint, modifier = Modifier.padding(start = AppSpace.s))
                         }
                         status?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.s)) }
                     }

@@ -79,7 +79,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -556,7 +555,6 @@ internal fun DayFill(
     }
     var picking by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
-    val onTint = if (c.background.luminance() < 0.5f) c.label else c.card // white in both themes
 
     InsetCard {
         // Readout: the lens time over a small pointer, Now › at the end.
@@ -573,8 +571,8 @@ internal fun DayFill(
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val m = lens.toInt()
-                Text(if (atNow) "Now" else "≈ " + hhmm(m), style = AppType.headline.copy(fontFamily = AppType.title.fontFamily, fontWeight = FontWeight.Bold), color = onTint)
-                Text(if (atNow) clock(LocalTime.now()) else partOfDay(m), style = AppType.footnote, color = onTint.copy(alpha = 0.85f))
+                Text(if (atNow) "Now" else "≈ " + hhmm(m), style = AppType.headline.copy(fontFamily = AppType.title.fontFamily, fontWeight = FontWeight.Bold), color = c.onTint)
+                Text(if (atNow) clock(LocalTime.now()) else partOfDay(m), style = AppType.footnote, color = c.onTint.copy(alpha = 0.85f))
             }
             if (today && !atNow) Row(
                 Modifier.align(Alignment.BottomEnd).padding(end = AppSpace.s, bottom = 5.dp).clip(RoundedCornerShape(50))
@@ -598,7 +596,7 @@ internal fun DayFill(
                         .clickable(enabled = to != null, role = Role.Button) { haptic.tick(); to?.let { go(it) } },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(if (today && i == PARTS.lastIndex) "Now" else p.name, style = AppType.footnote.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium), color = if (lit) onTint else c.label, maxLines = 1, softWrap = false)
+                    Text(if (today && i == PARTS.lastIndex) "Now" else p.name, style = AppType.footnote.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium), color = if (lit) c.onTint else c.label, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -745,7 +743,7 @@ private fun Tape(mid: Long, today: Boolean, nowMin: Float, pos: () -> Float, len
                             .background(l.color ?: lerp(c.card, c.label, 0.1f), if (l.color != null) CircleShape else RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val ink = if (l.color == null) c.label else if (c.background.luminance() < 0.5f) c.label else c.card // white on a colour in both themes
+                        val ink = if (l.color == null) c.label else c.onTint
                         if (l.icon != null) Icon(l.icon, null, tint = ink, modifier = Modifier.size(15.dp))
                         else Text("${e.v}", style = AppType.footnote.copy(fontWeight = FontWeight.Bold), color = ink)
                     }

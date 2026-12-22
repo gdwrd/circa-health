@@ -257,7 +257,7 @@ fun BreatheScreen(onBack: () -> Unit) {
                                 if (ok) onBack() else error = "Could not save. Try again."
                             }
                         }
-                        error?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+                        error?.let { Text(it, style = AppType.footnote, color = c.error, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
                     }
                 }
             }

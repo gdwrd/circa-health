@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -153,6 +154,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
     LaunchedEffect(date) { hr = null; breaths = emptyList(); day = null; nextInputs = null; workouts = emptyList(); loadDay() }
 
     val c = AppTheme.colors
+    val second = MaterialTheme.colorScheme.tertiary // doses and workouts, beside the pulse line in primary
     val haptic = LocalHapticFeedback.current
     var measure by remember { mutableStateOf(false) }
     val inputs = day?.get("inputs").obj()
@@ -199,17 +201,17 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                         listOf(xy), c.heart, true, 72, 0, x = 0.0..287.0,
                         decorations = listOfNotNull(
                             settling.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.sleepBand.toArgb(), alpha = (c.sleepBand.alpha * 255).roundToInt(), line = false) },
-                            spans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.heart.toArgb(), alpha = 31, line = false) },
+                            spans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb(), alpha = 31, line = false) },
                             // A 2-min session is under 1 px wide on the 24 h axis: the start line makes it visible.
                             breathSpans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.breathe.toArgb(), alpha = 31) },
-                            windows.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.heart.toArgb()) },
+                            windows.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb()) },
                         ),
                         marker = { x -> "${byX[x]?.roundToInt()} bpm · ${clock(t0 + x * SLOT_S)}" },
                     ) { x -> clock(t0 + x * SLOT_S).replace(":00 ", " ") }
                     // Key to the bands, each swatch painted as DoseWindows paints its band: fill alpha, start line where it has one.
                     val legend = listOfNotNull(
-                        windows.takeIf { it.isNotEmpty() }?.let { Triple("Dose", c.heart to 20, true) },
-                        spans.takeIf { it.isNotEmpty() }?.let { Triple("Workout", c.heart to 31, false) },
+                        windows.takeIf { it.isNotEmpty() }?.let { Triple("Dose", second to 20, true) },
+                        spans.takeIf { it.isNotEmpty() }?.let { Triple("Workout", second to 31, false) },
                         breathSpans.takeIf { it.isNotEmpty() }?.let { Triple("Breathing", c.breathe to 31, true) },
                         settling.takeIf { it.isNotEmpty() }?.let { Triple("Settling", c.sleepBand to (c.sleepBand.alpha * 255).roundToInt(), false) },
                     )
@@ -400,7 +402,7 @@ private fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>) {
             style = AppType.largeTitle, modifier = Modifier.padding(start = AppSpace.l),
         )
         Row(Modifier.padding(start = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically) {
-            listOf("Systolic" to c.heart, "Diastolic" to c.hrv).forEach { (name, col) ->
+            listOf("Systolic" to c.heart, "Diastolic" to MaterialTheme.colorScheme.tertiary).forEach { (name, col) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(col))
                     Text(name, style = AppType.footnote, color = c.secondaryLabel)
@@ -413,7 +415,7 @@ private fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>) {
         else Chart(
             listOf(pts.map { (it.first.toEpochDay() - first.toEpochDay()).toDouble() to it.second.toDouble() },
                 pts.map { (it.first.toEpochDay() - first.toEpochDay()).toDouble() to it.third.toDouble() }),
-            c.heart, false, 7, 0, second = c.hrv,
+            c.heart, false, 7, 0, second = MaterialTheme.colorScheme.tertiary,
             marker = { x -> "${byX[x]?.let { "${it.second}/${it.third} mmHg" } ?: "—"} · ${first.plusDays(x.toLong()).format(fmt)}" },
         ) { x -> first.plusDays(x.toLong()).format(fmt) }
         Text(

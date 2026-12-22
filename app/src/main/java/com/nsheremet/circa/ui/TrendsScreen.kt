@@ -40,7 +40,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -175,7 +174,7 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
                         val sel = x == m
                         Text(
                             x.chip, style = AppType.subhead.copy(fontWeight = FontWeight.Medium),
-                            color = if (sel) Color.White else c.label,
+                            color = if (sel) c.onTint else c.label,
                             modifier = Modifier.clip(RoundedCornerShape(50))
                                 .background(if (sel) Brush.horizontalGradient(listOf(x.color(c), c.light(x.color(c)))) else SolidColor(c.card))
                                 .clickable { m = x }.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -426,16 +425,15 @@ private fun MonthPicker(ym: YearMonth, onChange: (YearMonth) -> Unit) {
 @Composable
 internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val c = AppTheme.colors
-    val thumb = if (c.background.luminance() < 0.5f) c.secondaryLabel.copy(alpha = 0.5f) else c.card
     Row(Modifier.fillMaxWidth().clip(AppShape.small).background(c.secondaryLabel.copy(alpha = 0.16f)).padding(2.dp)) {
         options.forEachIndexed { i, o ->
             val sel = i == selected
             Box(
                 Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
-                    .then(if (sel) Modifier.background(thumb) else Modifier).clickable { onSelect(i) },
+                    .then(if (sel) Modifier.background(c.tint) else Modifier).clickable { onSelect(i) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(o, style = AppType.footnote.copy(fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium))
+                Text(o, style = AppType.footnote.copy(fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium), color = if (sel) c.onTint else c.secondaryLabel)
             }
         }
     }

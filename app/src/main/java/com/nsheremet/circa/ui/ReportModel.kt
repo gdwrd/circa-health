@@ -143,7 +143,7 @@ internal fun ReportModelRows(offer: Boolean, onOffered: () -> Unit) {
             }
         }
     }
-    if (!hasModel) msg?.let { Text(it, style = AppType.footnote, color = c.activity, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s)) }
+    if (!hasModel) msg?.let { Text(it, style = AppType.footnote, color = c.error, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s)) }
 
     if (offer && (hasModel || id != null)) LaunchedEffect(Unit) { onOffered() }
     else if (offer) AlertDialog(

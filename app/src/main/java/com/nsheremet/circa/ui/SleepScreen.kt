@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -347,7 +348,7 @@ private fun EditNight(ses: JsonObject?, date: LocalDate, onDismiss: () -> Unit, 
                         Text(clock(t), style = AppType.body, color = c.tint)
                     }
                 }
-                if (failed) Text("Couldn't save. Check the times and the connection.", style = AppType.footnote, color = c.secondaryLabel)
+                if (failed) Text("Couldn't save. Check the times and the connection.", style = AppType.footnote, color = c.error)
             }
         },
         confirmButton = {
@@ -584,6 +585,7 @@ private fun BodyClock(j: JsonObject) {
     val we = j["weekend_min"].num() ?: return
     val delta = j["delta_min"].num()?.roundToInt() ?: return
     val shift = abs(delta)
+    val weekend = MaterialTheme.colorScheme.tertiary
     val city = CITIES[(shift / 60.0).roundToInt().coerceIn(1, 5) - 1]
     val reduce = LocalReduceMotion.current
     // One 600 ms ease: the weekend dot flies the arc while the number counts up.
@@ -617,15 +619,15 @@ private fun BodyClock(j: JsonObject) {
                 fun at(t: Float) = a * ((1 - t) * (1 - t)) + top * (2 * (1 - t) * t) + b * (t * t)
                 val head = at(fly.value)
                 val arc = Path().apply { moveTo(a.x, a.y); for (i in 1..24) at(fly.value * i / 24).let { lineTo(it.x, it.y) } }
-                drawPath(arc, c.sleepLight, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))))
+                drawPath(arc, weekend, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))))
                 drawText(to, topLeft = Offset((top.x - to.size.width / 2f).coerceIn(0f, size.width - to.size.width), 0f), alpha = fly.value)
-                listOf(a to c.sleep, head to c.sleepLight).forEach { (o, col) ->
+                listOf(a to c.sleep, head to weekend).forEach { (o, col) ->
                     drawCircle(c.card, 7.dp.toPx(), o)
                     drawCircle(col, 5.dp.toPx(), o)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                listOf("Weekdays" to c.sleep, "Weekends" to c.sleepLight).forEach { (name, col) ->
+                listOf("Weekdays" to c.sleep, "Weekends" to weekend).forEach { (name, col) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                         Box(Modifier.size(8.dp).background(col, CircleShape))
                         Text(name, style = AppType.footnote, color = c.secondaryLabel)

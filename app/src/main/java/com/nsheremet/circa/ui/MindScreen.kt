@@ -177,7 +177,7 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
                             }
                         }
                     }
-                }) { Text("Remove", color = c.badText) }
+                }) { Text("Remove", color = c.tint) }
             },
             dismissButton = { TextButton({ removePhq = null }) { Text("Cancel", color = c.tint) } },
         )
@@ -230,7 +230,7 @@ private fun MoodCard(days: List<JsonObject>, phq: List<Pair<Long, Int>>) {
                 Text("Dose step", style = AppType.footnote, color = c.secondaryLabel)
             }
             if (points.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(c.mind))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(c.label))
                 Text("PHQ-9", style = AppType.footnote, color = c.secondaryLabel)
             }
         }
@@ -248,7 +248,7 @@ private fun MoodCard(days: List<JsonObject>, phq: List<Pair<Long, Int>>) {
                         d?.get("energy").num()?.let { "Energy %.1f".format(it) }, d?.get("valence").num()?.let { "Mood %.1f".format(it) },
                     ) + first.plusDays(x.toLong()).format(fmt)).joinToString(" · ")
                 },
-                decorations = listOf(DoseWindows(steps.map { it.toDouble() to it.toDouble() }, c.pill.toArgb(), alpha = 0), PhqPoints(points, c.mind.toArgb())),
+                decorations = listOf(DoseWindows(steps.map { it.toDouble() to it.toDouble() }, c.pill.toArgb(), alpha = 0), PhqPoints(points, c.label.toArgb())),
             ),
             producer, 200.dp,
         )

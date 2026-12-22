@@ -88,7 +88,7 @@ internal fun CloudModelRows(provider: String) {
         }
     }
     result?.let { (ok, line) ->
-        Text(line, style = AppType.footnote, color = if (ok) c.goodText else c.activity, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s))
+        Text(line, style = AppType.footnote, color = if (ok) c.goodText else c.error, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s))
     }
 
     if (picking) ModelPicker(provider, key, model, onDismiss = { picking = false }) { id ->
@@ -126,7 +126,7 @@ private fun ModelPicker(provider: String, key: String, current: String, onDismis
                 when {
                     needsKey -> Text("Add the API key first.", style = AppType.body, color = c.secondaryLabel)
                     error != null -> {
-                        Text(error!!, style = AppType.body, color = c.activity, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(error!!, style = AppType.body, color = c.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("Retry", style = AppType.body, color = c.tint,
                             modifier = Modifier.fillMaxWidth().clickable { attempt++ }.padding(vertical = AppSpace.m))
                     }

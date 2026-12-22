@@ -176,7 +176,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
@@ -528,7 +527,7 @@ private fun FixTapDialog(label: String, metric: String, tsMs: Long, value: Doubl
         text = {
             Column {
                 Text("Change time", style = AppType.body, color = c.tint, modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); picking = true }.padding(vertical = AppSpace.m))
-                Text("Remove", style = AppType.body, color = c.badText, modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); write(null) }.padding(vertical = AppSpace.m))
+                Text("Remove", style = AppType.body, color = c.tint, modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); write(null) }.padding(vertical = AppSpace.m))
                 if (future) Text("That time has not happened yet.", style = AppType.footnote, color = c.secondaryLabel)
             }
         },
@@ -1039,7 +1038,6 @@ private fun SuggestChip(label: String, logged: Boolean, hint: String = "Suggeste
     // Local state flips at once; the server state re-keys it after the reload.
     var on by remember(logged) { mutableStateOf(logged) }
     val fill by animateFloatAsState(if (on) 1f else 0f, if (LocalReduceMotion.current) snap() else tween(600), label = "suggest")
-    val onTint = if (c.background.luminance() < 0.5f) c.label else c.card // white in both themes
     Box(Modifier.clip(RoundedCornerShape(50)).combinedClickable(enabled = !on, role = Role.Button, onLongClick = onLong) { on = true; onLog() }) {
         Canvas(Modifier.matchParentSize().semantics { contentDescription = if (on) "Logged" else hint }) {
             val w = 1.5.dp.toPx()
@@ -1051,7 +1049,7 @@ private fun SuggestChip(label: String, logged: Boolean, hint: String = "Suggeste
             )
         }
         Text(
-            label, style = AppType.footnote.copy(fontWeight = FontWeight.Medium), color = lerp(c.label, onTint, fill),
+            label, style = AppType.footnote.copy(fontWeight = FontWeight.Medium), color = lerp(c.label, c.onTint, fill),
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
         )
     }
@@ -1151,7 +1149,7 @@ private fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: 
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (i == 0) "Dose" else "Second dose", style = AppType.body, modifier = Modifier.weight(1f))
                 if (i > 0) Text(
-                    "Remove", style = AppType.subhead, color = c.badText,
+                    "Remove", style = AppType.subhead, color = c.tint,
                     modifier = Modifier.clip(AppShape.small).clickable { run { Api.deleteJournal(ctx, d.id) } }.padding(AppSpace.s),
                 )
                 Text(
@@ -1239,7 +1237,7 @@ private fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: 
             NumField(dia, "DIA") { dia = it }
         }
         if (bpText.isNotEmpty() && !bpOk(bpText)) Text(
-            "Enter both numbers, for example 120 / 80.", style = AppType.footnote, color = c.activity,
+            "Enter both numbers, for example 120 / 80.", style = AppType.footnote, color = c.error,
             modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
         )
         Hairline(Modifier.padding(start = AppSpace.l))
@@ -1300,17 +1298,9 @@ private fun ToggleRow(q: String, why: String?, checked: Boolean, onChange: (Bool
     }
 }
 
-/** iOS switch: green track when on, white knob in both themes. */
+/** The stock Material switch. */
 @Composable
-internal fun iosSwitchColors(): SwitchColors {
-    val c = AppTheme.colors
-    val knob = if (c.background.luminance() < 0.5f) c.label else c.card
-    val off = c.secondaryLabel.copy(alpha = 0.3f)
-    return SwitchDefaults.colors(
-        checkedThumbColor = knob, checkedTrackColor = c.readiness, checkedBorderColor = c.readiness,
-        uncheckedThumbColor = knob, uncheckedTrackColor = off, uncheckedBorderColor = off,
-    )
-}
+internal fun iosSwitchColors(): SwitchColors = SwitchDefaults.colors()
 
 // Same words as backend notify.LOGGED, so the card and the notification read alike.
 private val BECAUSE_WORDS = mapOf(
@@ -1423,7 +1413,6 @@ internal fun TimePickDialog(initial: String, onDismiss: () -> Unit, onTurnOff: (
     val c = AppTheme.colors
     val t = runCatching { LocalTime.parse(initial) }.getOrDefault(LocalTime.of(8, 0))
     val state = rememberTimePickerState(t.hour, t.minute, is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current))
-    val knob = if (c.background.luminance() < 0.5f) c.label else c.card
     val faint = c.secondaryLabel.copy(alpha = 0.16f)
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = c.card,
@@ -1438,7 +1427,7 @@ internal fun TimePickDialog(initial: String, onDismiss: () -> Unit, onTurnOff: (
             TimePicker(
                 state,
                 colors = TimePickerDefaults.colors(
-                    clockDialColor = faint, clockDialSelectedContentColor = knob, clockDialContentColor = c.label,
+                    clockDialColor = faint, clockDialSelectedContentColor = c.onTint, clockDialContentColor = c.label,
                     selectorColor = c.tint, containerColor = c.card,
                     timeSelectorSelectedContainerColor = c.tint.copy(alpha = 0.16f), timeSelectorContainerColor = faint,
                     timeSelectorSelectedContentColor = c.tint, timeSelectorContentColor = c.label,

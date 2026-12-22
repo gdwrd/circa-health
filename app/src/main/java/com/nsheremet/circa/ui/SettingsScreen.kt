@@ -83,7 +83,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.graphics.luminance
 import androidx.core.content.ContextCompat
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -517,12 +516,12 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 Hairline(Modifier.padding(start = AppSpace.l))
                 ChevronRow("Ring lab", "") { showLab = true }
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Clear cached data", color = c.badText) {
+                ButtonRow("Clear cached data") {
                     Api.clearCache(ctx)
                     Toast.makeText(ctx, "Cache cleared", Toast.LENGTH_SHORT).show()
                 }
                 Hairline(Modifier.padding(start = AppSpace.l))
-                ButtonRow("Send all history", color = c.badText) {
+                ButtonRow("Send all history") {
                     activity.lifecycleScope.launch {
                         withContext(Dispatchers.IO) { SampleStore.get(ctx).markAllUnsent() }
                         storedTick++
@@ -640,7 +639,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                             Box(
                                 Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Delete ${Api.mgLabel(st.mg)} step") { saveSteps(steps - st) },
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Rounded.RemoveCircle, "Delete", tint = c.badText, modifier = Modifier.size(22.dp)) }
+                            ) { Icon(Icons.Rounded.RemoveCircle, "Delete", tint = c.tint, modifier = Modifier.size(22.dp)) }
                         }
                         Hairline(Modifier.padding(start = AppSpace.l))
                     }
@@ -1337,7 +1336,7 @@ private fun SyncLogScreen(onBack: () -> Unit) {
                     val failed = "FAILED" in line || "error" in line || "could not" in line
                     Text(
                         line, style = AppType.footnote.copy(fontFamily = FontFamily.Monospace),
-                        color = if (failed) c.activity else c.label,
+                        color = if (failed) c.error else c.label,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpace.l, vertical = AppSpace.s),
                     )
                 }
@@ -1405,7 +1404,7 @@ internal fun FieldRow(
         )
     }
     if (supporting != null) Text(
-        supporting, style = AppType.footnote, color = c.activity, textAlign = TextAlign.End,
+        supporting, style = AppType.footnote, color = c.error, textAlign = TextAlign.End,
         modifier = Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
     )
     }
@@ -1460,12 +1459,11 @@ private fun StartDateDialog(initial: String, onDismiss: () -> Unit, onPick: (Str
             override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / day <= LocalDate.now().toEpochDay()
         },
     )
-    val knob = if (c.background.luminance() < 0.5f) c.label else c.card
     val colors = DatePickerDefaults.colors(
         containerColor = c.card, titleContentColor = c.secondaryLabel, headlineContentColor = c.label,
         weekdayContentColor = c.secondaryLabel, subheadContentColor = c.secondaryLabel, navigationContentColor = c.label,
-        yearContentColor = c.label, currentYearContentColor = c.tint, selectedYearContentColor = knob, selectedYearContainerColor = c.tint,
-        dayContentColor = c.label, selectedDayContentColor = knob, selectedDayContainerColor = c.tint,
+        yearContentColor = c.label, currentYearContentColor = c.tint, selectedYearContentColor = c.onTint, selectedYearContainerColor = c.tint,
+        dayContentColor = c.label, selectedDayContentColor = c.onTint, selectedDayContainerColor = c.tint,
         todayContentColor = c.tint, todayDateBorderColor = c.tint, dividerColor = c.separator,
     )
     DatePickerDialog(

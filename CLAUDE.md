@@ -21,7 +21,7 @@ Ring firmware work lives in `emu/` (emulator `ringemu.py`, patch builder `patch_
   `& "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0\apksigner.bat" verify --print-certs app\build\outputs\apk\release\app-release.apk`.
   Cert SHA-256 must start `3c236b22` (same keystore as v1.0.0 or Android refuses the upgrade).
 - Metric emission pattern: `metrics += Metric(name, labels, value, timestampMs)` in `SyncWorker.buildMetrics`; the `last*Ms` watermark in `Prefs` decides what is new (sleep has none: every session the ring holds is re-sent each sync). Follow it.
-- Phase 2 UI is Jetpack Compose + Material3, restyled to an Apple Health look via `ui/Theme.kt` tokens only (no inline colors); keep `ColmiProtocol`, `ColmiConnection`, `SyncWorker`, `MetricsPusher`, `Prefs` unchanged except what the ledger item names.
+- The UI is Jetpack Compose + Material 3 Expressive as `docs/design/m3/DESIGN.md` describes: colour only from `MaterialTheme.colorScheme` roles and the derived tokens in `ui/Theme.kt` (no inline colours, no fixed hue for a category); the open stroke, the usual band, the notch and day line and the circa number are shared composables, never redrawn in a screen; keep `ColmiProtocol`, `ColmiConnection`, `SyncWorker`, `MetricsPusher`, `Prefs` unchanged except what the ledger item names.
 
 ## Python Rules (backend/)
 - Python 3.12 in Docker, 3.13 locally. FastAPI, sqlite3 stdlib, httpx. No ORM, no pydantic models beyond what FastAPI needs, no extra packages without a ledger item saying so.

@@ -4,21 +4,27 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.nsheremet.circa.Prefs.askedBattery
+import com.nsheremet.circa.Prefs.themeMode
 import com.nsheremet.circa.ui.App
+import com.nsheremet.circa.ui.isDark
 
 class MainActivity : ComponentActivity() {
 
@@ -50,7 +56,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) readLink(intent) // not again after rotation
-        setContent { App(::hasPermissions, ::requestPermissions, link) { link = null } }
+        setContent {
+            // The clock and battery follow the app's theme, which may differ from the system's.
+            val dark = isDark(isSystemInDarkTheme(), themeMode)
+            LaunchedEffect(dark) { SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }.let { enableEdgeToEdge(it, it) } }
+            App(::hasPermissions, ::requestPermissions, link) { link = null }
+        }
 
         if (hasPermissions()) SyncWorker.schedule(this)
         if (!hasPermissions() || !hasNotifications()) requestPermissions() else askBatteryOnce()
