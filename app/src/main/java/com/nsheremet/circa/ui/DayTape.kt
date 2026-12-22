@@ -434,7 +434,7 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
 
             for (h in 0..24 step if (tall) 1 else 6) {
                 val l = text.measure("%02d".format(h), small)
-                drawText(l, topLeft = Offset(x(h * 60f) - l.size.width / 2f, rows.hours))
+                drawText(l, topLeft = Offset((x(h * 60f) - l.size.width / 2f).let { if (tall) it else it.coerceIn(0f, size.width - l.size.width) }, rows.hours)) // a large font would cut 00 and 24
                 if (tall) drawLine(s.outline, Offset(x(h * 60f), rows.hours - 5.dp.toPx()), Offset(x(h * 60f), rows.hours - 2.dp.toPx()), 1.dp.toPx())
             }
         },

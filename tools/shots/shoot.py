@@ -31,7 +31,7 @@ SCREENS = {
     "body-heart": ("", ["Body"], "scroll"),
     "heart-now": ("", ["Body", "Measure now"], "still"),
     "body-stress": ("", ["Body", "Stress"], "scroll"),
-    "resilience": ("", ["Body", "Stress", "Exceptional"], "scroll"),  # the level the synthetic data gives
+    "resilience": ("", ["Body", "Stress", "Resilience"], "scroll"),
     "body-mind": ("", ["Body", "Mind"], "scroll"),
     "questionnaire": ("phq", [], "scroll"),
     "trends-charts": ("trends", [], "scroll"),
