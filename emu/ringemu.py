@@ -23,7 +23,7 @@ Every peripheral register access is logged.  Sensors, the phone and interrupts a
 An R09 image starts from firmware/flash_r09.bin by itself when that file is there (Emu.flash_load).
 Add --quiet-mem to hide raw register lines, --trace trace.js to record the run for viewer.html.
 """
-import argparse, bisect, collections, hashlib, json, math, os, re, struct, sys
+import argparse, bisect, collections, csv, hashlib, json, math, os, re, struct, sys
 from pathlib import Path
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_HOOK_INTR, \
     UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE, UC_PROT_READ, UC_PROT_EXEC
@@ -114,6 +114,7 @@ ID_BITS = {(0x44, 0x00): 0x27, (0x07, 0x0A): 0xE0}
 PPG, PPG_DC, PULSE_BPM = 0x44, 200_000, 75  # optical heart-rate sensor: fake light level and pulse rate
 # found by trial: with queue entries this far apart the firmware reports the pulse rate that was fed in.
 # The sensor's real queue format is not known, so this is a calibration, not a fact about the chip.
+# (The format is known now: load_light.  The fake is left as it was; a replay uses the real one.)
 PPG_STEP_MS = 17.24
 # The R09's optical chip (Vcare VC30Fx, R09-optical.md): a 16-byte frame every 200 ms, interrupt on GPIO 29.  Its
 # proximity byte is made up to fit the made-up factory span in Emu.__init__: 24 on a finger, 4 in the air.
@@ -264,7 +265,9 @@ class Emu:
         self.charged = False        # R09 image, on the charger: True: the chip reports "charge done" (the image then goes 99 -> 100 %)
         self.battery_mv = BATTERY_MV    # R09 image: the cell voltage the battery ADC channel reads (3000..4200)
         self.walk_hz = 0            # steps a second in the fake motion; 0: the ring spins on the finger, which no step counter counts
-        self.recording = None       # [(x, y, z) in mg, ...]: replayed, looping, instead of the fake motion
+        self.recording = None       # [(x, y, z) in mg, ...]: replayed, looping, instead of the fake motion (load_motion)
+        self.light = None           # [24-bit entry of the optical chip's queue, ...]: replayed, looping, instead of the fake pulse (load_light)
+        self.ppg_gone = 0           # replay: queue entries that found the queue full
         self.click_src, self.last_tap = 0, None     # fake accelerometer's tap detector, see tap()
         self.ppg_drained = self.ppg_bytes = 0
         self.services, self.connected, self.subscribed, self.notified = [], False, set(), []
@@ -768,12 +771,19 @@ class Emu:
         """Fake pulse: every 24-bit light reading is a steady level with a 1% ripple at PULSE_BPM."""
         wave = lambda ms: int(PPG_DC * (1 + 0.01 * math.sin(2 * math.pi * PULSE_BPM / 60 * ms / 1000)))
         reg = st["ptr"]
+        if reg == 0x40 and self.light:
+            # Replay: the queue as the ring's (recordings: 50 entries a second, each read entry leaves it; the drain
+            # 0x8302C0 keeps one pair back).  shortcut: 32 deep as the fake, the chip holds 64 (the drain's overflow branch).
+            made, read = self.now // 20, self.ppg_bytes // 3
+            self.ppg_gone = max(self.ppg_gone, made - read - 32)
+            return max(0, made - read - self.ppg_gone)
         if reg == 0x40:                                 # samples waiting in the 25 Hz queue
             n = min(32, (self.now - self.ppg_drained) * 25 // 1000)
             self.ppg_drained = self.now
             return n
         if st["tx"] and st["tx"][0] == 0x41:            # queue data, 3 bytes per sample, 40 ms apart
             self.ppg_bytes += 1
+            if self.light: return self.light[(self.ppg_bytes - 1) // 3 % len(self.light)] >> 8 * ((self.ppg_bytes - 1) % 3) & 0xFF
             return wave(int((self.ppg_bytes - 1) // 3 * PPG_STEP_MS)) >> 8 * ((self.ppg_bytes - 1) % 3) & 0xFF
         for first, last in ((0x02, 0x0D), (0xBC, 0xCA)):
             if first <= reg <= last: return wave(self.now) >> 8 * ((reg - first) % 3) & 0xFF
@@ -1721,6 +1731,27 @@ def crc16(data):
     return crc
 
 
+def load_light(path):
+    """A Ring lab light recording (n,arrival_ms,value) -> Emu.light: every 3-byte read of the chip's queue (I2C 0x44
+    register 0x41) in the order the firmware made it.  A value is the entry as read, little-endian: bits 0..20 the
+    reading, bits 21..22 its channel (0 and 1 in turn, 25 pairs a second; the firmware takes channel 1 as signed)."""
+    return [int(r[2]) for r in csv.reader(open(path)) if r and r[0].isdigit()]
+
+
+def load_motion(path):
+    """A Ring lab motion recording (n,arrival_ms,x_mg,y_mg,z_mg and, from FW12 on, seq) -> Emu.recording, one sample
+    every 1 / ACCEL_HZ s.  Samples the seq column shows as lost are filled with the sample before the gap, so the
+    recording keeps its length in time."""
+    out, prev = [], 0
+    for r in csv.reader(open(path)):
+        if not r or not r[0].isdigit(): continue
+        seq = int(r[5]) if len(r) > 5 else 0
+        if prev and seq: out += out[-1:] * (seq - prev - 1)     # nothing at the counter's wrap (seq 1 after 0x3FFFF)
+        out.append(tuple(int(v) for v in r[2:5]))
+        prev = seq
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ms", type=int, default=3000, help="virtual milliseconds to run")
@@ -1729,6 +1760,8 @@ def main():
     ap.add_argument("--image", default=IMAGE, help="update file to boot instead of the stock firmware")
     ap.add_argument("--trace", metavar="FILE", help="write the run as a .js file for viewer.html, e.g. trace.js")
     ap.add_argument("--bpm", type=int, default=PULSE_BPM, help="pulse rate of the fake heart-rate signal")
+    ap.add_argument("--light", metavar="CSV", help="RY02 image: replay a Ring lab light recording instead of the fake pulse (README: Replay)")
+    ap.add_argument("--motion", metavar="CSV", help="replay a Ring lab motion recording instead of the fake motion")
     ap.add_argument("--skin", type=float, default=33.0, metavar="C", help="R09 image: what the optical chip's NTC reads, in degrees C")
     ap.add_argument("--off-finger", action="store_true", help="R09 image: the optical chip's proximity channel sees no finger")
     ap.add_argument("--walk", type=float, default=0, metavar="HZ", help="the fake motion is a walk of HZ steps a second (step counters count it), not a spin")
@@ -1743,6 +1776,8 @@ def main():
     globals()["PULSE_BPM"] = a.bpm
     e = Emu(a.quiet_mem, trace=bool(a.trace), image=a.image, flash=a.flash)
     e.skin_c, e.on_finger, e.walk_hz, e.charging, e.charged, e.battery_mv = a.skin, not a.off_finger, a.walk, a.charging, a.charged, a.battery
+    if a.light: e.light = load_light(a.light) or ap.error(f"no samples in {a.light}")
+    if a.motion: e.recording = load_motion(a.motion) or ap.error(f"no samples in {a.motion}")
     for i, spec in enumerate(a.pin):
         ms, pin = map(int, spec.split(":"))
         e.hw[f"pin{i}"] = {"at": ms, "interval": None, "fire": lambda pin=pin: e.raise_pin(pin)}

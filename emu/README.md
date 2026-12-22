@@ -8,6 +8,7 @@ Tools for the Colmi RY02 ring's firmware (Realtek RTL8762E, image `RY02_3.00.33_
 | `patch_fw.py` | Builds `firmware/RY02_3.00.33_fullaccel.bin`: stock plus, in this order, FW1 (every accelerometer sample, `A1 05`), FW4 (motion-only stream with no gaps, `A1 07` / `A1 08`) and FW6 (double tap sent as `A1 09 <count>`). `python patch_fw.py 10` builds `firmware/RY02_3.00.33_ca0010.bin` instead: the same plus the pulse as measured (MR7). |
 | `viewer.html` | Replays a recorded run (`--trace trace.js`): spinning ring, chip-to-sensor diagram, event log. |
 | `test_ringemu.py` | End-to-end tests: heart rate, the patch, installing the patch over the emulated Bluetooth update, the exception layer and the real kernel. |
+| `test_replay.py` | Replay tests: round trips through our build's streams (no recording needed) and the recordings in `../recordings`, when there. |
 | `sweep.py` | Seeded sweep of the light-stream restart scenario under the real kernel (`python sweep.py --runs 300`, `--only SEED`; `--stack real` runs the ring's own Bluetooth upper stack; `--batch-hold LO HI` holds every PPG batch so the measurement stop can land inside it, FW17; `--image` runs an older build). |
 | `rombootprobe.py` | Runs the ROM's own reset handler through the Bluetooth lower stack's init to `os_sched_start`; `--hci` then sends the upper stack's HCI init through the ROM's real `hci_if` and lower stack, `--spin` runs its hardware polls with the hardware held busy. |
 | `ringprobe.py` | Talks to the real ring from a PC (`bleak`): timed command plans, and on ca0003 or later `peek` / `dump` memory (`A1 10`) and `crash` (`A1 11`, boot counter and crash record); on ca0004 `aon` (`A1 12`) and the watchdog latch in `crash`; on ca0005 also the watchdog experiment's counters (FW16f, never flashed); on ca0006 `fault-select` (`A1 13`) and a HardFault's chosen word in `crash` (FW16g). Any ring (T2a): `scan` (no connect), `info` (name, 2a26/2a27 revisions, every service), `plan` steps `t:v2:hex` (raw bytes to V2 `de5bf72a`) and `plan --out file`. `python ringprobe.py -h`. |
@@ -25,6 +26,8 @@ python ringemu.py --quiet-mem --ms 6000 --image firmware/RT09_3.10.22_260420/RT0
 python ringemu.py --quiet-mem --ms 12000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --cmd 3000:16020105 --cmd 3500:01261220132930 --cmd 5000:08 --save-flash my_flash.bin   # R09: set, restart in order (that saves), write the flash
 python ringemu.py --quiet-mem --ms 6000 --image firmware/RT09_3.10.22_260420/RT09_3.10.22_260420.bin --flash my_flash.bin --cmd 3000:1601   # R09: start from that flash: 16 01 01 05
 python cmdmap.py r09                           # the R09's command and flash map (docs/FIRMWARE-R09.md section 7); no argument: the RY02's
+python ringemu.py --quiet-mem --ms 34000 --cmd 3000:6901 --light ../recordings/circa-light-<date>-<time>.csv   # a recorded finger instead of the fake pulse
+python ringemu.py --quiet-mem --ms 60000 --image firmware/RY02_3.00.33_fullaccel.bin --cmd 3000:a107 --motion ../recordings/circa-motion-walk-<date>-<time>.csv
 python patch_fw.py
 python -m pytest -q -p no:faulthandler test_ringemu.py
 python sweep.py --stack real --runs 20         # restart scenario through the ring's own upper stack
@@ -142,6 +145,33 @@ a read, `ringprobe.py dump`), on the first ring that runs one: this table is the
 | Skin temperature | the NTC value is an input (`--skin`); the image's own adjustment is real | nothing to read |
 | Random numbers | `rom_platform_random` is the constant `0x1234 % n`, so the image's fallback values (36.0 C, pulse 40..49, SpO2 95..98) never vary | cannot be read |
 | Timing | `model` kernel: no time passes while code runs, RTC one count a read; `real` kernel: one cycle an instruction; flash erase 45 ms; writes arrive 20 ms after the link | cannot be read |
+
+### Replay
+
+A Ring lab recording can stand in for a fake sensor signal (`test_replay.py`). Without one nothing changes.
+
+| Option | Python | File | What the chip model does with it |
+|---|---|---|---|
+| `--light CSV` | `Emu.light = ringemu.load_light(path)` | `n,arrival_ms,value` (RY02 only) | Each value is one 3-byte entry of the optical chip's queue (I2C `0x44` register `0x41`), as the firmware's light copy sent it (FW7a): bits 0..20 the reading, bits 21..22 the channel, 0 and 1 in turn (channel 1 is the pulse channel; the firmware reads it as signed). The queue hands them out in file order, 50 entries a second (25 pairs; the recordings' own rate, and the firmware counts 40 ms a pair), and an entry leaves the queue when it is read, as on the ring: one live measurement (`69 01`, 30.5 s) reads about 1,530 entries; the ring sent 1,514. |
+| `--motion CSV` | `Emu.recording = ringemu.load_motion(path)` | `# label=` line, then `n,arrival_ms,x_mg,y_mg,z_mg` with or without `seq` | Each row is one accelerometer sample in mg (8 mg steps, as the chip model has them), read at the chip's 25 a second (`ACCEL_HZ`). Samples the `seq` column shows as lost are filled with the sample before the gap, so time is kept. Same model code for the R09 image, so its motion replays too (no R09 recording exists yet; its light does not replay). |
+
+`arrival_ms` is not used: it is when the phone got the packet. A recording that ends starts again from its first row.
+
+Limits:
+- **Light.** Only the queue is replayed. The level registers the firmware also reads (`0x02`..`0x0D`, `0xBC`..`0xCA`: its start-up
+  adjustment in the first 0.5 s and one read on every drain) are not in a recording and stay the fake level. The values are fed
+  whatever the emulated firmware sets (LED current, gain: it writes them in that first 0.5 s and not again here; whether
+  the ring's firmware changed them while it recorded cannot be told, and several recordings hold level jumps). Both
+  channels are in the file, which light each is (channel 0 reads far lower: ambient?) is not known. The file has no sample
+  counter: entries the light copy dropped (a full send ring) or that never arrived do not show unless an odd number is
+  gone (two entries of one channel in a row). A recording of several measurements holds each one's start (an extra
+  entry, eight pairs near zero) and nothing of the pauses between. The first drain after a start gets a full queue (32 entries,
+  not the ring's 16). A recording shorter than the run loops, with a step where it joins.
+- **Motion.** The sample index moves on with each sample the firmware reads, so a firmware that stops sampling (stock
+  tap-wait) pauses the recording; with our motion stream (`A1 07`) it runs in real time. The motion interrupt is not
+  made from the recording (raise it: `--pin MS:22`). Lost samples are a held value, not what the finger did.
+- **The fake pulse is not in this format** (no channel bits, 7 entries a drain, a calibrated step). Its own light copy
+  replays byte for byte, but the firmware reads a pulse of 68 where it read 74 from the fake itself.
 
 What is real and what is not: the firmware code is real and unmodified unless you pass `--image`. Two kernels, chosen
 with `RINGEMU_KERNEL` (or `Emu(kernel=...)`):
