@@ -17,6 +17,15 @@ class R09GateTest {
         assertNull(r09Build(null))
     }
 
+    @Test fun tempMetricByBuild() {
+        assertEquals("biometric_skin_temp_c", tempMetric(r09Build("RT09_3.10.22_260420")))
+        assertEquals("biometric_skin_temp_c", tempMetric(r09Build("RT09_3.10.22_ca0004")))
+        assertEquals("biometric_skin_temp_raw_c", tempMetric(r09Build("RT09_3.10.22_ca0005")))
+        assertEquals("biometric_skin_temp_raw_c", tempMetric(r09Build("RT09_3.10.22_ca0012")))
+        assertEquals("biometric_skin_temp_c", tempMetric(r09Build("RY02_3.00.33_ca0010")))
+        assertEquals("biometric_skin_temp_c", tempMetric(null))
+    }
+
     @Test fun motionWatermarkPerRing() {
         assertEquals(500L, Prefs.motionSeqOf(null, 500L, ry02 = true))     // RY02: the value kept before per-ring watermarks
         assertEquals(0L, Prefs.motionSeqOf(null, 500L, ry02 = false))      // R09: its own log from the start, never the RY02's

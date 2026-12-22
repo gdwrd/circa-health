@@ -105,6 +105,10 @@ internal fun autoReadingSkip(on: Boolean, lastMs: Long, nowMs: Long, battery: Ba
 /** The build number of our R09 firmware (`RT09_3.10.22_caNNNN`), else null: on stock R09 firmware `A1 01` / `06` wipe calibration, so no A1 packet goes to an R09 without it. */
 internal fun r09Build(fw: String?): Int? = fw?.let { Regex("RT09_3\\.10\\.22_ca(\\d{4})").matchEntire(it) }?.groupValues?.get(1)?.toInt()
 
+/** The metric for this connection's temperature slots: our R09 build 5 on stores the measured value, stock stores an adjusted one the backend undoes. */
+// shortcut: slots stored on an older build but not synced before the update go out once under the raw name, upgrade if a mixed night shows up
+internal fun tempMetric(build: Int?): String = if ((build ?: 0) >= 5) "biometric_skin_temp_raw_c" else "biometric_skin_temp_c"
+
 /** The ring order of a run: the active ring, then every other known ring in list order. */
 internal fun ringOrder(active: String, known: List<String>): List<String> = listOf(active) + known.filter { it != active }
 
@@ -469,7 +473,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             // ── Compute + push metrics ────────────────────────────────────
             val metrics = buildMetrics(
                 battery, hrSamples, hrvSamples,
-                activitySamples, stressSamples, spo2Samples, sleepSessions, wear, motion, temps
+                activitySamples, stressSamples, spo2Samples, sleepSessions, wear, motion, temps, tempMetric(build)
             )
 
             // Everything read is kept on the phone; every unsent row goes out, so a failed push is retried with no age limit.
@@ -681,7 +685,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         sessions: List<SleepSession>,
         wear: ColmiProtocol.WearState?,
         motion: List<Pair<Long, Int>>,
-        temps: List<ColmiProtocol.TempSample>
+        temps: List<ColmiProtocol.TempSample>,
+        tempName: String
     ): List<Metric> {
         val metrics = mutableListOf<Metric>()
         val labels  = mapOf("device" to "colmi_r02")
@@ -743,7 +748,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
         // ── Skin temperature: 30-min slots (R09), already past the watermark ──
         for (s in temps) {
-            metrics += Metric("biometric_skin_temp_c", labels, s.celsius, s.timestampMs)
+            metrics += Metric(tempName, labels, s.celsius, s.timestampMs)
         }
 
         // ── Sleep: total + stage breakdown for every session the ring holds ──

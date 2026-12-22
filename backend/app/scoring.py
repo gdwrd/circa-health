@@ -350,11 +350,13 @@ def skin_temp(stored: float) -> float | None:
     return (280 + 8 * d + 3.5 * ((d > 0) - (d < 0))) / 10
 
 
-def temp_clean(pts: dict[float, float]) -> dict[float, float]:
+def temp_clean(pts: dict[float, float], measured: dict[float, float] | None = None) -> dict[float, float]:
     """A night's skin temperature samples {t: °C as stored} as measured values (skin_temp) without the implausible
     ones: outside TEMP_RANGE (no reading, room or charger temperature, the firmware's made-up value), then
-    further than TEMP_JUMP from the median of what is left."""
-    ok = {t: c for t, v in pts.items() if (c := skin_temp(v)) is not None and TEMP_RANGE[0] <= c <= TEMP_RANGE[1]}
+    further than TEMP_JUMP from the median of what is left. measured: {t: °C} already on the measured scale (our
+    R09 builds from ca0005 store what they measured); they skip skin_temp and win over a stored sample at the same t."""
+    both = dict(sorted(({t: skin_temp(v) for t, v in pts.items()} | (measured or {})).items()))  # one time order for the chart
+    ok = {t: c for t, c in both.items() if c is not None and TEMP_RANGE[0] <= c <= TEMP_RANGE[1]}
     m = median(ok.values()) if ok else 0.0
     return {t: v for t, v in ok.items() if abs(v - m) <= TEMP_JUMP}
 

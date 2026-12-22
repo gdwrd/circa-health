@@ -376,6 +376,15 @@ def test_temp_clean_drops_implausible_samples():
     assert temp_clean({}) == {} and temp_clean({0: 0.0}) == {}
 
 
+def test_temp_clean_takes_measured_samples_as_they_are():
+    # ca0005 on: stored on the measured scale already, so no skin_temp; one night of both kinds lands on one scale
+    out = temp_clean({0: 36.6, 1: 36.9, 2: 36.7}, {3: 32.8, 4: 33.4, 1: 34.0, 5: 29.0, 6: 43.0})
+    assert out == {0: 33.15, 1: 34.0, 2: 33.95, 3: 32.8, 4: 33.4}  # raw wins at 1; 29.0 and 43.0 outside TEMP_RANGE
+    assert list(out) == sorted(out)
+    assert temp_clean({}, {0: 33.0, 1: 33.2, 2: 37.0}) == {0: 33.0, 1: 33.2}  # 37.0 is 3.8 from the median: the jump filter too
+    assert temp_clean({0: 36.6}, {}) == temp_clean({0: 36.6}) == {0: 33.15}
+
+
 TEMP_BASE = {"rhr": (55, 2.0), "hrv": (50, 5.0), "awake": (20, 10.0), "recovery": (0.3, 0.1), "spo2": (95, 1.0),
              "temp": (36.0, 0.3)}
 USUAL = {"rhr": 55, "hrv": 50, "awake": 20, "recovery": 0.3, "spo2": 95}

@@ -207,7 +207,7 @@ def _score_day(d: date) -> None:
         inputs |= {"rhr": night["hr_p10"], "hrv": night["hrv_mean"], "awake": n["awake_min"],
                    "recovery": night["recovery_frac"], "spo2": min(sp) if sp else None,
                    "bed_start": _after_noon(n["start"]), "bed_end": _after_noon(n["end"]),
-                   "temp": scoring.night_temp(list(scoring.temp_clean(samples.raw("biometric_skin_temp_c", s, e)).values()))}
+                   "temp": scoring.night_temp(list(scoring.temp_clean(samples.raw("biometric_skin_temp_c", s, e), samples.raw("biometric_skin_temp_raw_c", s, e)).values()))}
         # evening HR from the noon before sleep start (after-noon minutes stay ascending); evidence only, never scored
         eve = samples.raw("biometric_hr_bpm", s - timedelta(minutes=inputs["bed_start"]), s)
         rhr = inputs["rhr"] or base["rhr"]
@@ -577,7 +577,7 @@ def sleep(day: str | None = Query(None, alias="date")) -> dict:
                 stages.append({"t": b, "stage": 0})
         hr = [{"t": t, "bpm": v} for t, v in samples.raw("biometric_hr_bpm", s, e).items() if v > 0]  # as _score_day
         # only the sleep window: awake, an R09 off the finger still logs (room or charger temperature)
-        temp = [{"t": t, "c": v} for t, v in scoring.temp_clean(samples.raw("biometric_skin_temp_c", s, e)).items()]
+        temp = [{"t": t, "c": v} for t, v in scoring.temp_clean(samples.raw("biometric_skin_temp_c", s, e), samples.raw("biometric_skin_temp_raw_c", s, e)).items()]
     mids = [(r["date"].weekday(), (i["bed_start"] + i["bed_end"]) / 2) for r in db.days(d - timedelta(27), d)
             if (i := r["inputs"]).get("bed_start") is not None]
     return {"date": d.isoformat(), "status": "ok" if n else "learning", "score": row.get("sleep_score"),
