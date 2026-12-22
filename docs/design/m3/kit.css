@@ -160,6 +160,9 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 .cx-row>.cx-ic:last-child{color:var(--md-on-surface-variant);margin-right:-6px}          /* chevron */
 .cx-lead{width:40px;height:40px;border-radius:20px;display:grid;place-items:center;flex:none;background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
 .cx-card.em2 .cx-lead{background:var(--md-secondary);color:var(--md-on-secondary)}
+/* the lead of something the user logged: the notch and a plain icon. <span class="cx-nl"><i class="cx-ic">coffee</i></span> */
+.cx-nl{display:inline-flex;align-items:center;gap:10px;flex:none;color:var(--md-on-surface)}
+.cx-nl::before{content:"";width:2px;height:24px;border-radius:1px;background:currentColor}
 .cx-card .cx-list{margin:8px 0 0;gap:0}                                                  /* a list inside a card: plain rows */
 .cx-card .cx-list .cx-row{background:none;border-radius:0;padding:6px 0;min-height:48px}
 
@@ -185,6 +188,7 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 .cx-chip .cx-ic{font-size:18px;margin-left:-6px;color:var(--md-primary)}
 .cx-chip.sel{background:var(--md-secondary-container);color:var(--md-on-secondary-container);box-shadow:none}
 .cx-chip.sel .cx-ic{color:inherit}
+.cx-chip-t{font-weight:400;opacity:.8}                                                   /* the time on a chip that is logged */
 .cx-chips.scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 .cx-hero+.cx-chips{margin:0 20px 16px}
 .cx-card .cx-chips{margin-top:10px}
@@ -204,7 +208,7 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 .cx-sheet-h .cx-group{width:176px}
 .cx-sheet-h .cx-group>button{height:36px}
 
-/* ---- Tiles: a shape with its label, to tap ---- */
+/* ---- Tiles (only the option sheet opt-log still draws them; screens use chips) ---- */
 .cx-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 4px}
 .cx-tiles.three{grid-template-columns:repeat(3,1fr)}
 .cx-tiles.five{grid-template-columns:repeat(5,1fr)}
@@ -222,18 +226,15 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 cx-ring{display:inline-grid;place-items:center;flex:none;vertical-align:middle}
 cx-ring>svg,cx-ring>.cx-mid{grid-area:1/1}
 cx-ring>.cx-mid{display:flex;flex-direction:column;align-items:center;text-align:center}
-cx-band,cx-chart,cx-shape{display:inline-block;flex:none;vertical-align:middle}
-cx-dayline{display:block;position:relative}
-cx-shape{position:relative;--cx-sbg:var(--md-secondary-container);--cx-sfg:var(--md-on-secondary-container)}
-cx-shape[kind="feeling"]{--cx-sbg:var(--md-tertiary-container);--cx-sfg:var(--md-on-tertiary-container)}
-cx-shape[on]{--cx-sbg:var(--md-secondary);--cx-sfg:var(--md-on-secondary)}            /* logged or chosen */
-cx-shape[kind="feeling"][on]{--cx-sbg:var(--md-tertiary);--cx-sfg:var(--md-on-tertiary)}
-cx-shape>span{position:absolute;inset:0;display:grid;place-items:center;color:var(--cx-sfg);font-weight:600}
+cx-band,cx-chart{display:inline-block;flex:none;vertical-align:middle}
+cx-dayline,cx-slider{display:block;position:relative}
 .cx-t{font:500 11px/1 var(--cx-font);letter-spacing:.2px;fill:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
 .cx-t.b{font-weight:600;font-size:12px;fill:var(--md-on-surface)}
 .cx-dl-scroll{overflow-x:auto;scrollbar-width:none}
 .cx-dl-scroll::-webkit-scrollbar{display:none}
 .cx-lens{position:absolute;left:50%;top:0;width:52px;margin-left:-26px;border-radius:16px;box-shadow:inset 0 0 0 2px var(--md-primary);pointer-events:none}
+.cx-lens i{position:absolute;left:50%;width:6px;height:20px;margin-left:-3px;                 /* the dotted notch: where the new entry will go */
+  background:repeating-linear-gradient(var(--md-on-surface-variant) 0 3px,transparent 3px 6px) center/2px 100% no-repeat,linear-gradient(var(--cx-bg),var(--cx-bg)) center/100% 14px no-repeat}
 .cx-lens b{position:absolute;left:50%;top:-12px;transform:translateX(-50%);height:24px;padding:0 10px;border-radius:12px;background:var(--md-primary);color:var(--md-on-primary);font-size:12px;line-height:24px;font-weight:600;white-space:nowrap}
 
 /* ---- Settle: the stroke draws, the dot lands last with one small overshoot ---- */

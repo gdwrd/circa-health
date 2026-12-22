@@ -55,8 +55,8 @@
   <div class="cx-card-h"><h2 class="cx-title-m cx-em">My day</h2><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
   <cx-dayline now="19:40" hr
     spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off"
-    items="drink coffee 08:40 Coffee, dose pill 09:00 Dose, food restaurant 12:30 Lunch"
-    label="Asleep until 06:52. Coffee 08:40, dose 09:00, lunch 12:30. Heart rate up 13:10 to 13:34. Ring off 16:05 to 16:40. Now 19:40."></cx-dayline>
+    items="coffee 08:40 Coffee, pill 09:00~15:00 Dose, restaurant 12:30 Lunch"
+    label="Asleep until 06:52. Coffee 08:40, dose 09:00 active until about 15:00, lunch 12:30. Heart rate up 13:10 to 13:34. Ring off 16:05 to 16:40. Now 19:40."></cx-dayline>
   <div class="cx-card">
     <p><b>13:10</b>, heart rate up for 24 min.<br>A walk?</p>
     <div class="cx-chips">
@@ -66,9 +66,9 @@
     </div>
   </div>
   <div class="cx-list">
-    <div class="cx-row"><cx-shape kind="food" icon="restaurant" size="36" on></cx-shape><div class="cx-row-t"><b>Lunch</b></div><span class="cx-row-v">12:30</span></div>
-    <div class="cx-row"><cx-shape kind="dose" icon="pill" size="36" on></cx-shape><div class="cx-row-t"><b>Dose</b><span>Active until <i class="cx-c">c.</i>15:00</span></div><span class="cx-row-v">09:00</span></div>
-    <div class="cx-row"><cx-shape kind="drink" icon="coffee" size="36" on></cx-shape><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">pill</i></span><div class="cx-row-t"><b>Dose</b><span>Active until <i class="cx-c">c.</i>15:00</span></div><span class="cx-row-v">09:00</span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">restaurant</i></span><div class="cx-row-t"><b>Lunch</b></div><span class="cx-row-v">12:30</span></div>
   </div>
   <div class="cx-card-f"><span class="cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
 </section>
@@ -104,7 +104,7 @@
   <li>Оцінки мають «c.» (circa), виміряні значення — ні: «c. 78», але «54 bpm» і «6,340 steps».</li>
   <li>«Чому така оцінка» відкривається на місці (тап по кільцю або по чипу): складники на своїх смугах, спершу ті, що відхилились найбільше; там само рядок «Read today's report». Звіти також мають кнопку у верхній панелі.</li>
   <li>Sleep і Activity — два малі кільця з одним фактом, без розгортання до 168 dp.</li>
-  <li>My day — одна картка замість двох: лінія дня (сон товстим штрихом, день тонким, прогалина там, де кільце було зняте, крапка «зараз»), записане вами — фігурами на ніжках, останні записи і одна кнопка «Fill in». Після 18:00 картка стоїть одразу під оцінками й пропонує те, що помітило кільце.</li>
+  <li>My day — одна картка замість двох: лінія дня (сон товстим штрихом, день тонким, прогалина там, де кільце було зняте, крапка «зараз»), записане вами — зарубками впоперек лінії, без іконок (дві поруч — два записи; тонка дужка від зарубки дози закінчується крапками, бо «до c. 15:00» — оцінка). Під лінією записи в порядку часу, кожен веде та сама зарубка і проста іконка; одна кнопка «Fill in». Після 18:00 картка стоїть одразу під оцінками й пропонує те, що помітило кільце.</li>
   <li>Вечірнє питання і Check-in прибрані з Today: усе це тепер у спільному аркуші «Fill in».</li>
   <li>Vitals — згрупований список: кожен показник на своїй смузі зі словом («In your usual», «A little above»); примітка про температуру шкіри стала рядком.</li>
   <li>Навігація — плаваюча панель унизу; значок Today — відкрите кільце.</li>

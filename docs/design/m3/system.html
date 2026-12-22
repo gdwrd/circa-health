@@ -165,6 +165,9 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 .cx-row>.cx-ic:last-child{color:var(--md-on-surface-variant);margin-right:-6px}          /* chevron */
 .cx-lead{width:40px;height:40px;border-radius:20px;display:grid;place-items:center;flex:none;background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
 .cx-card.em2 .cx-lead{background:var(--md-secondary);color:var(--md-on-secondary)}
+/* the lead of something the user logged: the notch and a plain icon. <span class="cx-nl"><i class="cx-ic">coffee</i></span> */
+.cx-nl{display:inline-flex;align-items:center;gap:10px;flex:none;color:var(--md-on-surface)}
+.cx-nl::before{content:"";width:2px;height:24px;border-radius:1px;background:currentColor}
 .cx-card .cx-list{margin:8px 0 0;gap:0}                                                  /* a list inside a card: plain rows */
 .cx-card .cx-list .cx-row{background:none;border-radius:0;padding:6px 0;min-height:48px}
 
@@ -190,6 +193,7 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 .cx-chip .cx-ic{font-size:18px;margin-left:-6px;color:var(--md-primary)}
 .cx-chip.sel{background:var(--md-secondary-container);color:var(--md-on-secondary-container);box-shadow:none}
 .cx-chip.sel .cx-ic{color:inherit}
+.cx-chip-t{font-weight:400;opacity:.8}                                                   /* the time on a chip that is logged */
 .cx-chips.scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 .cx-hero+.cx-chips{margin:0 20px 16px}
 .cx-card .cx-chips{margin-top:10px}
@@ -209,7 +213,7 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 .cx-sheet-h .cx-group{width:176px}
 .cx-sheet-h .cx-group>button{height:36px}
 
-/* ---- Tiles: a shape with its label, to tap ---- */
+/* ---- Tiles (only the option sheet opt-log still draws them; screens use chips) ---- */
 .cx-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 4px}
 .cx-tiles.three{grid-template-columns:repeat(3,1fr)}
 .cx-tiles.five{grid-template-columns:repeat(5,1fr)}
@@ -227,18 +231,15 @@ cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primar
 cx-ring{display:inline-grid;place-items:center;flex:none;vertical-align:middle}
 cx-ring>svg,cx-ring>.cx-mid{grid-area:1/1}
 cx-ring>.cx-mid{display:flex;flex-direction:column;align-items:center;text-align:center}
-cx-band,cx-chart,cx-shape{display:inline-block;flex:none;vertical-align:middle}
-cx-dayline{display:block;position:relative}
-cx-shape{position:relative;--cx-sbg:var(--md-secondary-container);--cx-sfg:var(--md-on-secondary-container)}
-cx-shape[kind="feeling"]{--cx-sbg:var(--md-tertiary-container);--cx-sfg:var(--md-on-tertiary-container)}
-cx-shape[on]{--cx-sbg:var(--md-secondary);--cx-sfg:var(--md-on-secondary)}            /* logged or chosen */
-cx-shape[kind="feeling"][on]{--cx-sbg:var(--md-tertiary);--cx-sfg:var(--md-on-tertiary)}
-cx-shape>span{position:absolute;inset:0;display:grid;place-items:center;color:var(--cx-sfg);font-weight:600}
+cx-band,cx-chart{display:inline-block;flex:none;vertical-align:middle}
+cx-dayline,cx-slider{display:block;position:relative}
 .cx-t{font:500 11px/1 var(--cx-font);letter-spacing:.2px;fill:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
 .cx-t.b{font-weight:600;font-size:12px;fill:var(--md-on-surface)}
 .cx-dl-scroll{overflow-x:auto;scrollbar-width:none}
 .cx-dl-scroll::-webkit-scrollbar{display:none}
 .cx-lens{position:absolute;left:50%;top:0;width:52px;margin-left:-26px;border-radius:16px;box-shadow:inset 0 0 0 2px var(--md-primary);pointer-events:none}
+.cx-lens i{position:absolute;left:50%;width:6px;height:20px;margin-left:-3px;                 /* the dotted notch: where the new entry will go */
+  background:repeating-linear-gradient(var(--md-on-surface-variant) 0 3px,transparent 3px 6px) center/2px 100% no-repeat,linear-gradient(var(--cx-bg),var(--cx-bg)) center/100% 14px no-repeat}
 .cx-lens b{position:absolute;left:50%;top:-12px;transform:translateX(-50%);height:24px;padding:0 10px;border-radius:12px;background:var(--md-primary);color:var(--md-on-primary);font-size:12px;line-height:24px;font-weight:600;white-space:nowrap}
 
 /* ---- Settle: the stroke draws, the dot lands last with one small overshoot ---- */
@@ -290,7 +291,7 @@ html,body{margin:0;padding:0}
 <div class="cx-sysframe light">
 <section class="cx-s">
   <h1 class="cx-headline-l cx-em">Circa: дуга, проміжок, крапка</h1>
-  <p style="margin-top:6px">Колір дає шпалера, тож застосунок впізнають не за кольором, а за однією звичкою малювати. Штрих — те, що відомо. Проміжок — те, що ще не відомо. Крапка — сьогодні або зараз.</p>
+  <p style="margin-top:6px">Колір дає шпалера, тож застосунок впізнають не за кольором, а за однією звичкою малювати. Штрих — те, що відомо. Проміжок — те, що ще не відомо. Крапка — сьогодні або зараз. Зарубка впоперек штриха — те, що сказали ви.</p>
 </section>
 
 <section class="cx-s">
@@ -346,23 +347,98 @@ html,body{margin:0;padding:0}
 </section>
 
 <section class="cx-s">
-  <h2>Лінія дня</h2>
-  <p>Той самий штрих, покладений рівно: 24 години зліва направо. Ніч — товстий штрих, день — тонший, тренування — короткий чіткий штрих, час без кільця — проміжок, «зараз» — крапка, години попереду — відкрита волосина. Під лінією — пульс; над нею — те, що записали ви.</p>
-  <div class="cx-card cx-s-phone">
-    <cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" items="drink coffee 08:40 Coffee, dose pill 09:00 Dose, food restaurant 12:30 Lunch"></cx-dayline>
+  <h2>На графіку смуга стоїть</h2>
+  <p>За лінією графіка нічого не залито. Та сама смуга поставлена вертикально біля правого краю: волосина, потовщення там, де ваше звичне, дві межі малими цифрами поруч. Лінія приходить до неї, і крапка сьогодні сідає просто на смугу, тож сьогодні читається так само, як у рядку.</p>
+  <div class="cx-s-grid top">
+    <div class="cx-s-phone">
+      <div class="cx-list">
+        <div class="cx-row"><div class="cx-row-t"><b>Resting heart rate</b><span>In your usual · 52–57</span></div><div class="cx-row-b"><span class="cx-row-v">54<small>bpm</small></span><cx-band lo="52" hi="57" value="54" min="46" max="64"></cx-band></div></div>
+      </div>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Resting heart rate, 14 days</span><span class="cx-val">54<small>bpm</small></span></div>
+        <cx-chart type="line" h="90" data="55,54,56,53,55,57,56,54,53,55,56,54,55,54" lo="52" hi="57" min="50" max="59" labels="9 Dec,,,,,,,,,,,,,22 Dec" label="Resting heart rate over 14 days, usual 52 to 57, today 54"></cx-chart>
+      </div>
+      <p class="cx-body-s cx-sub">Смуга на лінії і та сама смуга на графіку: крапка на потовщенні — у звичному.</p>
+    </div>
+    <div class="cx-s-phone">
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">HRV, 14 days</span><span class="cx-val">62<small>ms</small></span></div>
+        <cx-chart type="line" h="90" data="50,54,49,55,51,57,53,52,55,57,44,49,56,62" lo="46" hi="58" min="42" max="64" labels="9 Dec,,,,,,,,,,,,,22 Dec" label="HRV over 14 days, usual 46 to 58, today 62"></cx-chart>
+      </div>
+      <p class="cx-body-s cx-sub" style="margin-bottom:12px">Крапка над потовщенням, на самій волосині: трохи вище звичного.</p>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score, 30 days</span><span class="cx-val"><i class="cx-c">c.</i>82</span></div>
+        <cx-chart type="line" h="112" hairlines data="83,86,84,79,85,65,80,86,88,72,82,85,63,84,,86,83,87,84,81,88,85,80,87,83,85,62,78,86,82" lo="74" hi="88" min="60" max="92" labels="23 Nov,8 Dec,22 Dec" label="Sleep score over 30 days, usual 74 to 88, today about 82. No night on 7 December"></cx-chart>
+      </div>
+      <p class="cx-body-s cx-sub" style="margin-bottom:12px">За місяць і довше питають і про минулі дні, тому від меж назад ідуть дві тонкі волосини.</p>
+      <div class="cx-list">
+        <div class="cx-row"><div class="cx-row-t"><b>HRV</b><span>A little above · 46–58</span></div><div class="cx-row-b"><span class="cx-row-v">62<small>ms</small></span><cx-chart type="spark" data="50,54,49,55,51,57,53,52,55,57,44,49,56,62" lo="46" hi="58" label="HRV, last 14 days"></cx-chart></div></div>
+      </div>
+      <p class="cx-body-s cx-sub">Спарклайн 64 dp тримає малу смугу на кінці; менше за це — каже слово.</p>
+    </div>
   </div>
 </section>
 
 <section class="cx-s">
-  <h2>3. Фігури — це те, що сказали ви</h2>
-  <p>Бібліотека фігур Material має одну роботу: те, що походить від вас, — фігура; те, що виміряло кільце, — штрих. Так щоденник відрізняється від сенсора без кольору. Бліда фігура — пропозиція, залита — записано.</p>
-  <div class="cx-s-grid six">
-    <div class="cx-s-item"><cx-shape kind="drink" icon="coffee" size="56" on></cx-shape><span><b>Напій</b>Cookie9Sided<br>кава, енергетик, алкоголь</span></div>
-    <div class="cx-s-item"><cx-shape kind="food" icon="restaurant" size="56" on></cx-shape><span><b>Їжа</b>Cookie4Sided<br>обід, перекус</span></div>
-    <div class="cx-s-item"><cx-shape kind="dose" icon="pill" size="56" on></cx-shape><span><b>Доза</b>Pill<br>ліки, нікотин</span></div>
-    <div class="cx-s-item"><cx-shape kind="rest" icon="airline_seat_flat" size="56"></cx-shape><span><b>Відпочинок</b>Oval<br>денний сон</span></div>
-    <div class="cx-s-item"><cx-shape kind="feeling" icon="sentiment_satisfied" size="56"></cx-shape><span><b>Відчуття</b>Flower<br>енергія, настрій</span></div>
-    <div class="cx-s-item"><cx-shape kind="mark" icon="flag" size="56"></cx-shape><span><b>Власна позначка</b>Gem<br>«things to mark»</span></div>
+  <h2>Лінія дня</h2>
+  <p>Той самий штрих, покладений рівно: 24 години зліва направо. Ніч — товстий штрих, день — тонший, тренування — короткий чіткий штрих, час без кільця — проміжок, «зараз» — крапка, години попереду — відкрита волосина. Під лінією — пульс; впоперек неї — зарубки: те, що записали ви.</p>
+  <div class="cx-card cx-s-phone">
+    <cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" items="coffee 08:40 Coffee, pill 09:00~15:00 Dose, restaurant 12:30 Lunch"></cx-dayline>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>3. Зарубка — це те, що сказали ви</h2>
+  <p>Те, що виміряло кільце, лежить уздовж лінії; те, що сказали ви, стоїть упоперек. Запис (кава, їжа, доза, денний сон, відчуття, власна позначка) — зарубка: коротка вертикальна риска 2 dp, що розрізає лінію дня у свій час. Так щоденник відрізняється від сенсора без кольору і без набору картинок. Фігури Material для категорій не вживаються.</p>
+  <div class="cx-s-grid top">
+    <div class="cx-s-phone">
+      <p class="cx-body-s cx-sub" style="margin-bottom:8px"><b>На лінії дня</b> іконок немає. Два близькі записи — дві зарубки поруч (найменший крок 4 dp, тож перекриття не буває). Те, що триває, — тонка дужка від зарубки; вона закінчується крапками, коли кінець — оцінка.</p>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Saturday 19 December</span><span class="cx-body-s cx-sub">8 logged</span></div>
+        <cx-dayline now="24:00" hr spans="asleep 00:00-07:35, asleep 23:20-24:00"
+          items="coffee 08:10, pill 08:25~14:25, cookie 10:45, restaurant 13:00, coffee 13:20, airline_seat_flat 15:30-16:10, wine_bar 20:15, restaurant 20:30"
+          label="A day with eight entries: three pairs closer than 20 minutes, a dose active until about 14:25, a nap 15:30 to 16:10"></cx-dayline>
+        <div class="cx-list">
+          <div class="cx-row"><span class="cx-nl"><i class="cx-ic">airline_seat_flat</i></span><div class="cx-row-t"><b>Nap</b><span>40 min</span></div><span class="cx-row-v">15:30</span></div>
+          <div class="cx-row"><span class="cx-nl"><i class="cx-ic">wine_bar</i></span><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-row-v">20:15</span></div>
+          <div class="cx-row"><span class="cx-nl"><i class="cx-ic">restaurant</i></span><div class="cx-row-t"><b>Meal</b></div><span class="cx-row-v">20:30</span></div>
+        </div>
+      </div>
+      <p class="cx-body-s cx-sub" style="margin-bottom:8px"><b>У списку</b> (запис, плитка My day в Settings, чинник у «What affects you») рядок веде та сама зарубка і проста іконка без підкладки. Усе інше в списках має звичайне коло.</p>
+      <div class="cx-list">
+        <div class="cx-row"><span class="cx-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div>
+        <div class="cx-row"><span class="cx-nl"><i class="cx-ic">wine_bar</i></span><div class="cx-row-t"><b>Alcohol</b><span>Sleep score <i class="cx-c">c.</i>8 lower</span></div><span class="cx-label-l cx-em">Clear</span></div>
+      </div>
+      <p class="cx-body-s cx-sub" style="margin-bottom:8px"><b>Під лінзою</b> у «Fill in» є місце, тому зарубка підписана іконкою, словом і часом на двох рівнях; дужка йде під лінією; пунктирна зарубка в лінзі — місце нового запису.</p>
+      <div class="cx-card">
+        <cx-dayline size="tall" now="19:40" lens="11:30" hr spans="asleep 00:00-06:52, workout 13:10-13:34 Walk, off 16:05-16:40 ring off"
+          items="coffee 08:40 Coffee, pill 09:00~15:00 Dose, restaurant 12:30 Lunch"></cx-dayline>
+      </div>
+    </div>
+    <div class="cx-s-phone">
+      <p class="cx-body-s cx-sub" style="margin-bottom:8px"><b>Запис.</b> «I had» і відчуття — filter chips з іконкою: записане сьогодні позначене й показує час. Energy і Mood — слайдер із п'ятьма зупинками; його ручка — та сама зарубка.</p>
+      <div class="cx-card">
+        <div class="cx-chips" style="margin-top:0">
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Coffee <span class="cx-chip-t">08:40</span></button>
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Dose <span class="cx-chip-t">09:00</span></button>
+          <button class="cx-chip"><i class="cx-ic">cookie</i>Snack</button>
+          <button class="cx-chip"><i class="cx-ic">wine_bar</i>Alcohol</button>
+        </div>
+        <div class="cx-card-h" style="margin-top:16px"><span class="cx-title-s">Energy <span class="cx-sub">· 3 of 5</span></span><span class="cx-body-s cx-sub">flat to wired</span></div>
+        <cx-slider value="3" label="Energy"></cx-slider>
+      </div>
+      <p class="cx-body-s cx-sub" style="margin-bottom:8px"><b>На графіку</b> кожна записана річ має свою волосину під графіком, названу словом, із зарубкою в кожен її день. Крок дози — висока зарубка з дозуванням.</p>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score</span><span class="cx-body-s cx-sub">23 Nov – 22 Dec</span></div>
+        <cx-chart type="line" h="112" hairlines data="83,86,84,79,85,65,80,86,88,72,82,85,63,84,,86,83,87,84,81,88,85,80,87,83,85,62,78,86,82" lo="74" hi="88" min="60" max="92" labels="23 Nov,8 Dec,22 Dec"
+          rows="Alcohol: 5 12 26; Late meal: 2 9 16 21 26" label="Sleep score over 30 days with the days of alcohol and of a late meal marked under it"></cx-chart>
+      </div>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">3-day average</span></div>
+        <cx-chart type="line" h="100" min="1.6" max="4.6" data="2.9,3,2.8,2.7,2.9,3.1,3,2.9,3.1,3.3,3.2,3,3.1,3.3,3.4,3.2,3.1,3.4,3.5,3.4,3.2,3.4,3.6,3.5,3.4,3.6,3.8,3.6,3.5,3.7,3.9" labels="22 Nov,,today"
+          steps="2: 10 mg; 16: 20 mg" label="Mood over a month with dose steps to 10 mg and 20 mg"></cx-chart>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -398,10 +474,11 @@ html,body{margin:0;padding:0}
   <div class="cx-s-sw">
     <div style="background:var(--md-primary);color:var(--md-on-primary)">primary · штрихи, крапки, головна кнопка</div>
     <div style="background:var(--md-primary-container);color:var(--md-on-primary-container)">primaryContainer</div>
-    <div style="background:var(--md-secondary);color:var(--md-on-secondary)">secondary · записана фігура</div>
-    <div style="background:var(--md-secondary-container);color:var(--md-on-secondary-container)">secondaryContainer · фігури, обраний чип</div>
+    <div style="background:var(--md-secondary);color:var(--md-on-secondary)">secondary</div>
+    <div style="background:var(--md-secondary-container);color:var(--md-on-secondary-container)">secondaryContainer · обраний чип, тональна кнопка</div>
     <div style="background:var(--md-tertiary);color:var(--md-on-tertiary)">tertiary · тренування, REM</div>
     <div style="background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)">tertiaryContainer · відчуття</div>
+    <div style="background:var(--md-on-surface);color:var(--md-surface)">onSurface · текст, зарубки</div>
     <div style="background:var(--md-surface);color:var(--md-on-surface);box-shadow:inset 0 0 0 1px var(--md-outline-variant)">surface · сторінка</div>
     <div style="background:var(--md-surface-container-low);color:var(--md-on-surface)">surfaceContainerLow · аркуш</div>
     <div style="background:var(--md-surface-container);color:var(--md-on-surface)">surfaceContainer · картка</div>
@@ -429,7 +506,7 @@ html,body{margin:0;padding:0}
       </nav>
       <div class="cx-list">
         <div class="cx-row"><span class="cx-lead"><i class="cx-ic">sync</i></span><div class="cx-row-t"><b>Background sync</b><span>Every 30 min</span></div><span class="cx-switch on"></span></div>
-        <div class="cx-row"><cx-shape kind="dose" icon="pill" size="40"></cx-shape><div class="cx-row-t"><b>Medication</b><span>One dose, 09:00</span></div><span class="cx-switch"></span></div>
+        <div class="cx-row"><span class="cx-lead"><i class="cx-ic">pill</i></span><div class="cx-row-t"><b>Medication</b><span>One dose, 09:00</span></div><span class="cx-switch"></span></div>
         <div class="cx-row"><span class="cx-lead"><i class="cx-ic">palette</i></span><div class="cx-row-t"><b>Appearance</b><span>Colour from wallpaper</span></div><i class="cx-ic">chevron_right</i></div>
       </div>
       <div style="display:flex;justify-content:center"><cx-toolbar tab="today" style="position:relative;bottom:0;margin:12px 0 0"></cx-toolbar></div>
@@ -459,7 +536,7 @@ html,body{margin:0;padding:0}
 </section>
 </div>
 <div class="cx-notes"><ul>
-  <li>Це аркуш мови дизайну, не екран: чотири фірмові елементи (відкритий штрих, смуга звичного, фігури, число circa) і стандартні компоненти Material 3 Expressive, якими зібрані всі макети.</li>
+  <li>Це аркуш мови дизайну, не екран: чотири фірмові елементи (відкритий штрих, смуга звичного — на лінії лежить, на графіку стоїть, — зарубка, число circa) і стандартні компоненти Material 3 Expressive, якими зібрані всі макети.</li>
   <li>Перемикач «Wallpaper» показує, що все тримається на ролях кольору: жоден елемент не має власного відтінку.</li>
 </ul></div>
 </div>
@@ -475,17 +552,27 @@ html,body{margin:0;padding:0}
    <cx-band lo="52" hi="57" value="54" min="46" max="64"></cx-band>              row size, 116 wide; w="…" to change
    <cx-band size="hero" w="140" lo="70" hi="84" value="78" min="50" max="100" labels></cx-band>
    <cx-dayline now="19:40" hr spans="asleep 00:00-06:52, off 16:05-16:40 ring off, workout 13:10-13:34 Walk"
-       items="drink coffee 08:40 Coffee, dose pill 09:00 Dose, food restaurant 12:30 Lunch"></cx-dayline>
-       compact (w="288"); size="tall" lens="12:30" scrolls under a lens, for a sheet. span = kind from-to [label];
-       kinds asleep | off | workout (awake is everything else up to now). item = family icon time [label]
-   <cx-shape kind="drink" icon="coffee" size="40"></cx-shape>     kind drink | food | dose | rest | feeling | mark
-       (9-sided cookie, 4-sided cookie, pill, oval, flower, gem); on = logged or chosen; text="3" instead of icon
-   <cx-chart type="line" data="55,54,56,53,54" lo="52" hi="57" labels="Thu,,,,,,Wed"></cx-chart>   band behind, dot on the latest
+       items="coffee 08:40 Coffee, pill 09:00~15:00 Dose, restaurant 12:30 Lunch, airline_seat_flat 15:30-16:10 Nap"></cx-dayline>
+       compact (w="288"); size="tall" lens="11:30" scrolls under a lens, for a sheet. span = kind from-to [label];
+       kinds asleep | off | workout (awake is everything else up to now).
+       item = icon time [label]: something you logged, a notch across the line (2 px; close ones stand 4 px apart).
+       The compact line shows no icon or word: list the entries under it, in time order, each led by .cx-nl.
+       time-end = it lasted, a thin bracket closed by a second notch; time~end = the end is an estimate, the bracket
+       ends in dots. The tall line writes icon, word and time at each notch on two levels, the bracket under the
+       line with its end time, and a dotted notch in the lens: where the new entry will go
+   <cx-slider value="3" label="Energy"></cx-slider>     five stops, 1 to 5; the handle is the notch. w (default 288)
+   <cx-chart type="line" data="55,54,56,53,54" lo="52" hi="57" labels="9 Dec,,,,22 Dec"></cx-chart>
+       nothing is filled behind the line. lo + hi = the usual band standing at the last point, the today dot on it,
+       the two limits as figures to its right (the plot gives up about 26 px for them; the last label centres under it)
+       hairlines     with lo + hi, for a month or longer: two faint lines run back from the limits across the plot
+       rows="Alcohol: 5 12 26; Late meal: 2 9 16 21 26"     under the chart, one hairline per logged thing, named by
+           its word, a notch on each of its days (indexes into data, from 0). Adds 32 px a row to h
+       steps="2: 10 mg; 16: 20 mg"     dose steps: a tall notch through the plot at that index, with its strength
    <cx-chart type="cols" data="0,120,640,,," usual="100,300,500,400,300,200" mark="2" labels="00,06,12,18,24"></cx-chart>
-   <cx-chart type="spark" data="3,4,3,5,6"></cx-chart>                            64 × 24
+   <cx-chart type="spark" data="3,4,3,5,6" lo="3" hi="5"></cx-chart>              64 × 24; lo + hi = a small standing band at its end
    <cx-chart type="lanes" from="23:00" to="07:00" data="light 23:18-00:10, deep 00:10-01:00, rem 01:00-01:30, awake 03:10-03:20"></cx-chart>
    <cx-chart type="stack" data="20,240,100,70" scale="stages"></cx-chart>         scale stages | zones
-   <cx-chart type="week" data="55,54,56,53,54,55,54" lo="52" hi="57" labels="W,T,F,S,S,M,T"></cx-chart>
+   <cx-chart type="week" data="55,54,56,53,54,55,54" lo="52" hi="57" labels="W,T,F,S,S,M,T"></cx-chart>   seven dots on the lying band
        every chart takes w and h (default 288 wide) and min, max; an empty item in data is a gap
    <cx-toolbar tab="today"></cx-toolbar>      today | sleep | activity | body | trends. Last element of a tab's fragment
 
@@ -504,18 +591,21 @@ html,body{margin:0;padding:0}
    <h2 class="cx-sec">Vitals<span>thick is your usual</span></h2>
    <div class="cx-hero"><cx-ring …></cx-ring><div class="cx-hero-t"><h2 class="cx-headline-m cx-em">Steady</h2><p>…</p><cx-band size="hero" …></cx-band><span class="cx-label-m cx-sub">usual 70–84</span></div></div>
    <div class="cx-list"><div class="cx-row"> lead · text · trail </div>…</div>
-       lead:  <span class="cx-lead"><i class="cx-ic">sync</i></span> or a <cx-shape> or nothing
+       lead:  <span class="cx-lead"><i class="cx-ic">sync</i></span> (a plain circle) or nothing; for something the user
+              logged or can log (an entry, a My day tile, a factor): <span class="cx-nl"><i class="cx-ic">coffee</i></span>,
+              the notch and a plain icon with no container
        text:  <div class="cx-row-t"><b>Resting heart rate</b><span>In your usual · 52–57</span></div>
        trail: <span class="cx-row-v">54<small>bpm</small></span> · <div class="cx-row-b">value + <cx-band></div> ·
               <i class="cx-ic">chevron_right</i> · <span class="cx-switch on"></span>
    <button class="cx-btn filled">Fill in</button>     .filled (one per screen) | .tonal | .text; .wide; may hold a .cx-ic
    <div class="cx-chips"><button class="cx-chip sel">A walk</button><button class="cx-chip">No</button></div>
+       to log a thing: <button class="cx-chip"><i class="cx-ic">cookie</i>Snack</button>; logged today, or chosen:
+       <button class="cx-chip sel"><i class="cx-ic">check</i>Coffee <span class="cx-chip-t">08:40</span></button>
    <span class="cx-tag"><i class="cx-ic">smartphone</i>phone</span>
    <p class="cx-foot">Ring R09 · synced 19:32 · 14 of 14 nights in your baseline</p>
    <i class="cx-c">c.</i>78                   the circa prefix, no space after it. Measured values are bare
    <span class="cx-val">54<small>bpm</small></span>      value with unit
    <span class="cx-fig">78</span>             hero numeral: .l 57, default 45, .m 32, .s 22, .xs 17
-   <div class="cx-tiles"><button class="cx-tile on"><cx-shape kind="food" icon="restaurant" size="48" on></cx-shape>Meal</button>…</div>   .three, .five
    <div class="cx-expand"><div data-cx-toggle>…</div><div class="cx-more">opens in place</div></div>   add #open to the URL to open all
    <div class="cx-group"><button class="sel" data-cx-show="body:0">Heart</button><button data-cx-show="body:1">Stress</button></div>
        <div data-cx-panel="body:0">…</div><div data-cx-panel="body:1" hidden>…</div>     segments and pushed pages: any element with
@@ -526,7 +616,7 @@ html,body{margin:0;padding:0}
    --cx-mid, --cx-z1…4. Never a colour literal: all four wallpapers must work. */
 (() => {
 'use strict';
-const P = 'var(--md-primary)', TR = 'var(--cx-track)', BAND = 'var(--cx-band)', BG = 'var(--cx-bg)', OUT = 'var(--md-outline)';
+const P = 'var(--md-primary)', TR = 'var(--cx-track)', BAND = 'var(--cx-band)', BG = 'var(--cx-bg)', OUT = 'var(--md-outline)', ON = 'var(--md-on-surface)';
 const STAGE = { awake: OUT, rem: 'var(--md-tertiary)', light: 'var(--cx-mid)', deep: P };
 const f = n => Math.round(n * 10) / 10;
 const tm = s => { const [h, m] = String(s).split(':').map(Number); return h + (m || 0) / 60; };
@@ -538,16 +628,20 @@ const nums = (el, n) => list(el, n).map(s => s === '' ? null : parseFloat(s));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const svg = (w, h, body, label, cls = '') => `<svg class="${cls}" width="${f(w)}" height="${f(h)}" viewBox="0 0 ${f(w)} ${f(h)}" ${label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"'}>${body}</svg>`;
 const text = (x, y, s, anchor = 'middle', cls = '') => `<text class="cx-t ${cls}" x="${f(x)}" y="${f(y)}" text-anchor="${anchor}">${esc(s)}</text>`;
+const ln = (x1, y1, x2, y2, stroke, wd, more = '') => `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${stroke}" stroke-width="${wd}" ${more}/>`;
+const RC = 'stroke-linecap="round"', dots = (x1, x2, y) => ln(x1, y, x2, y, ON, 1.5, RC + ' stroke-dasharray="0 3.5"');
+/* The notch: something the user said. It cuts whatever it crosses (a gap in the surface colour), then stands across it. */
+const notch = (x, ya, yb, yc, half = 7) => ln(x, yc - half, x, yc + half, BG, 6) + ln(x, ya, x, yb, ON, 2, RC);
 const dot = (x, y, r, halo = 2.5) => `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r + halo)}" fill="${BG}"/><circle class="cx-dot" cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${P}"/>`;
 
-/* The usual swell: a hairline that thickens between xa and xb, with tapered ends. */
-function swell(xa, xb, y, th, fill, extra = '') {
-  const e = Math.max(6, th * 1.3), up = [], dn = [];
-  for (let x = xa - e / 2; x <= xb + e / 2 + .01; x += 1) {
-    const h = 1 + (th / 2 - 1) * ss((x - xa + e / 2) / e) * ss((xb + e / 2 - x) / e);
-    up.push(f(x) + ' ' + f(y - h)); dn.unshift(f(x) + ' ' + f(y + h));
+/* The usual swell: a hairline that thickens between a and b, with tapered ends. It lies along y = c, or stands at x = c (up). */
+function swell(a, b, c, th, fill, extra = '', up = false) {
+  const e = Math.max(6, th * 1.3), p = [], q = [], pt = (s, o) => up ? f(c + o) + ' ' + f(s) : f(s) + ' ' + f(c + o);
+  for (let s = a - e / 2; s <= b + e / 2 + .01; s += 1) {
+    const h = 1 + (th / 2 - 1) * ss((s - a + e / 2) / e) * ss((b + e / 2 - s) / e);
+    p.push(pt(s, -h)); q.unshift(pt(s, h));
   }
-  return `<path d="M${up.join('L')}L${dn.join('L')}Z" fill="${fill}" ${extra}/>`;
+  return `<path d="M${p.join('L')}L${q.join('L')}Z" fill="${fill}" ${extra}/>`;
 }
 
 /* ---- The open ring: starts at 1 o'clock, runs anticlockwise over 300°; the upper right 60° never fills. ---- */
@@ -600,30 +694,16 @@ class Band extends HTMLElement {
   }
 }
 
-/* ---- Material shapes ---- */
-function shapePath(kind, cx, cy, r) {
-  const polar = fn => { const p = []; for (let i = 0; i < 144; i++) { const t = i / 144 * 2 * Math.PI, q = r * fn(t); p.push(f(cx + q * Math.sin(t)) + ' ' + f(cy - q * Math.cos(t))); } return 'M' + p.join('L') + 'Z'; };
-  const rot = (a, d) => `<g transform="rotate(${a} ${f(cx)} ${f(cy)})">${d}</g>`;
-  switch (kind) {
-    case 'drink': return `<path d="${polar(t => .945 + .055 * Math.cos(9 * t))}"/>`;                                     // Cookie9Sided
-    case 'food': return `<path d="${polar(t => .87 + .13 * Math.cos(4 * (t - Math.PI / 4)))}"/>`;                          // Cookie4Sided
-    case 'dose': return rot(-45, `<rect x="${f(cx - r)}" y="${f(cy - r * .66)}" width="${f(2 * r)}" height="${f(r * 1.32)}" rx="${f(r * .66)}"/>`);   // Pill
-    case 'rest': return rot(-45, `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(r)}" ry="${f(r * .68)}"/>`);              // Oval
-    case 'feeling': return `<path d="${polar(t => .74 + .26 * Math.pow(Math.abs(Math.cos(4 * t)), .62))}" stroke-linejoin="round"/>`;   // Flower
-    default: {                                                                                                          // Gem
-      const v = [[0, -1], [.82, -.5], [.92, .34], [0, 1], [-.92, .34], [-.82, -.5]].map(([a, b]) => [cx + a * r, cy + b * r]), k = .3;
-      let d = ''; v.forEach((p, i) => { const a = v[(i + 5) % 6], b = v[(i + 1) % 6], p1 = [p[0] + (a[0] - p[0]) * k, p[1] + (a[1] - p[1]) * k], p2 = [p[0] + (b[0] - p[0]) * k, p[1] + (b[1] - p[1]) * k];
-        d += `${i ? 'L' : 'M'}${f(p1[0])} ${f(p1[1])}Q${f(p[0])} ${f(p[1])} ${f(p2[0])} ${f(p2[1])}`; });
-      return `<path d="${d}Z"/>`;
-    }
-  }
-}
-class Shape extends HTMLElement {
+/* ---- The slider with five stops: its handle is the notch ---- */
+class Slider extends HTMLElement {
   connectedCallback() {
-    const s = num(this, 'size', 40), ic = this.getAttribute('icon'), tx = this.getAttribute('text');
-    this.style.width = this.style.height = s + 'px';
-    this.innerHTML = svg(s, s, `<g fill="var(--cx-sbg)">${shapePath(this.getAttribute('kind'), s / 2, s / 2, s / 2)}</g>`, this.getAttribute('label')) +
-      (ic ? `<span><i class="cx-ic" style="font-size:${f(s * .5)}px">${esc(ic)}</i></span>` : tx ? `<span style="font-size:${f(s * .36)}px">${esc(tx)}</span>` : '');
+    const w = num(this, 'w', 288), v = Math.min(5, Math.max(1, num(this, 'value', 3))) - 1, xs = i => 10 + i * (w - 20) / 4, hx = xs(v);
+    const bar = (x, wd, fill) => wd > 0 ? `<rect x="${f(x)}" y="14" width="${f(wd)}" height="16" rx="8" fill="${fill}"/>` : '';
+    let h = bar(hx + 6, w - hx - 6, 'var(--md-secondary-container)') + bar(0, hx - 6, P) + `<rect x="${f(hx - 2)}" y="0" width="4" height="44" rx="2" fill="${P}"/>`;
+    for (let i = 0; i < 5; i++) if (i !== v) h += `<circle cx="${f(xs(i))}" cy="22" r="2" fill="var(--md-on-${i < v ? 'primary' : 'secondary-container'})"/>`;
+    this.setAttribute('role', 'slider'); this.setAttribute('aria-valuemin', 1); this.setAttribute('aria-valuemax', 5); this.setAttribute('aria-valuenow', v + 1);
+    if (this.hasAttribute('label')) this.setAttribute('aria-label', this.getAttribute('label'));
+    this.innerHTML = svg(w, 44, h);
   }
 }
 
@@ -632,18 +712,18 @@ class DayLine extends HTMLElement {
   connectedCallback() {
     const tall = this.getAttribute('size') === 'tall', now = tm(this.getAttribute('now') || '24:00'), cw = tall ? (this.clientWidth || 288) : num(this, 'w', 288);
     const spans = list(this, 'spans').map(s => { const m = s.match(/^(\w+)\s+([\d:]+)-([\d:]+)\s*(.*)$/); return m && { k: m[1], a: tm(m[2]), b: Math.min(now, tm(m[3])), t: m[4] }; }).filter(Boolean);
-    const items = list(this, 'items').map(s => { const m = s.match(/^(\w+)\s+(\w+)\s+([\d:]+)\s*(.*)$/); return m && { k: m[1], ic: m[2], h: tm(m[3]), time: m[3], t: m[4] }; }).filter(Boolean).sort((a, b) => a.h - b.h);
+    const items = list(this, 'items').map(s => { const m = s.match(/^(\w+)\s+([\d:]+)(?:([-~])([\d:]+))?\s*(.*)$/);
+      return m && { ic: m[1], h: tm(m[2]), time: m[2], e: m[4] ? tm(m[4]) : null, end: m[4], est: m[3] === '~', t: m[5] }; }).filter(Boolean).sort((a, b) => a.h - b.h);
     const of = k => spans.filter(s => s.k === k), asleep = of('asleep'), off = of('off'), work = of('workout');
     const pxh = tall ? 36 : (cw - 16) / 24, x0 = tall ? cw / 2 : 8, X = h => x0 + h * pxh, W = tall ? 24 * pxh + cw : cw;
-    const r = tall ? 16 : 13, W1 = tall ? 14 : 10, W2 = tall ? 5 : 4, rd = tall ? 7 : 6, step = 2 * r + 4;
+    const W1 = tall ? 14 : 10, W2 = tall ? 5 : 4, rd = tall ? 7 : 6, dur = items.some(it => it.e != null);
 
-    // items that crowd each other climb: the earliest of a cluster sits highest, so its stem passes left of the others
-    let maxLv = 0, cl = [];
-    const close = () => { cl.forEach((it, i) => { it.lv = Math.min(2, cl.length - 1 - i); maxLv = Math.max(maxLv, it.lv); }); cl = []; };
-    items.forEach(it => { it.x = X(it.h); const p = cl[cl.length - 1]; if (p && it.x - p.x < (tall ? 2 * r + 62 : 2 * r + 2)) it.x = Math.max(it.x, p.x + 7); else close(); cl.push(it); });
-    close();
-    const yL = (items.length ? 2 + 2 * r + maxLv * step + 10 : 2) + W1 / 2, lab = spans.some(s => s.t);
-    const yT = yL + W1 / 2 + 14, hr = this.hasAttribute('hr'), yH = (lab ? yT + 10 : yL + W1 / 2 + 8), HH = hr ? (tall ? 52 : 30) : 0, yA = yH + HH + 15, H = yA + 5;
+    // notches stand at their minute; two that would touch step 4 px apart. On the tall line the earlier of two neighbours stands taller
+    let px = -9;
+    items.forEach(it => { it.x = Math.max(X(it.h), px + 4); px = it.x; });
+    for (let i = items.length - 2; i >= 0; i--) items[i].up = items[i + 1].x - items[i].x < 70 && !items[i + 1].up;
+    const yL = !items.length ? 2 + W1 / 2 : tall ? 84 : dur ? 16 : 10, lab = spans.some(s => s.t);
+    const yT = yL + (tall && dur ? 29 : W1 / 2 + 14), hr = this.hasAttribute('hr'), yH = (lab ? yT + 10 : yL + W1 / 2 + 8), HH = hr ? (tall ? 52 : 30) : 0, yA = yH + HH + 15, H = yA + 5;
     let h = '';
 
     // the hours ahead, the waking day (thin, cut where the ring was off), the night, workouts
@@ -670,13 +750,17 @@ class DayLine extends HTMLElement {
       h += `<path d="${d}" fill="none" stroke="${P}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`;
     }
 
-    // what you told it: shapes on stems
+    // what you told it: notches across the line; a bracket for what lasted (over the compact line, under the tall one)
     items.forEach(it => {
-      const cy = yL - W1 / 2 - 10 - r - it.lv * step, cx = it.x + r - 5, feel = it.k === 'feeling', thick = asleep.some(s => it.h >= s.a && it.h <= s.b);
-      h += `<line x1="${f(it.x)}" x2="${f(it.x)}" y1="${f(cy)}" y2="${f(yL - (thick ? W1 : W2) / 2 - 2)}" stroke="${OUT}" stroke-width="1.5" stroke-linecap="round"/>` +
-        `<g fill="var(--md-${feel ? 'tertiary' : 'secondary'})">${shapePath(it.k, cx, cy, r)}</g>` +
-        `<text class="cx-ic" x="${f(cx)}" y="${f(cy)}" font-size="${f(r * 1.04)}" text-anchor="middle" dominant-baseline="central" fill="var(--md-on-${feel ? 'tertiary' : 'secondary'})">${esc(it.ic)}</text>`;
-      if (tall) h += text(cx + r + 6, cy - 2, it.t, 'start', 'b') + text(cx + r + 6, cy + 12, it.time, 'start');
+      const x = it.x, top = tall ? (it.up ? 14 : 46) : yL - 9, bot = yL + (tall ? 10 : 9);
+      h += notch(x, top, bot, yL);
+      if (tall) h += `<text class="cx-ic" x="${f(x + 13)}" y="${f(top + 6)}" style="font-size:14px" text-anchor="middle" dominant-baseline="central" fill="${ON}">${esc(it.ic)}</text>` +
+        text(x + 23, top + 10, it.t, 'start', 'b') + text(x + 23, top + 23, it.time, 'start');
+      if (it.e == null) return;
+      const xe = Math.max(Math.min(X(it.e), X(24)), x + (it.est ? 14 : 8)), y = tall ? yL + 16 : yL - 13, k = tall ? -3 : 3, from = tall ? bot : top;
+      h += `<path d="M${f(x)} ${f(from)}V${f(y + k)}Q${f(x)} ${f(y)} ${f(x + 3)} ${f(y)}H${f(xe - (it.est ? 11 : 3))}${it.est ? '' : `Q${f(xe)} ${f(y)} ${f(xe)} ${f(y + k)}V${f(from)}`}" fill="none" stroke="${ON}" stroke-width="1.5" ${RC}/>` +
+        (it.est ? dots(xe - 7, xe, y) : notch(xe, yL - 9, bot, yL));
+      if (tall) h += text(xe + 16, y + 13, (it.est ? 'c. ' : '') + it.end, 'end');
     });
 
     // now, and the hours
@@ -687,7 +771,7 @@ class DayLine extends HTMLElement {
     const label = this.getAttribute('label') || 'The day, midnight to now';
     if (!tall) { this.innerHTML = svg(W, H, h, label); return; }
     const lens = tm(this.getAttribute('lens') || this.getAttribute('now') || '12:00');
-    this.innerHTML = `<div class="cx-dl-scroll" tabindex="0">${svg(W, H, h, label)}</div><div class="cx-lens" style="height:${f(yA - 14)}px"><b>${hm(lens)}</b></div>`;
+    this.innerHTML = `<div class="cx-dl-scroll" tabindex="0">${svg(W, H, h, label)}</div><div class="cx-lens" style="height:${f(yA - 14)}px"><b>${hm(lens)}</b><i style="top:${f(yL - 10)}px"></i></div>`;
     this.style.paddingTop = '14px';
     const sc = this.firstChild, pill = this.querySelector('.cx-lens b');
     this.querySelector('.cx-lens').style.top = '14px';
@@ -701,9 +785,9 @@ class Chart extends HTMLElement {
   connectedCallback() {
     const type = this.getAttribute('type') || 'line', el = this, d = nums(this, 'data'), vals = d.filter(v => v != null);
     const labels = this.hasAttribute('labels') ? list(this, 'labels') : null, lb = labels ? 18 : 0;
-    const lo = num(this, 'lo', null), hi = num(this, 'hi', null), all = vals.concat(lo ?? [], hi ?? []);
+    const lo = num(this, 'lo', null), hi = num(this, 'hi', null), all = vals.concat(lo ?? [], hi ?? []), usual = lo != null && hi != null;
     const range = (pad = .12) => { const a = Math.min(...all), b = Math.max(...all), p = ((b - a) || 1) * pad; return [num(el, 'min', a - p), num(el, 'max', b + p)]; };
-    const axis = (w, y, xa, xb) => labels ? labels.map((t, i) => t ? text(xa + i * (xb - xa) / Math.max(1, labels.length - 1), y, t, i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle') : '').join('') : '';
+    const axis = (w, y, xa, xb, end = 'end') => labels ? labels.map((t, i) => t ? text(xa + i * (xb - xa) / Math.max(1, labels.length - 1), y, t, i === 0 ? 'start' : i === labels.length - 1 ? end : 'middle') : '').join('') : '';
     const line = (pts, wd) => { let s = '', pen = false; pts.forEach(p => { if (!p) { pen = false; return; } s += (pen ? 'L' : 'M') + f(p[0]) + ' ' + f(p[1]); pen = true; });
       return `<path d="${s}" fill="none" stroke="${P}" stroke-width="${wd}" stroke-linejoin="round" stroke-linecap="round"/>`; };
     const last = pts => pts.filter(Boolean).pop();
@@ -711,14 +795,30 @@ class Chart extends HTMLElement {
 
     if (type === 'spark') {
       w = num(this, 'w', 64); h = num(this, 'h', 24); const [mn, mx] = range(.05);
-      const pts = d.map((v, i) => v == null ? null : [3 + i * (w - 10) / Math.max(1, d.length - 1), 5 + (1 - (v - mn) / (mx - mn)) * (h - 10)]), e = last(pts);
-      b = line(pts, 2) + (e ? dot(e[0], e[1], 3, 2) : '');
+      const y = v => 5 + (1 - (v - mn) / (mx - mn)) * (h - 10), pts = d.map((v, i) => v == null ? null : [3 + i * (w - 10) / Math.max(1, d.length - 1), y(v)]), e = last(pts);
+      if (usual && e) b += ln(e[0], 1, e[0], h - 1, BAND, 1.5, RC) + swell(y(hi), y(lo), e[0], 7, BAND, '', true);   // the small standing band at its end
+      b += line(pts, 2) + (e ? usual ? dot(e[0], e[1], 2.75, 1.25) : dot(e[0], e[1], 3, 2) : '');
     } else if (type === 'line') {
-      h = num(this, 'h', 96); const [mn, mx] = range(), xa = 8, xb = w - 10, yb = h - lb - 6, y = v => 8 + (1 - (v - mn) / (mx - mn)) * (yb - 8);
-      const pts = d.map((v, i) => v == null ? null : [xa + i * (xb - xa) / Math.max(1, d.length - 1), y(v)]), e = last(pts);
-      if (lo != null && hi != null) { const th = Math.max(6, y(lo) - y(hi)), yc = (y(lo) + y(hi)) / 2, t = Math.max(6, th * 1.3) / 2;
-        b += `<g opacity=".38"><line x1="2" x2="${w - 2}" y1="${f(yc)}" y2="${f(yc)}" stroke="${BAND}" stroke-width="2" stroke-linecap="round"/>${swell(2 + t + 4, w - 2 - t - 4, yc, th, BAND)}</g>`; }
-      b += line(pts, 2.5) + (e ? dot(e[0], e[1], 4.5) : '') + axis(w, h - 4, 2, w - 2);
+      h = num(this, 'h', 96); const [mn, mx] = range(), fig = n => this.getAttribute(n).trim().replace('-', '\u2212');
+      const pairs = n => (this.getAttribute(n) || '').split(';').map(s => s.split(':').map(t => t.trim())).filter(p => p.length === 2);
+      const steps = pairs('steps'), rows = pairs('rows').map(([t, s]) => [t, s.split(/\s+/).map(Number)]);
+      // with a usual range the plot ends early: the band stands at the last point and its two limits are written to the right of it
+      const xa = 8, xb = w - (usual ? 14 + 6.3 * Math.max(fig('lo').length, fig('hi').length) : 10), yt = steps.length ? 26 : 8, yb = h - lb - 6;
+      const x = i => xa + i * (xb - xa) / Math.max(1, d.length - 1), y = v => yt + (1 - (v - mn) / (mx - mn)) * (yb - yt);
+      const pts = d.map((v, i) => v == null ? null : [x(i), y(v)]), e = last(pts);
+      [...new Set(rows.flatMap(r => r[1]))].forEach(i => { if (pts[i]) b += ln(x(i), pts[i][1] + 5, x(i), yb + 4, TR, 1); });   // a faint drop from each marked day
+      if (usual && e) {
+        if (this.hasAttribute('hairlines')) b += ln(xa, y(hi), e[0] - 8, y(hi), TR, 1) + ln(xa, y(lo), e[0] - 8, y(lo), TR, 1);
+        b += ln(e[0], 3, e[0], yb + 3, BAND, 2, RC) + swell(y(hi), y(lo), e[0], 9, BAND, '', true);
+      }
+      b += line(pts, 2.5) + (e ? dot(e[0], e[1], 4.5) : '');
+      if (usual && e) { const yc = (y(lo) + y(hi)) / 2; b += text(e[0] + 11, Math.min(y(hi), yc - 6) + 4, fig('hi'), 'start') + text(e[0] + 11, Math.max(y(lo), yc + 6) + 4, fig('lo'), 'start'); }
+      steps.forEach(([i, t]) => { if (pts[i]) b += notch(x(i), 4, yb + 4, pts[i][1], 5) + text(x(i) + 6, 13, t, 'start', 'b'); });
+      b += usual ? axis(w, h - 4, 2, xb, 'middle') : axis(w, h - 4, 2, w - 2);
+      rows.forEach(([t, days], k) => { const yr = h + 28 + k * 32;
+        b += text(xa - 2, yr - 12, t, 'start', 'b') + text(xb, yr - 12, days.length + (days.length === 1 ? ' day' : ' days'), 'end') + ln(xa - 2, yr, xb, yr, TR, 2, RC);
+        days.forEach(i => b += notch(x(i), yr - 6, yr + 6, yr, 4)); });
+      h += rows.length * 32 + (rows.length ? 6 : 0);
     } else if (type === 'cols') {
       h = num(this, 'h', 96); const u = this.hasAttribute('usual') ? nums(this, 'usual') : null, mark = num(this, 'mark', -1);
       const mx = num(this, 'max', Math.max(...vals, ...(u || [])) || 1), n = d.length, slot = (w - 8) / n, cwd = Math.min(12, Math.max(4, slot * .62)), yb = h - lb - 4, top = 6;
@@ -762,7 +862,7 @@ class Toolbar extends HTMLElement {
   }
 }
 
-[['cx-ring', Ring], ['cx-band', Band], ['cx-shape', Shape], ['cx-dayline', DayLine], ['cx-chart', Chart], ['cx-toolbar', Toolbar]].forEach(([n, c]) => customElements.get(n) || customElements.define(n, c));
+[['cx-ring', Ring], ['cx-band', Band], ['cx-slider', Slider], ['cx-dayline', DayLine], ['cx-chart', Chart], ['cx-toolbar', Toolbar]].forEach(([n, c]) => customElements.get(n) || customElements.define(n, c));
 
 /* ---- Behaviour: expand in place, replay the settle ---- */
 document.addEventListener('click', e => {

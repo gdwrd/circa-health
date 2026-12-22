@@ -17,7 +17,7 @@
 .se-sw>span{flex:1;height:36px;border-radius:4px;display:grid;place-items:center;font-size:11px;font-weight:500}
 .se-sw>span:first-child{border-radius:18px 4px 4px 18px}
 .se-sw>span:last-child{border-radius:4px 18px 18px 4px}
-.se-empty{--cx-sbg:var(--md-surface-container-highest);--cx-sfg:var(--md-on-surface-variant)}
+.se-empty{color:var(--md-on-surface-variant)}
 .se-draw{margin:36px auto 0;width:200px;color:var(--md-on-surface-variant)}
 .se-page{padding-bottom:28px}
 .se-nw{white-space:nowrap}                                          /* a line breaks between facts, not inside one */
@@ -49,8 +49,8 @@
   <h2 class="cx-sec">You and your day</h2>
   <div class="cx-list">
     <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">person</i></span><div class="cx-row-t"><b>You</b><span><span class="se-nw">Step goal 8,000 ·</span> <span class="se-nw">sleep need 7 h 30</span></span></div><i class="cx-ic">chevron_right</i></button>
-    <button class="cx-row" data-cx-show="settings:2"><cx-shape kind="drink" icon="edit_note"></cx-shape><div class="cx-row-t"><b>Today and logging</b><span>8 tiles · 2 things to mark</span></div><i class="cx-ic">chevron_right</i></button>
-    <button class="cx-row"><cx-shape kind="dose" icon="pill"></cx-shape><div class="cx-row-t"><b>Medication and mind</b><span><span class="se-nw">One dose, 09:00 ·</span> <span class="se-nw">questionnaire on</span></span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row" data-cx-show="settings:2"><span class="cx-lead"><i class="cx-ic s">edit_note</i></span><div class="cx-row-t"><b>Today and logging</b><span>8 tiles · 2 things to mark</span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">pill</i></span><div class="cx-row-t"><b>Medication and mind</b><span><span class="se-nw">One dose, 09:00 ·</span> <span class="se-nw">questionnaire on</span></span></div><i class="cx-ic">chevron_right</i></button>
   </div>
 
   <h2 class="cx-sec">What Circa tells you</h2>
@@ -95,11 +95,10 @@
       <div>
         <cx-ring size="64" value="78"><span class="cx-fig xs"><i class="cx-c">c.</i>78</span></cx-ring>
         <div class="se-prev-t"><b class="cx-title-m cx-em">Steady</b><cx-band w="112" lo="70" hi="84" value="78" min="50" max="100"></cx-band></div>
-        <cx-shape kind="drink" icon="coffee" size="36" on></cx-shape>
+        <span class="cx-nl"><i class="cx-ic">coffee</i></span>
       </div>
       <div class="se-sw">
         <span style="background:var(--md-primary);color:var(--md-on-primary)">Measured</span>
-        <span style="background:var(--md-secondary);color:var(--md-on-secondary)">Logged</span>
         <span style="background:var(--md-tertiary);color:var(--md-on-tertiary)">Feelings</span>
         <span style="background:var(--md-secondary-container);color:var(--md-on-secondary-container)">Accents</span>
       </div>
@@ -129,21 +128,21 @@
 
   <h2 class="cx-sec" style="margin-top:4px">My day tiles<span>shown in Fill in</span></h2>
   <div class="cx-list se-tight">
-    <div class="cx-row"><cx-shape kind="drink" icon="coffee"></cx-shape><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div>
-    <div class="cx-row"><cx-shape kind="drink" icon="wine_bar"></cx-shape><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Alcohol"></span></div>
-    <div class="cx-row"><cx-shape kind="food" icon="restaurant"></cx-shape><div class="cx-row-t"><b>Meal</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Meal"></span></div>
-    <div class="cx-row"><cx-shape kind="dose" icon="pill"></cx-shape><div class="cx-row-t"><b>Dose</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Dose"></span></div>
-    <div class="cx-row"><cx-shape kind="food" icon="cookie"></cx-shape><div class="cx-row-t"><b>Snack</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Snack"></span></div>
-    <div class="cx-row"><cx-shape kind="drink" icon="bolt"></cx-shape><div class="cx-row-t"><b>Energy drink</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Energy drink"></span></div>
-    <div class="cx-row"><cx-shape kind="dose" icon="smoking_rooms"></cx-shape><div class="cx-row-t"><b>Nicotine</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Nicotine"></span></div>
-    <div class="cx-row"><cx-shape kind="rest" icon="airline_seat_flat"></cx-shape><div class="cx-row-t"><b>Nap</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Nap"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">wine_bar</i></span><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Alcohol"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">restaurant</i></span><div class="cx-row-t"><b>Meal</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Meal"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">pill</i></span><div class="cx-row-t"><b>Dose</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Dose"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">cookie</i></span><div class="cx-row-t"><b>Snack</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Snack"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">bolt</i></span><div class="cx-row-t"><b>Energy drink</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Energy drink"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">smoking_rooms</i></span><div class="cx-row-t"><b>Nicotine</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Nicotine"></span></div>
+    <div class="cx-row"><span class="cx-nl"><i class="cx-ic">airline_seat_flat</i></span><div class="cx-row-t"><b>Nap</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Nap"></span></div>
   </div>
 
   <h2 class="cx-sec">Things to mark<span>your own, up to three</span></h2>
   <div class="cx-list se-tight">
-    <button class="cx-row"><cx-shape kind="mark" icon="headphones"></cx-shape><div class="cx-row-t"><b>Headphones on</b></div><i class="cx-ic">chevron_right</i></button>
-    <button class="cx-row"><cx-shape kind="mark" icon="groups"></cx-shape><div class="cx-row-t"><b>Long meeting</b></div><i class="cx-ic">chevron_right</i></button>
-    <button class="cx-row"><cx-shape class="se-empty" kind="mark" icon="add"></cx-shape><div class="cx-row-t"><b class="cx-sub">Add a third</b></div></button>
+    <button class="cx-row"><span class="cx-nl"><i class="cx-ic">headphones</i></span><div class="cx-row-t"><b>Headphones on</b></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><span class="cx-nl"><i class="cx-ic">groups</i></span><div class="cx-row-t"><b>Long meeting</b></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><span class="cx-nl se-empty"><i class="cx-ic">add</i></span><div class="cx-row-t"><b class="cx-sub">Add a third</b></div></button>
   </div>
 
   <h2 class="cx-sec">Morning</h2>
@@ -160,5 +159,5 @@
   <li>«Calm mode» переїхав з «You» в «Appearance», бо змінює лише вигляд оцінок. Тому в рядку «Today and logging» його немає.</li>
   <li>«Today and logging» збирає те, що було розкидано: плитки «My day» і «Guess first» із «You», «Things to mark» із «Mind».</li>
   <li>Адреса сервера і токен пішли зі сторінки Ring до «Server and data», журнал синхронізації та Ring lab — до «About». Medication і Mind стали одним рядком.</li>
-  <li>Фігура біля рядка лише там, де йдеться про ваші записи: печиво — журнал, пігулка — ліки, гема — власні позначки. Решта — звичайні кола.</li>
+  <li>Зарубка з простою іконкою, без підкладки, веде рядок лише там, де йдеться про те, що записуєте ви: плитки «My day» і власні позначки. Решта рядків, зокрема «Today and logging» і «Medication and mind», мають звичайні кола. У зразку кольорів запис теж показано зарубкою, тому окремого кольору «Logged» більше немає.</li>
 </ul></aside>

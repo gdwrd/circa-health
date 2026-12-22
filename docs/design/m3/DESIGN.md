@@ -11,7 +11,8 @@ Every colour comes from the wallpaper, so the app cannot be known by a colour. I
 taken from its own logo (an open ring with a dot at the gap) and from its name (circa: about, approximately; and
 circadian: the day):
 
-> A stroke shows what is known. A gap shows what is not known yet. A dot shows today, or now.
+> A stroke shows what is known. A gap shows what is not known yet. A dot shows today, or now. A notch across
+> the stroke is something you said.
 
 Five rules follow from it.
 
@@ -58,26 +59,40 @@ Every value that has a personal baseline is drawn the same way: a hairline track
 last 14 days usually fall (the stroke thickening: "thick is your usual"), and a dot for today. A word reads the
 position: "below your usual", "in your usual", "a little above". The figure and unit stand beside it.
 
-It appears under every score, in every vitals row, in the contributors of a score ("why this score"), as the band
-behind every chart line, and as the week view in Trends (one row per metric, seven dots on that metric's band).
+It appears under every score, in every vitals row, in the contributors of a score ("why this score") and as the
+week view in Trends (one row per metric, seven dots on that metric's band).
 
-### 3. Shapes are what you told it
+**On a chart the band stands upright.** Nothing is filled behind a chart line. The same band is turned on its end
+and placed at the right edge of the plot: a vertical hairline, the swell where the usual range is, the two limits
+as small figures beside it. The line arrives at it and its last point, the today dot, sits on it, so today reads
+exactly as it does in a row. Details:
 
-The Material shape library is used for one job: **things that come from you are shapes; things the ring measured
-are strokes.** That separates the diary from the sensor without colour.
+- A month or longer also asks about past days, so two faint hairlines run back from the limits across the plot.
+- Where the usual differs by hour (heart rate through the day) there are two bands: the usual for the night at the
+  left edge and the usual for this hour at the dot.
+- Where the scale is hours (regularity: seven nights as bars) the band lies under the bars, as in a row.
+- A 64 dp sparkline keeps a small band at its end; below that size the word says it.
+- The pale "usual for this hour" columns behind the hourly steps are a different drawing and stay.
 
-| Family | Material shape | Used for |
-|---|---|---|
-| Drink | `Cookie9Sided` | coffee, energy drink, alcohol |
-| Food | `Cookie4Sided` | meal, snack |
-| Dose | `Pill` | medication dose, nicotine |
-| Rest | `Oval` | nap |
-| Feeling | `Flower` | energy, mood and the six feelings |
-| Your own mark | `Gem` | the user's "things to mark" |
+### 3. The notch is what you told it
 
-Shapes carry a plain Material Symbols icon and sit in `secondaryContainer` (feelings in `tertiaryContainer`).
-In Settings, the leading icon of a row uses the shape of its subject (logging rows a cookie, medication a pill,
-mind a flower, the ring an open ring) and a plain circle otherwise. No other use of expressive shapes: cards,
+**What the ring measured lies along the line; what you said stands across it.** A logged thing (coffee, a meal,
+a dose, a nap, a feeling, your own mark) is a notch: a short vertical stroke, 2 dp wide, that cuts the day line at
+its time. That separates the diary from the sensor without colour and without a set of pictures.
+
+- **On the day line** there are no icons. Two entries close together are two notches side by side (the smallest
+  step is 4 dp, so nothing can overlap). Something that lasts (the active hours of a dose, a nap) is a thin
+  bracket from its notch; the bracket ends in dots when its end is an estimate ("active until c. 15:00").
+- **What it was** is said by a word and a plain Material Symbols icon, with no container, in the list under the
+  line, in time order. On the tall line of the Fill in sheet the notches carry their word and time.
+- **In a list** (an entry, a My day tile in Settings, a factor in "What affects you") the row is led by the same
+  notch and the plain icon.
+- **On a chart** each logged thing gets its own hairline under the plot, named by a word, with a notch on every
+  day it happened. A dose step on the mood chart is a tall notch with its strength ("10 mg").
+- **Entering**: "I had" is a set of filter chips with a leading icon (a chip logged today is selected and shows its
+  time); energy and mood are sliders with five stops, whose handle is the notch; feelings are filter chips.
+
+Material's expressive shapes are not used for categories. Leading icons in lists sit in plain circles; cards,
 buttons and sheets keep the ordinary corner scale.
 
 ### 4. The circa number
@@ -109,7 +124,7 @@ buttons and sheets keep the ordinary corner scale.
 | Navigation between the five tabs | floating toolbar, bottom centre; five icons, the selected one a `primary` pill with its label; content scrolls under it. The Today icon is the open ring |
 | Title | large flexible top app bar with a subtitle (the date and "synced 19:32"); it collapses on scroll. Actions are round tonal icon buttons. Back is an arrow button, never a text label |
 | Heart · Stress · Mind, Charts · Insights, 30 D · 90 D · 1 Y, System · Light · Dark | connected button group; one size everywhere |
-| Lists (vitals, workouts, settings) | grouped list: rows in one group 2 dp apart, outer corners 24 dp, inner corners 4 dp, `surfaceContainer`; leading 40 dp shape or circle, trailing value, chevron or switch (with icon in the thumb) |
+| Lists (vitals, workouts, settings) | grouped list: rows in one group 2 dp apart, outer corners 24 dp, inner corners 4 dp, `surfaceContainer`; leading 40 dp circle with an icon (a diary row: a notch and a plain icon), trailing value, chevron or switch (with icon in the thumb) |
 | Cards | 28 dp corners, no stroke, no shadow; separated by container tone. Page `surface`, cards `surfaceContainer`, the one emphasised card of a screen `primaryContainer` or `secondaryContainer` |
 | Section header | title-small in `primary`, 20 dp from the edge, above its group |
 | Main action of a screen | one filled button (`primary`); others tonal or text |
@@ -138,7 +153,8 @@ Two knowing departures from Material's own guidance:
 | page / card / raised card / track fill | `surface` / `surfaceContainer` / `surfaceContainerHigh` / `surfaceContainerHighest` |
 | text / secondary text | `onSurface` / `onSurfaceVariant` |
 | measured series, strokes, dots, main button | `primary` |
-| usual band, diary shapes, selected chip | `secondaryContainer` with `onSecondaryContainer` |
+| selected chip, tonal button | `secondaryContainer` with `onSecondaryContainer` |
+| usual band, notches | `outline` and `onSurface` |
 | second series, workouts, feelings, REM | `tertiary`, `tertiaryContainer` |
 | hairlines, tracks, gaps drawn as dotted line | `outlineVariant` (`outline` when it must be seen) |
 | faults only | `error`, `errorContainer` |
