@@ -23,6 +23,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
@@ -48,10 +50,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
-import com.patrykandpatrick.vico.compose.common.fill
 import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
 import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
 import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
@@ -99,14 +99,14 @@ private val METRICS = listOf(
 )
 
 /** x = days since [first]; null values are already dropped. */
-private class Pts(val first: LocalDate, val last: LocalDate, val v: List<Pair<Double, Double>>, val b: List<Pair<Double, Double>>)
+private class Pts(val first: LocalDate, val last: LocalDate, val v: List<Pair<Double, Double>>)
 
 private fun parse(json: JsonElement?, div: Double): Pts? {
     val pts = (json.obj()?.get("points") as? JsonArray)?.mapNotNull { e -> e.obj()?.let { o -> day(o["date"])?.let { it to o } } } ?: return null
     // From the first day with a value, as trend() in Theme.kt.
     val first = pts.firstOrNull { it.second["value"].num() != null }?.first ?: return null
     fun col(k: String) = pts.filter { it.first >= first }.mapNotNull { (d, o) -> o[k].num()?.let { (d.toEpochDay() - first.toEpochDay()).toDouble() to it / div } }
-    return Pts(first, pts.last().first, col("value"), col("baseline"))
+    return Pts(first, pts.last().first, col("value"))
 }
 
 private fun Metric.format(v: Double) = when (key) {
@@ -114,6 +114,9 @@ private fun Metric.format(v: Double) = when (key) {
     "sleep_min", "temp" -> "%.1f".format(v)
     else -> v.roundToInt().toString()
 }
+
+/** [v] at the precision [format] shows, so that a word never disagrees with the figures beside it. */
+private fun Metric.shown(v: Double) = if (key == "sleep_min" || key == "temp") (v * 10).roundToInt() / 10.0 else v.roundToInt().toDouble()
 
 private val MARKER_AXIS = 49.dp // approx. width of the chart's y-axis labels, so markers align with the plot
 
@@ -205,12 +208,24 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
                     "${d.first.format(dateFmt)} – ${d.last.format(dateFmt)}", style = AppType.subhead, color = c.secondaryLabel,
                     modifier = Modifier.padding(start = AppSpace.l),
                 )
-                androidx.compose.runtime.key(m, days) { TrendChart(d, m, m.color(c), avg) }
+                val usual = usualRange(d.v.map { m.shown(it.second) })
+                val latest = m.shown(d.v.last().second)
+                val figure = "${m.format(latest)} ${m.unit}".trim()
+                Text(
+                    // Columns are counts and today's is not finished, so they get the range without a word.
+                    if (usual == null) "Learning your usual" else if (m.columns) "Usual ${rangeText(usual, m::format)} ${m.unit}".trim()
+                    else "Latest $figure · ${usualText(latest, usual, m::format).replaceFirstChar { it.lowercase() }}",
+                    style = AppType.subhead, color = c.secondaryLabel,
+                    modifier = Modifier.padding(horizontal = AppSpace.l).semantics {
+                        if (usual != null && !m.columns) contentDescription = usualSpoken(m.label, "latest $figure", latest, usual, m::format)
+                    },
+                )
+                androidx.compose.runtime.key(m, days) { TrendChart(d, m, m.color(c), avg, usual) }
                 val inPeriod = journal.filter { it.first >= d.first && it.first <= d.last }
                 if (inPeriod.isNotEmpty()) {
                     val span = maxOf(d.last.toEpochDay() - d.first.toEpochDay(), 1L)
                     val dot = c.secondaryLabel
-                    Canvas(Modifier.fillMaxWidth().height(10.dp).padding(start = AppSpace.l + MARKER_AXIS, end = AppSpace.l)) {
+                    Canvas(Modifier.fillMaxWidth().height(10.dp).padding(start = AppSpace.l + MARKER_AXIS, end = AppSpace.l + (usual?.let { bandRoom(it, m::format, m.columns) } ?: 0.dp))) {
                         inPeriod.forEach {
                             val f = (it.first.toEpochDay() - d.first.toEpochDay()).toDouble() / span
                             drawCircle(dot, 2.5.dp.toPx(), Offset((f * size.width).toFloat(), size.height / 2))
@@ -439,56 +454,42 @@ internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> 
     }
 }
 
-/** Line (scores, rhr, hrv) or columns (steps, time asleep) in [color]; baseline as the wide translucent band from HeartScreen. */
+/** Line (scores, rhr, hrv) or columns (steps, time asleep) in [color] with the [usual] band standing at the end; the average is a dashed line until there is a band. */
 @Composable
-private fun TrendChart(p: Pts, m: Metric, color: Color, avg: Double) {
-    if (p.v.isEmpty() && p.b.isEmpty()) return
+private fun TrendChart(p: Pts, m: Metric, color: Color, avg: Double, usual: ClosedFloatingPointRange<Double>?) {
+    if (p.v.isEmpty()) return
     val producer = remember { CartesianChartModelProducer() }
-    val hasBase = p.b.isNotEmpty()
     LaunchedEffect(p) {
         producer.runTransaction {
             if (m.columns) columnSeries { series(p.v.map { it.first }, p.v.map { it.second }) }
-            if (!m.columns || hasBase) lineSeries {
-                if (!m.columns) series(p.v.map { it.first }, p.v.map { it.second })
-                if (hasBase) series(p.b.map { it.first }, p.b.map { it.second })
-            }
+            else lineSeries { series(p.v.map { it.first }, p.v.map { it.second }) }
         }
     }
-    val (lo, hi, step) = roundTicks((p.v + p.b).map { it.second }, zero = m.columns, minutes = m.unit == "min")
+    val (lo, hi, step) = roundTicks(p.v.map { it.second } + listOfNotNull(usual?.start, usual?.endInclusive), zero = m.columns, minutes = m.unit == "min")
     val span = maxOf(p.last.toEpochDay() - p.first.toEpochDay(), 1L).toDouble()
     // Fixed x span from the first day with data; keeps a lone column column-sized instead of chart-wide.
     val range = CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = span, minY = lo, maxY = hi)
-    val band = LineCartesianLayer.rememberLine(
-        fill = LineCartesianLayer.LineFill.single(fill(color.copy(alpha = 0.18f))),
-        stroke = LineCartesianLayer.LineStroke.Continuous(thicknessDp = 22f),
-    )
-    val colLayer = if (m.columns) {
+    val layer: CartesianLayer<*> = if (m.columns) {
         rememberColumnCartesianLayer(
             ColumnCartesianLayer.ColumnProvider.series(dayColumns(color)),
             columnCollectionSpacing = 1.dp,
             rangeProvider = range,
         )
-    } else null
-    val lineLayer = if (!m.columns || hasBase) {
-        val main = pointLine(color, area = true)
-        rememberLineCartesianLayer(
-            if (m.columns || !hasBase) LineCartesianLayer.LineProvider.series(if (m.columns) band else main)
-            else LineCartesianLayer.LineProvider.series(main, band),
-            pointSpacing = if (m.columns) BAR_SPACING else 32.dp,
-            rangeProvider = range,
-        )
-    } else null
+    } else rememberLineCartesianLayer(LineCartesianLayer.LineProvider.series(pointLine(color)), rangeProvider = range)
+    val last = p.v.last()
+    val band = usual?.let { rememberStandingBand(last.first.takeIf { !m.columns }, last.second, it, span >= MONTH, m::format) }
     val kFmt = DecimalFormat("0.#")
     val dateFmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     val byX = p.v.toMap()
     val unit = if (m.unit.isEmpty()) "" else " ${m.unit}"
     ScrubChartHost(
         rememberCartesianChart(
-            *listOfNotNull<CartesianLayer<*>>(colLayer, lineLayer).toTypedArray(),
+            layer,
             startAxis = startAxis(step, CartesianValueFormatter { _, y, _ -> if (y >= 1000) kFmt.format(y / 1000) + "k" else kFmt.format(y) }),
+            endAxis = usual?.let { bandAxis(bandRoom(it, m::format, m.columns)) },
             bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> p.first.plusDays(x.toLong()).format(dateFmt) }, daySpacing(span)),
             marker = rememberScrubMarker(color) { x -> "${byX[x]?.let { m.format(it) + unit } ?: "—"} · ${p.first.plusDays(x.toLong()).format(dateFmt)}" },
-            decorations = listOf(dashedLine(avg, AppTheme.colors.secondaryLabel)),
+            decorations = listOf(band ?: dashedLine(avg, AppTheme.colors.secondaryLabel)),
         ),
         producer, 220.dp,
     )

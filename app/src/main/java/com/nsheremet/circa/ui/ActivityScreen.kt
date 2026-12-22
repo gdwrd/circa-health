@@ -212,11 +212,17 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
                 t.base.lastOrNull()?.second?.takeIf { it.roundToInt() != avg.roundToInt() }?.let {
                     Text("Baseline ${"%,d".format(it.roundToInt())} steps", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l))
                 }
+                // The range alone: today's steps are still being counted, so a word about them would mislead.
+                val usual = usualRange(t.value.map { it.second })
+                Text(
+                    usual?.let { "Usual ${rangeText(it)} steps" } ?: "Learning your usual",
+                    style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l),
+                )
                 val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
                 val byX = t.value.toMap()
                 val span = maxOf(t.value.last().first, 1.0)
                 Chart(
-                    listOf(t.value, t.base), c.activity, false, daySpacing(span), 0, x = 0.0..span, bars = true,
+                    listOf(t.value), c.activity, daySpacing(span), 0, x = 0.0..span, bars = true, usual = usual, hairlines = span >= MONTH,
                     marker = { x -> "${byX[x]?.let { "%,d".format(it.roundToInt()) + " steps" } ?: "—"} · ${t.first.plusDays(x.toLong()).format(fmt)}" },
                 ) { x -> t.first.plusDays(x.toLong()).format(fmt) }
             }
@@ -557,7 +563,7 @@ private fun WorkoutHr(w: JsonObject, hr: List<Pair<Double, Double>>, onEdit: (()
             val byX = xy.toMap()
             val slots = (e - s) / SLOT_S
             Chart(
-                listOf(xy), c.heart, true, maxOf(1, (slots / 3).toInt()), 0, x = 0.0..slots, height = 120.dp,
+                listOf(xy), c.heart, maxOf(1, (slots / 3).toInt()), 0, x = 0.0..slots, height = 120.dp,
                 marker = { x -> "${byX[x]?.roundToInt()} bpm · ${clock(s + x * SLOT_S)}" },
             ) { x -> clock(s + x * SLOT_S) }
         }

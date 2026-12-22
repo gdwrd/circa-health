@@ -677,7 +677,7 @@ internal fun tempCaption(t: JsonObject): String? {
     return t["usual"].num()?.let { "%.1f".format(kotlin.math.abs(median - it)).let { s -> if (s.trimStart('0', '.', ',').isEmpty()) "same as your usual" else "${if (median < it) "−" else "+"}$s °C from your usual" } }
 }
 
-/** [pts]: `/sleep`'s half-hour `temp` points; the curve draws from 2 of them, with your usual as the band. */
+/** [pts]: `/sleep`'s half-hour `temp` points; the curve draws from 2 of them, with your usual (one figure, not a range) standing at its end. */
 @Composable
 private fun SkinTemp(t: JsonObject, pts: JsonArray?) {
     val median = t["median"].num() ?: return
@@ -696,7 +696,7 @@ private fun SkinTemp(t: JsonObject, pts: JsonArray?) {
             val end = maxOf(line.last().first, 1.0)
             val usual = t["usual"].num()
             Chart(
-                listOfNotNull(line, usual?.let { listOf(0.0 to it, end to it) }), c.zoneEngaged, true, 4, 0, x = 0.0..end,
+                listOf(line), c.zoneEngaged, 4, 0, x = 0.0..end, usual = usual?.let { it..it }, format = { "%.1f".format(it) },
                 marker = { x -> "${byX[x]?.let { "%.1f".format(it) } ?: "—"} °C · ${clock(t0 + x * 1800)}" },
             ) { x -> clock(t0 + x * 1800).replace(":00 ", " ") }
         }

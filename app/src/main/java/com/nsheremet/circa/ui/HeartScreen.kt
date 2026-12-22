@@ -198,7 +198,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                         n?.get("wind_down").num()?.let { w -> n?.get("bed_start").num()?.takeIf { it > w }?.let { b -> off + w / 5 to off + b / 5 } }
                     }.filter { it.second > 0 && it.first < 288 }
                     Chart(
-                        listOf(xy), c.heart, true, 72, 0, x = 0.0..287.0,
+                        listOf(xy), c.heart, 72, 0, x = 0.0..287.0,
                         decorations = listOfNotNull(
                             settling.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.sleepBand.toArgb(), alpha = (c.sleepBand.alpha * 255).roundToInt(), line = false) },
                             spans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb(), alpha = 31, line = false) },
@@ -378,7 +378,7 @@ private fun BreathingCard(breaths: List<JsonObject>) {
             }
             if (open && pts.isNotEmpty()) {
                 val byX = pts.toMap() // points are 5 s apart (backend step): label every 30 s
-                Chart(listOf(pts), c.breathe, true, 6, 0, height = 120.dp, marker = { x -> "${byX[x]?.roundToInt()} bpm · ${x.roundToInt()} s" }) { x -> "${x.roundToInt()} s" }
+                Chart(listOf(pts), c.breathe, 6, 0, height = 120.dp, marker = { x -> "${byX[x]?.roundToInt()} bpm · ${x.roundToInt()} s" }) { x -> "${x.roundToInt()} s" }
             }
         }
     }
@@ -415,7 +415,7 @@ private fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>) {
         else Chart(
             listOf(pts.map { (it.first.toEpochDay() - first.toEpochDay()).toDouble() to it.second.toDouble() },
                 pts.map { (it.first.toEpochDay() - first.toEpochDay()).toDouble() to it.third.toDouble() }),
-            c.heart, false, 7, 0, second = MaterialTheme.colorScheme.tertiary,
+            c.heart, 7, 0, second = MaterialTheme.colorScheme.tertiary,
             marker = { x -> "${byX[x]?.let { "${it.second}/${it.third} mmHg" } ?: "—"} · ${first.plusDays(x.toLong()).format(fmt)}" },
         ) { x -> first.plusDays(x.toLong()).format(fmt) }
         Text(

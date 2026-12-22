@@ -1,5 +1,7 @@
 package com.nsheremet.circa.ui
 
+import android.graphics.Typeface
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -8,13 +10,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLabelComponent
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberEnd
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberStart
 import androidx.compose.animation.core.tween
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
@@ -27,7 +34,6 @@ import com.patrykandpatrick.vico.compose.common.component.shadow
 import com.patrykandpatrick.vico.compose.common.component.shapeComponent
 import com.patrykandpatrick.vico.compose.common.fill
 import com.patrykandpatrick.vico.compose.common.insets
-import com.patrykandpatrick.vico.compose.common.shader.verticalGradient
 import com.patrykandpatrick.vico.compose.common.shape.dashedShape
 import com.patrykandpatrick.vico.compose.common.shape.markerCorneredShape
 import com.patrykandpatrick.vico.compose.common.shape.rounded
@@ -38,6 +44,7 @@ import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModel
 import com.patrykandpatrick.vico.core.cartesian.layer.CartesianLayerDimensions
 import com.patrykandpatrick.vico.core.cartesian.layer.CartesianLayerMargins
 import com.patrykandpatrick.vico.core.cartesian.Zoom
+import com.patrykandpatrick.vico.core.cartesian.axis.BaseAxis
 import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
 import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
@@ -46,7 +53,7 @@ import com.patrykandpatrick.vico.core.cartesian.decoration.HorizontalLine
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.core.cartesian.marker.CartesianMarker
 import com.patrykandpatrick.vico.core.cartesian.marker.DefaultCartesianMarker
-import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
+import com.patrykandpatrick.vico.core.common.component.TextComponent
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Text
@@ -73,10 +80,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 
-/** Shared Vico pieces: scrub marker, axes, 2.5 dp lines with a faded area, and the host every chart uses. */
+/** Shared Vico pieces: scrub marker, axes, 2.5 dp lines with nothing filled behind them, and the host every chart uses. */
 
 /**
- * Press-and-drag marker: hairline guideline, a card label floating over the plot by the point, a dot on each opaque line.
+ * Press-and-drag marker: hairline guideline, a card label floating over the plot by the point, a dot on each line.
  * [format] gets the chart x under the finger and returns e.g. "72 bpm · 3:15 PM". Ticks the haptics when x changes.
  */
 @Composable
@@ -95,14 +102,12 @@ fun rememberScrubMarker(color: Color, format: (Double) -> CharSequence): Cartesi
     val hairline = with(LocalDensity.current) { 1.toDp() }
     val guideline = rememberLineComponent(fill(c.secondaryLabel), hairline)
     val dot = shapeComponent(fill(color), CorneredShape.Pill, strokeFill = fill(c.card), strokeThickness = 2.dp)
-    val none = shapeComponent(fill(Color.Transparent))
     return remember(label, guideline, dot, format) {
         object : DefaultCartesianMarker(
             label = label,
             valueFormatter = { _, targets -> format(targets.first().x) },
             labelPosition = LabelPosition.AroundPoint,
-            // Translucent series (baseline bands) get no dot.
-            indicator = { argb -> if (Color(argb).alpha < 0.5f) none else dot },
+            indicator = { dot },
             indicatorSizeDp = 10f,
             guideline = guideline,
         ) {
@@ -130,31 +135,39 @@ fun rememberScrubMarker(color: Color, format: (Double) -> CharSequence): Cartesi
     }
 }
 
+/** Text on a chart: `labelSmall` in `onSurfaceVariant`. */
+@Composable
+internal fun chartText(): TextComponent {
+    val face = LocalFontFamilyResolver.current.resolve(AppType.tab.fontFamily, AppType.tab.fontWeight ?: FontWeight.Normal).value as Typeface
+    return rememberAxisLabelComponent(color = AppTheme.colors.secondaryLabel, typeface = face, textSize = AppType.tab.fontSize)
+}
+
 @Composable
 fun startAxis(step: Double, formatter: CartesianValueFormatter = CartesianValueFormatter.decimal()) = VerticalAxis.rememberStart(
     itemPlacer = VerticalAxis.ItemPlacer.step({ step }),
     guideline = rememberLineComponent(fill = fill(AppTheme.colors.separator), thickness = 0.5.dp),
-    label = rememberAxisLabelComponent(color = AppTheme.colors.secondaryLabel),
+    label = chartText(),
     valueFormatter = formatter,
     line = null, tick = null,
 )
 
+/** Nothing drawn: it keeps [width] free to the right of the plot for the standing band's figures. */
+@Composable
+internal fun bandAxis(width: Dp) = VerticalAxis.rememberEnd(line = null, label = null, tick = null, guideline = null, size = BaseAxis.Size.Fixed(width.value))
+
 @Composable
 fun bottomAxis(formatter: CartesianValueFormatter, spacing: Int = 1, offset: Int = 0) = HorizontalAxis.rememberBottom(
-    label = rememberAxisLabelComponent(color = AppTheme.colors.secondaryLabel),
+    label = chartText(),
     guideline = null, line = null, tick = null,
     valueFormatter = formatter,
     itemPlacer = HorizontalAxis.ItemPlacer.aligned({ spacing }, { offset }),
 )
 
-/** 2.5 dp cubic line in [color]; [area] adds a 20 % → 0 % vertical fade under it. */
+/** 2.5 dp cubic line in [color]. */
 @Composable
-fun chartLine(color: Color, area: Boolean = false) = LineCartesianLayer.rememberLine(
+fun chartLine(color: Color) = LineCartesianLayer.rememberLine(
     fill = LineCartesianLayer.LineFill.single(fill(color)),
     stroke = LineCartesianLayer.LineStroke.Continuous(thicknessDp = 2.5f),
-    areaFill = if (area) LineCartesianLayer.AreaFill.single(
-        fill(ShaderProvider.verticalGradient(arrayOf(color.copy(alpha = 0.2f), color.copy(alpha = 0f)))),
-    ) else null,
     pointConnector = LineCartesianLayer.PointConnector.cubic(),
 )
 
@@ -204,22 +217,19 @@ internal fun roundTicks(ys: List<Double>, zero: Boolean, minutes: Boolean = fals
     return Triple(lo, hi, s)
 }
 
+/** Days between the first and the last point from which a chart also carries the band's limits back across the plot (28 days). */
+internal const val MONTH = 27.0
+
 /** Day-axis label spacing for [span] days: about four whole dates ("3 Nov") across the card. */
 internal fun daySpacing(span: Double) = maxOf(1, ceil(span / 4).toInt())
 
-/** 2.5 dp line drawn point to point (never dips past its values); [area] adds the 20 % → 0 % fade of `chartLine`. */
+/** 2.5 dp line drawn point to point (never dips past its values). */
 @Composable
-internal fun pointLine(color: Color, area: Boolean = false) = LineCartesianLayer.rememberLine(
+internal fun pointLine(color: Color) = LineCartesianLayer.rememberLine(
     fill = LineCartesianLayer.LineFill.single(fill(color)),
     stroke = LineCartesianLayer.LineStroke.Continuous(thicknessDp = 2.5f),
-    areaFill = if (area) LineCartesianLayer.AreaFill.single(
-        fill(ShaderProvider.verticalGradient(arrayOf(color.copy(alpha = 0.2f), color.copy(alpha = 0f)))),
-    ) else null,
     pointConnector = LineCartesianLayer.PointConnector.Sharp,
 )
-
-/** A day column's 9 dp plus the 1 dp gap: a line layer drawn over [dayColumns] must use it as its point spacing. */
-internal val BAR_SPACING = 10.dp
 
 /** One column per day in [color]; the chart's fit-to-width zoom scales it, so a year still fits the card. */
 @Composable
@@ -233,70 +243,74 @@ internal fun TrendCard(title: String, t: Trend?, unit: String, color: Color, bar
     val c = AppTheme.colors
     Section(title) {
         if (t == null || t.value.isEmpty()) return@Section EmptyState(Icons.Rounded.MonitorHeart, "Not enough data yet", "Keep the ring on; this fills in after a few syncs.")
-        Text(
-            "Latest", style = AppType.footnote, color = c.secondaryLabel,
-            modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l),
-        )
-        Value(t.value.last().second, unit, color)
-        t.base.lastOrNull()?.let {
+        // Rounded as shown, so that the word never disagrees with the figures beside it.
+        val shown = t.value.map { it.second.roundToInt().toDouble() }
+        val usual = usualRange(shown)
+        Column(Modifier.clearAndSetSemantics { contentDescription = usualSpoken(title, "latest ${whole(shown.last())} $unit", shown.last(), usual) }) {
             Text(
-                "Baseline ${"%,d".format(it.second.roundToInt())} $unit", style = AppType.subhead, color = c.secondaryLabel,
-                modifier = Modifier.padding(start = AppSpace.l),
+                "Latest", style = AppType.footnote, color = c.secondaryLabel,
+                modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l),
             )
+            Value(shown.last(), unit, color)
+            Text(usualText(shown.last(), usual), style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l))
         }
         val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
         val byX = t.value.toMap()
         // The first value is x 0 (see trend), so the axis starts at the first day with data.
         val span = maxOf(t.value.last().first, 1.0)
         Chart(
-            listOf(t.value, t.base), color, false, daySpacing(span), 0, x = 0.0..span, bars = bars,
+            listOf(t.value), color, daySpacing(span), 0, x = 0.0..span, bars = bars, usual = usual, hairlines = span >= MONTH,
             marker = { x -> "${byX[x]?.let { "%,d".format(it.roundToInt()) + " $unit" } ?: "—"} · ${t.first.plusDays(x.toLong()).format(fmt)}" },
         ) { x -> t.first.plusDays(x.toLong()).format(fmt) }
     }
 }
 
-/** [series] 0 is the main line with a faded area fill, or columns from 0 with [bars]; series 1 (optional) is a wide translucent band. */
+/**
+ * [series] 0 is the main line, or columns from 0 with [bars]; series 1 (optional) is a second line in [second].
+ * With [usual] the band stands at the last point (beside the columns with [bars]), its limits written by [format].
+ */
 @Composable
 internal fun Chart(
-    series: List<List<Pair<Double, Double>>>, color: Color, area: Boolean, spacing: Int, offset: Int,
+    series: List<List<Pair<Double, Double>>>, color: Color, spacing: Int, offset: Int,
     second: Color? = null, x: ClosedFloatingPointRange<Double>? = null, decorations: List<Decoration> = emptyList(), height: Dp = 180.dp,
-    bars: Boolean = false, marker: (Double) -> CharSequence, label: (Double) -> String,
+    bars: Boolean = false, usual: ClosedFloatingPointRange<Double>? = null, hairlines: Boolean = false, format: (Double) -> String = ::whole,
+    marker: (Double) -> CharSequence, label: (Double) -> String,
 ) {
     val producer = remember { CartesianChartModelProducer() }
-    val lines = series.drop(if (bars) 1 else 0).filter { it.isNotEmpty() }
+    val lines = series.filter { it.isNotEmpty() }
     LaunchedEffect(series) {
         producer.runTransaction {
             if (bars) columnSeries { series(series[0].map { it.first }, series[0].map { it.second }) }
-            if (lines.isNotEmpty()) lineSeries { lines.forEach { s -> series(s.map { it.first }, s.map { it.second }) } }
+            else if (lines.isNotEmpty()) lineSeries { lines.forEach { s -> series(s.map { it.first }, s.map { it.second }) } }
         }
     }
-    val main = pointLine(color, area)
-    val band = if (second != null) pointLine(second) else LineCartesianLayer.rememberLine(
-        fill = LineCartesianLayer.LineFill.single(fill(color.copy(alpha = 0.18f))),
-        stroke = LineCartesianLayer.LineStroke.Continuous(thicknessDp = 22f),
-    )
-    val (lo, hi, step) = roundTicks(series.flatten().map { it.second }, zero = bars)
+    val (lo, hi, step) = roundTicks(series.flatten().map { it.second } + listOfNotNull(usual?.start, usual?.endInclusive), zero = bars)
     val range = CartesianLayerRangeProvider.fixed(minX = x?.start, maxX = x?.endInclusive, minY = lo, maxY = hi)
-    val colLayer = if (bars) rememberColumnCartesianLayer(
+    val layer: CartesianLayer<*> = if (bars) rememberColumnCartesianLayer(
         ColumnCartesianLayer.ColumnProvider.series(dayColumns(color)),
         columnCollectionSpacing = 1.dp, rangeProvider = range,
-    ) else null
-    val lineLayer = if (lines.isNotEmpty()) rememberLineCartesianLayer(
-        if (bars) LineCartesianLayer.LineProvider.series(band) else LineCartesianLayer.LineProvider.series(main, band),
-        pointSpacing = if (bars) BAR_SPACING else 32.dp, // the default 32 dp would set the bars' x spacing and thin them
+    ) else rememberLineCartesianLayer(
+        LineCartesianLayer.LineProvider.series(listOfNotNull(pointLine(color), second?.let { pointLine(it) })),
         rangeProvider = range,
-    ) else null
+    )
+    val last = series[0].lastOrNull()
+    val band = if (usual != null && last != null) rememberStandingBand(last.first.takeIf { !bars }, last.second, usual, hairlines, format) else null
     ScrubChartHost(
         rememberCartesianChart(
-            *listOfNotNull<CartesianLayer<*>>(colLayer, lineLayer).toTypedArray(),
-            startAxis = startAxis(step, CartesianValueFormatter { _, y, _ -> "%,d".format(y.roundToInt()) }),
+            layer,
+            startAxis = startAxis(step, CartesianValueFormatter { _, y, _ -> whole(y) }),
+            endAxis = if (usual != null) bandAxis(bandRoom(usual, format, bars)) else null,
             bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> label(x) }, spacing, offset),
             marker = rememberScrubMarker(color, marker),
-            decorations = decorations,
+            decorations = decorations + listOfNotNull(band),
         ),
         producer, height,
     )
 }
+
+/** Chart [x] in px. */
+internal fun CartesianDrawingContext.px(x: Double) =
+    layerBounds.left + layerDimensions.startPadding + ((x - ranges.minX) / ranges.xStep).toFloat() * layerDimensions.xSpacing - scroll
 
 /** Spans shaded in [color] at [alpha] (8 % doses, 12 % workouts), a line at each start when [line]; [windows] are (start, end) in chart x. */
 internal class DoseWindows(private val windows: List<Pair<Double, Double>>, private val color: Int, private val alpha: Int = 20, private val line: Boolean = true) : Decoration {
@@ -304,7 +318,6 @@ internal class DoseWindows(private val windows: List<Pair<Double, Double>>, priv
 
     override fun drawUnderLayers(context: CartesianDrawingContext) = with(context) {
         val b = layerBounds
-        fun px(x: Double) = b.left + layerDimensions.startPadding + ((x - ranges.minX) / ranges.xStep).toFloat() * layerDimensions.xSpacing - scroll
         windows.forEach { (dose, end) ->
             paint.color = color
             paint.alpha = alpha

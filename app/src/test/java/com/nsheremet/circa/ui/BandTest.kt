@@ -1,0 +1,44 @@
+package com.nsheremet.circa.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class BandTest {
+    private fun range(vararg v: Int) = usualRange(v.map { it.toDouble() })
+
+    @Test fun rangeDropsTwoAtEachEnd() {
+        assertNull(range(1, 2, 3, 4, 5, 6))
+        assertEquals(3.0..5.0, range(7, 1, 6, 2, 5, 3, 4)) // 7 values: the middle three
+        assertEquals(3.0..11.0, range(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)) // 13
+        assertEquals(3.0..12.0, range(99, 99, 99, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)) // only the last 14
+        assertEquals(54.0..54.0, range(54, 54, 54, 54, 54, 54, 54))
+    }
+
+    @Test fun word() {
+        val u = 52.0..56.0
+        assertEquals("below your usual", usualWord(51.9, u))
+        assertEquals("in your usual", usualWord(52.0, u))
+        assertEquals("in your usual", usualWord(56.0, u))
+        assertEquals("a little above", usualWord(58.0, u)) // half the band's width over it
+        assertEquals("above your usual", usualWord(58.1, u))
+        assertEquals("in your usual", usualWord(54.0, 54.0..54.0))
+        assertEquals("above your usual", usualWord(55.0, 54.0..54.0))
+    }
+
+    @Test fun position() {
+        val u = 52.0..56.0
+        assertEquals(1 / 3f, bandPosition(52.0, u), 1e-6f)
+        assertEquals(0.5f, bandPosition(54.0, u), 1e-6f)
+        assertEquals(1f, bandPosition(200.0, u), 0f)
+        assertEquals(0f, bandPosition(0.0, u), 0f)
+        assertEquals(0.5f, bandPosition(54.0, 54.0..54.0), 0f)
+        assertEquals(1f, bandPosition(55.0, 54.0..54.0), 0f)
+    }
+
+    @Test fun texts() {
+        assertEquals("In your usual · 52–57", usualText(54.0, 52.0..57.0))
+        assertEquals("Learning your usual", usualText(54.0, null))
+        assertEquals("Resting heart rate, 54 bpm, in your usual, 52 to 57", usualSpoken("Resting heart rate", "54 bpm", 54.0, 52.0..57.0))
+    }
+}
