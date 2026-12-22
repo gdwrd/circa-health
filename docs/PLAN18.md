@@ -70,15 +70,22 @@ ledger; `main` stays releasable for the firmware work that runs beside it.
 - New non-trivial logic (geometry, the word for a position on the band, notch placement) is a pure function with
   one small JVM test. A screen's Robolectric test is updated to assert the same behaviour in the new layout; a
   test is never deleted or loosened to make it pass.
+- Every item from ME1 on also owns `tools/shots/`, only for the navigation lines its own change breaks.
+- Pictures (user, 2026-12-22: "a pile of screenshots is not needed to change a design"): an item takes only the
+  screens it changes, with `--only`, in light and dark, in one run. No run at font scale 1.3 and no full kit until
+  ME20, which does both once. ME2, ME3 and ME4 change every screen at once and take
+  `today,sleep,activity,body-heart,trends-charts,settings`. This outranks "all screens" in an item's text.
+- An item is done when its checks pass and its pictures look right, not when every edge is polished. Anything beyond
+  the item's core that would take more than about twenty minutes is reported as left out, not done.
 - Smallest diff: no reformatting, no renames beyond the item, no fixes to code the item does not name.
 - Scores do not change; never "Oura". `ColmiProtocol`, `ColmiConnection`, `SyncWorker`, `MetricsPusher` and
   `Prefs` stay unchanged except where an item names them. `ui/RingLabScreen.kt` belongs to the firmware work: only
   a compile fix forced by a shared rename may touch it. `backend/`, `emu/`, `fw/`, `infra/` are not touched.
 - **Standard check** (every item, plus what the item adds):
   1. `./gradlew.bat :app:compileDebugKotlin`
-  2. `./gradlew.bat :app:testDebugUnitTest` (215 tests in 22 classes at the start; the count never falls without
+  2. `./gradlew.bat :app:testDebugUnitTest` (215 tests in 29 classes at the start; the count never falls without
      a reason given in the report)
-  3. Pictures with the kit of ME0: every screen the item changed, in light, in dark and at font scale 1.3, saved
+  3. Pictures with the kit of ME0: every screen the item changed, in light and in dark, saved
      under `captures/<item>/` (gitignored) beside a render of the mockup page. The agent opens each picture and
      reads it before calling the item done.
 - **Emulator only.** Every `adb` call names the emulator (`-s emulator-5554`, or the serial the kit prints).
@@ -133,9 +140,10 @@ anything is changed (`m3e.md` section 8 is the starting point, not proof): Compo
 built in: the `kotlin.android` plugin goes). Vico, haze, glance, Robolectric, koog, ktor and litertlm each keep
 their version when the app compiles, the tests pass and the screens look as before; one is raised only when it
 breaks, with the reason in the report. Not part of it: any visible change, any new component, the app's version.
-**Check:** standard, with the pictures compared screen by screen with `captures/before/` (nothing may differ);
-plus `./gradlew.bat :app:assembleRelease` and `apksigner verify --print-certs` (certificate SHA-256 starts
-`3c236b22`). This item may build a release as a check; nothing is published. STOP for the supervisor's word.
+**Check:** the compile, the unit tests and `assembleDebug`; one run of the kit with
+`--only today,sleep,activity,body-heart,trends-charts,settings --theme light`, to see by eye that the app starts and
+looks as before (no comparison with `captures/before/`); plus `./gradlew.bat :app:assembleRelease` and `apksigner verify --print-certs` (certificate SHA-256 starts
+`3c236b22`). This item may build a release as a check; nothing is published. When the checks pass, ME2 follows at once.
 
 ### ME2 Theme: roles, colour from the wallpaper, type, shape
 Files: `ui/Theme.kt`, `Prefs.kt` (three new keys: theme System / Light / Dark, colour from the wallpaper or
