@@ -65,15 +65,16 @@ class FirmwareFile(val bytes: ByteArray) {
     private companion object { const val WRAP = 0x50; const val HEADER = 0x400 }
 }
 
-/** SHA-256 of the R09 files the app carries: our builds RT09_3.10.22_ca0001..ca0004 and Colmi's RT09_3.10.22_260420 (the way back). */
+/** SHA-256 of the R09 files the app carries: our builds RT09_3.10.22_ca0001..ca0005 and Colmi's RT09_3.10.22_260420 (the way back). */
 const val R09_CA0001_SHA256 = "ff81985dab4bf460d12f04b7862e34dbf0514ba0db66ec111c873f0b04041e63"
 const val R09_CA0002_SHA256 = "b96499c81480361e4a8144dff2be07bd3d02614fb23174ae8fdc85eec418923b"
 const val R09_CA0003_SHA256 = "e56a53e9ceecdc934332103489d978f8dd81596abd3a13984cdda183d22124ba"
 const val R09_CA0004_SHA256 = "bc1106d0fad4656cc2745a01090b547f42054ae88ba7a9b61c64138267c79ce4"
+const val R09_CA0005_SHA256 = "d2218bdfe81dcc9a2068615c98e1117070d772223d63f44a6a46c506503374a1"
 const val R09_STOCK_SHA256 = "5e85bb1a2fc0c4d2f25dd7ef8927bf00b17d15c78b60851f0183fe0aa4d71d2e"
 
 /** Stock, then our builds in the order they go on an R09, one at a time, each only after the one before runs. */
-val R09_CHAIN = listOf("RT09_3.10.22_260420", "RT09_3.10.22_ca0001", "RT09_3.10.22_ca0002", "RT09_3.10.22_ca0003", "RT09_3.10.22_ca0004")
+val R09_CHAIN = listOf("RT09_3.10.22_260420", "RT09_3.10.22_ca0001", "RT09_3.10.22_ca0002", "RT09_3.10.22_ca0003", "RT09_3.10.22_ca0004", "RT09_3.10.22_ca0005")
 
 /** The build to install after [running]; null on the newest build and on any version not in [R09_CHAIN]. */
 fun nextR09Build(running: String?): String? {
@@ -85,13 +86,13 @@ fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").d
 
 /**
  * Why [fw] may not go on a ring that runs [running]; null when it may (the other checks in [flashFirmware] still follow).
- * An R09 on 3.10.22 takes only the five bundled R09 files: anything else was never run in the emulator on that model.
+ * An R09 on 3.10.22 takes only the six bundled R09 files: anything else was never run in the emulator on that model.
  * Of those, the stock file always and a build only right after the one before it, whatever version the screen last showed.
  */
 fun installRefusal(running: String?, fw: FirmwareFile): String? = when {
     running?.startsWith("RY02") == true -> null
     running?.startsWith("RT09_3.10.22_") == true -> when {
-        sha256Hex(fw.bytes) !in setOf(R09_CA0001_SHA256, R09_CA0002_SHA256, R09_CA0003_SHA256, R09_CA0004_SHA256, R09_STOCK_SHA256) ->
+        sha256Hex(fw.bytes) !in setOf(R09_CA0001_SHA256, R09_CA0002_SHA256, R09_CA0003_SHA256, R09_CA0004_SHA256, R09_CA0005_SHA256, R09_STOCK_SHA256) ->
             "On an R09 only the built-in R09 files can be installed"
         fw.version != R09_CHAIN[0] && fw.version != nextR09Build(running) ->
             "The ring runs $running: ${fw.version} is not the build after it. Press Check ring and choose again"

@@ -62,8 +62,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDateTime
 
-/** Stock RY02 3.00.33 plus our patches (full-rate stream, motion-only with no gaps, double tap as A1 09, light samples as A1 0C), built by emu/patch_fw.py; reports itself as RY02_3.00.33_ca<4-digit build> (older builds _circa<n>). */
-private const val BUNDLED_PATCH = "RY02_3.00.33_fullaccel.bin"
+/** Stock RY02 3.00.33 plus our patches (full-rate stream, motion-only with no gaps, double tap as A1 09, light samples as A1 0C, pulse stored and sent as measured), build ca0010 from emu/patch_fw.py. */
+private const val BUNDLED_PATCH = "RY02_3.00.33_ca0010.bin"
 /** Colmi's own RY02 3.00.33 image, unchanged: the way back from any patch. */
 private const val BUNDLED_STOCK = "RY02_3.00.33_250117.bin"
 /** Colmi's own RT09 3.10.22 image, unchanged: the way back. The R09 builds are the assets named after R09_CHAIN's versions. */
@@ -375,7 +375,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                     "can leave the ring unusable with no way to repair it. Keep the ring on its charger and next to the phone until it restarts.",
             ) {
                 if (ry02) {
-                    ButtonRow("Use built-in full-rate motion patch", enabled = !busy) {
+                    ButtonRow("Use built-in RY02 build ca0010", enabled = !busy) {
                         file = FirmwareFile(ctx.assets.open(BUNDLED_PATCH).use { it.readBytes() })
                         flashNote = ""
                     }
@@ -464,6 +464,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                         "It is the first build that changes how the ring starts. It has run only in the emulator, from this ring's memory. "
                     "ca0003" -> "This build adds a motion log kept in the ring's memory. It has run only in the emulator, from this ring's memory. "
                     "ca0004" -> "This build adds a copy of the light sensor's readings and the wear state. It has run only in the emulator, from this ring's memory. "
+                    "ca0005" -> "This build stores and sends pulse and temperature as measured, where the stock firmware replaced some with made-up or adjusted values. It has run only in the emulator, from this ring's memory. "
                     else -> ""
                 } +
                     "If the ring does not start afterwards, it cannot be repaired. Its settings go back to defaults; the next sync sets them again. " +
