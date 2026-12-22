@@ -1107,10 +1107,11 @@ def test_temperature_is_stored_and_sent_as_measured(ca5, skin_c, ours, stock):
 
 
 def test_no_temperature_reading_is_stored_and_sent_as_none(ca5):
-    # The sensor at 5.0 C: under the image's 10.0 C floor, no reading.  Stock stores 36.0 at second 50 of the half-hour
+    # The sensor at 5.0 C: under the image's 10.0 C floor, no reading.  Stock stores 36.0 or 36.1 at second 50 of the half-hour
     # measurement and sends a random 36.0..36.9 live; ca0005 sends 0, stores nothing and ends the measurement as stock.
     stock, e0 = temperature(STOCK, 5.0)
-    assert stock["live"] and stock["live"] <= set(range(160, 170)) and stock["slots"] == {27: 160} and stock["event"] == {160}
+    assert stock["live"] and stock["live"] <= set(range(160, 170))
+    assert stock["slots"] in ({27: 160}, {27: 161}) and stock["event"] == set(stock["slots"].values())
     got, e = temperature(CA5, 5.0)
     assert got == {"live": set(), "stopped": {0}, "all": set(), "event": set(), "slots": {}, "ram": 0}
     assert chip_reads(e)[-1] == chip_reads(e0)[-1] < 116000

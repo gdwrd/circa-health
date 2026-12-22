@@ -4,6 +4,13 @@ Scope: what `emu/ringemu.py` gets right only because the stock image behaves a c
 
 Marks: **[V]** verified here, by reading the line named or by a run of 2026-12-22 on copies in a temp folder; **[S]** named source; **[G]** guess or inference. A mark on a table heading covers the table. `:N` means `emu/ringemu.py:N`. "Ring RAM dump" = `emu/firmware/dump_r09_20261221/00200000.bin` (local, untracked, read off our R09 on ca0001).
 
+**Note of 2026-12-22 (NW9, deep sleep built).** What it found against the text below, which is otherwise left as written:
+- Question 1: yes. The ROM's power manager runs with the patch and a Python-backed Bluetooth unit.
+- Question 7 and the RTC row of 2.3: there is no conflict. Stock's clock (`0x8279EE`, `0x827A2C`) divides by 32,000 when the OTP flag `0x2001EC` is set, by 32,768 when not; the ring's RAM dump has it set. The emulator had left it 0. `LOW_HZ` is now 32,000. The sleep and wake totals do not prove the rate: the ROM computes them with a fixed 31.25 µs a tick. Only a ring can tell the oscillator's.
+- 3.1, "watchdog disabled" on entry: on the patched path nothing disables it; it is lost with its block, and set up again at the wake-up (`0xE254`).
+- The ring's 8 wake-ups a second and 6.9 % awake were with our build being read over Bluetooth. Stock alone, still and not connected, wakes once a second here, for advertising only: 0.3 % awake.
+- 2.2 and ranks 3, 4, 6 of section 3: DLPS, the RTC's comparators, pads and clock gates are modelled now (`emu/README.md`).
+
 ## 1. Findings
 
 1. **Deep sleep does not exist in the emulator.** All `platform_pm_*` and `btmac_pm_*` calls return 0 and do nothing; the idle task only skips time (`:1064`). A firmware that never sleeps, or never wakes, passes. **[V]**

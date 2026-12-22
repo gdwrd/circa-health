@@ -83,7 +83,7 @@ STACK_SPANS = ((0x802000, 0x400), (0x80E000, 0x14600))     # OTA header (image t
 PATCH_RAM, PATCH_FLASH = (HERE / "firmware" / "dump_r09_20261221" / n for n in ("00200000.bin", "00803000.bin"))
 # What the ROM's lower stack holds of the (data, buffer) heap, and what the upper stack does: the free heap in the R09's RAM
 # dump (264, 3,680) against a run with the real upper stack, and that against one with the stand-in.
-LOWER_HEAP, UPPER_HEAP = (8160, 6656), (5744, 4104)
+LOWER_HEAP, UPPER_HEAP = (8056, 6656), (5744, 4104)
 HCI_IF = {0x177A4: "hci_if_open", 0x177CC: "hci_if_close", 0x17804: "hci_if_write", 0x178CC: "hci_if_rx_done",
           0x178FA: "hci_if_rx_done", 0x7A92: "ftl_load_intern", 0x79BE: "ftl_save_intern"}  # unnamed ROM entries the stack calls
 LE_ACL_LEN, LE_ACL_BUFS = 251, 10   # the ROM lower stack's answer to LE Read Buffer Size (rombootprobe.py --hci)
@@ -107,6 +107,7 @@ FLASH_ERASE_MS, FLASH_PAGE_MS = 45, 0.7     # 4 KB sector erase; one 256-byte pa
 ROM_SPINS = {"wdg_reset_spin": 0x12B08,     # end of WDG_SystemReset: watchdog armed with a tiny timeout, reset follows
              "assert_spin": 0x8D38,         # vAssertHandler with asserts on: interrupts off, waits forever
              "hardfault_spin": 0x4782}      # HardFault handler when its reset bit (0x2003C2 bit 1) is clear
+WFI = b"\x30\xbf"
 SPIN = b"\xfe\xe7"  # b . : in the HardFault handler (the patch's fault hook, FW16g) a hang until the watchdog
 AON_LATCH = range(0x1C0, 0x1CC, 2)  # watchdog latch: pc >> 1 (lo, hi), lr (lo, hi), psr (lo, hi); read-only, survives a reset
 AON_WDG_LATCH = range(0x1CC, 0x1D8, 2)      # the same for the AON watchdog
@@ -127,8 +128,37 @@ UNTIL, SLICE = 0xFFFFFFF0, 2_000_000
 FOREVER = 0xFFFFFFFF
 BLOCK = object()
 CPU_HZ = 40_000_000  # assumption: timers run from the 40 MHz system clock
+# The low-speed clock behind the RTC, the power manager's RTC and the deep-sleep times: 32,000 or 32,768 Hz, not measured on a
+# ring.  Everything on the ring takes 32,000: the ROM's config (0x2003C8), its power manager (31.25 us a tick, 0x8F72), and stock,
+# whose clock and minute (0x8279EE, 0x827A2C) divide by 32,000 or 32,768 as OTP bw_rf_low_clk_frac (0x2001EC) says: 1 on the ring.
+LOW_HZ = 32000
 RTC_REGS = {0x00: "CR0", 0x04: "INT_CLR", 0x08: "INT_SR", 0x0C: "PRESCALER", 0x10: "COMP0", 0x14: "COMP1",
-            0x18: "COMP2", 0x1C: "COMP3", 0x38: "PRE_COMP", 0x3C: "BACKUP"}
+            0x18: "COMP2", 0x1C: "COMP3", 0x38: "PRE_COMP", 0x3C: "BACKUP",
+            0x40: "PM CR", 0x44: "PM COMP0", 0x48: "PM COMP1", 0x54: "PM STATUS", 0x5C: "PM CLR", 0x60: "PM SR2"}
+# Deep sleep (DLPS).  The ROM's power manager with the ROM patch's hooks runs as it is (real kernel); the emulator does what
+# the hardware does at its last wfi: DLPS_LOST is gone, the RAM, the pads, the AON registers and both RTCs stay.  Evidence: what
+# the SDK's rtl876x_io_dlps.c saves and restores, what the ROM's way out sets up again (0xE210..0xE2F0), and the RTC it leaves alone.
+DLPS_LOST = ((0x40000200, 0x200), (0x40001000, 0x24000), (0x40058000, 0x1000), (0x40080000, 0x1000), (SCS, 0x1000))
+RESET_ENTRY = 0x4EFE        # the ROM's reset handler; with the DLPS bit (AON register 0 bit 1) set it goes to the pointer at 0x2000F8
+PM_BT, BT_UNIT = 0xFFF60, 0x23E100      # check function and struct of the Bluetooth unit's stand-in in the power manager's table
+# Reset values of the clock block (0x40000200..) the SDK's rtl876x.h gives; no timer, I2C, SPI, GPIO, ADC clock is on.  The ROM then sets
+# ROM_CLOCKS (0x3E0A, at boot and after deep sleep).
+CLOCKS = {0x208: 0xFF00, 0x20C: 0x15600120, 0x210: 0x34, 0x218: 0x0E000000, 0x220: 0x200, 0x230: 0x12D, 0x234: 0x10, 0x244: 3}
+ROM_CLOCKS = 0xD0
+# block -> its (register, bits) that must all be set for it to work: function and clock enable, RCC_PeriphClockCmd
+GATES = {"TIM": ((0x210, 1 << 16), (0x230, 1 << 14)), "WDG": ((0x210, 1 << 16), (0x230, 1 << 6), (0x360, 1 << 8)),
+         "I2C0": ((0x218, 1 << 16), (0x238, 1 << 0)), "I2C1": ((0x218, 1 << 17), (0x238, 1 << 2)),
+         "SPI0": ((0x218, 1 << 8), (0x234, 1 << 16)), "SPI1": ((0x218, 1 << 9), (0x234, 1 << 18)),
+         "UART0": ((0x218, 1 << 0), (0x234, 1 << 0)), "ADC": ((0x21C, 1 << 0), (0x238, 1 << 24)), "GPIO": ((0x21C, 1 << 8), (0x230, 1 << 24))}
+# Pads: AON register of each pad, and the (register, bit) of its wake-up status (rtl876x_pinmux.c); None: the pad has none
+PAD_REG = bytes.fromhex("e0e2e4e6e8a0a2a4eaeceef0f2808284c0c2c4c6c8caccce86888a8c8e909200a6a8aaacd09698")
+PAD_WAKE = [(0xF4, i) for i in range(5)] + [(0xAE, i) for i in range(3)] + [(0xF4, i) for i in range(5, 10)] + [(0x9A, i) for i in range(3)] \
+    + [(0xD2, i) for i in range(8)] + [(0x9A, i) for i in range(3, 10)] + [None] + [(0xAE, i) for i in range(3, 7)] + [(0xD2, 8), (0x9A, 11), (0x9A, 12)]
+PAD_PULL, PAD_PULL_DOWN, PAD_WAKE_EN, PAD_WAKE_LOW, PAD_POWER, PAD_PINMUX, PAD_DEBOUNCE = 4, 8, 0x20, 0x40, 0x100, 0x200, 0x400
+AON_W1C = {r: sum(1 << b for q, b in filter(None, PAD_WAKE) if q == r) for r in (0x9A, 0xAE, 0xD2, 0xF4)}     # write 1 clears
+DWGPIO = 0x5A                   # pin function "GPIO"
+CHARGER_PIN = 13                # open drain, low = active; the other lines rest low
+pad_gpio = lambda pad: 13 if pad == 32 else pad - 4 if 33 <= pad <= 35 else pad - 26 if pad >= 36 else pad      # GPIO_GetNum
 TIMER_VEC = {"TIM2": 20, "TIM3": 19, "TIM4": 48, "TIM5": 49}          # RAM vector table slots
 SHARED_VEC = {48: 24, 49: 24}   # second-level slots -> their NVIC line (Timer4_5_IRQn 8); ROM 0x47E8 reads each timer's status
 # chip-ID bits the firmware checks before it will use a device: (i2c address, register) -> bits always read as set
@@ -171,6 +201,9 @@ QUIET = {"__aeabi_memcpy", "__aeabi_memcpy4", "__aeabi_memclr", "__aeabi_memclr4
          "os_mem_alloc_intern", "os_mem_zalloc_intern", "os_mem_free", "log_buffer", "log_direct",
          "platform_delay_us", "WDG_Restart", "btaon_fast_read_safe", "btaon_fast_write_safe", "btaon_fast_write",
          "vTaskSuspendAll", "xTaskResumeAll", "btaon_fast_read_safe_8b", "btaon_fast_write_8b", "btaon_fast_write_safe_8b",
+         "btaon_fast_read", "btaon_fast_read_8b", "bt_pm_check", "log_pm_check", "LogUartDMAIdleHook", "flash_get_flash_exist",
+         "os_timer_next_timeout_value_get", "os_sched_suspend", "os_sched_resume", "os_timer_pendcall", "os_sys_tick_increase",
+         "os_task_dlps_return_idle_task", "PPB_Init_DLPS_Restore", "radio_restore", "LOGUARTDriverInit", "LogUartDMAInit", "os_systick_handler",
          "bt_done", "boot_next", "log_snoop", "trace_binary", "hci_if_write", "hci_if_rx_done"}
 # guess: SDK default flash map; this ring's real map is unknown apart from the app address.  Used for the R09 image
 # too: it asks only for bank 7, which has no answer here.
@@ -192,25 +225,40 @@ RETURNS_0 = {
     "flash_get_flash_exist": "0 = the ROM's code copies from flash with the CPU and does no flash power-down",
     "flash_set_block_protect_locked": "write protection of the flash chip is not modelled",
     "flash_sw_protect_unlock_by_addr_locked": "write protection of the flash chip is not modelled",
-    "platform_pm_register_callback_func": "deep sleep is not modelled: the chip stays awake",
+    "platform_pm_register_callback_func": "modelled kernel: no deep sleep, the chip stays awake (the real kernel runs the ROM's)",
     "platform_pm_set_power_mode": "the same",
     "btmac_pm_set_power_mode": "the same",
-    "platform_rtc_get_counter": "read by the power manager's idle hook only, which never sleeps here",
     "ftl_init": "without a flash dump: settings live in a Python dict",
     "ftl_ioctl": "the same",
     "os_sched_is_start": "modelled kernel: asked by the ROM's FTL code; 0 = it takes no mutex, and nothing preempts it there",
     "RamVectorTableInit": "modelled kernel: interrupts are Python calls",
+    "PPB_Init_DLPS_Restore": "deep sleep: sets the log UART up again",
+    "LogUartDMAInit": "the same",
+    "radio_restore": "deep sleep: sets the radio up again, below the emulator's Bluetooth boundary",
 }
 # Register blocks that are plain memory (a write is kept, a read returns it), as (first, end): reason
 IO_MEMORY = {
+    (0x40000000, 0x40000008): "deep sleep: the ROM patch's supply settings; the random number generator's start (0x12BDC)",
     (0x40000014, 0x40000018): "clock select written on the way to the RTC port",
-    (0x40000100, 0x40000140): "RTC: counter, comparator 0 and the write port are modelled, the rest is kept",
-    (0x40000200, 0x40000280): "clock gates: a peripheral without its clock works here",
-    (0x40000280, 0x40000300): "pin functions and pulls: a wrong one works here",
+    (0x4000001C, 0x40000020): "deep sleep: the ROM's power-off bit",
+    (0x40000028, 0x4000002C): "deep sleep: the ROM patch's supply settings",
+    (0x40000100, 0x40000164): "both RTCs, modelled (rtc_write, pm_rtc)",
+    (0x40000200, 0x40000280): "clock gates, modelled (GATES); the rest is kept",
+    (0x40000280, 0x40000300): "pin functions",
+    (0x40000344, 0x40000348): "GPIO: its level-sync register (rtl876x_io_dlps.c)",
     (0x4000035C, 0x40000364): "clock dividers of the timers and the ADC",
+    (0x40006004, 0x40006024): "the vendor block's interrupt enables",
+    (0x40012000, 0x40013000): "data UART: only the SDK's deep-sleep callbacks touch it, to save its settings; nothing is connected",
+    (0x40006200, 0x40006204): "start of the random number generator after deep sleep; platform_random is a stand-in",
+    (0x40058000, 0x40058004): "deep sleep: two bits the ROM sets on the way out (0xE210)",
+    (0x40058F00, 0x40058F04): "calibration of the low-speed oscillator (on_mmio: done)",
+    (0x40058F08, 0x40058F28): "deep sleep: the ROM's supply settings for each power mode (0x3D40)",
     (0x40058F28, 0x40058F2C): "the ROM patch's entry sets the security block up once",
     (0x40080000, 0x40080134): "flash controller, set up by the ROM patch's entry: flash reads and writes are modelled above it",
 }
+# Blocks nothing here starts: the SDK's deep-sleep callbacks (rtl876x_io_dlps.c) save and restore them all the same.  They read 0; a
+# write of anything else raises NotModelled.
+IO_OFF = ((0x40000364, 0x40000388), (0x40008000, 0x40008150))      # enhanced timers
 SCRATCH = 0x23C000      # from here to HEAP_END: the Bluetooth stand-in's code, Emu.call's stack, the tests' own code
 
 
@@ -454,12 +502,14 @@ class Emu:
         real = {a for a, n in self.syms.items() if n in ROM_REAL}
         if self.real:
             real |= {a for a, n in self.syms.items() if any(lo <= a < hi for lo, hi in KERNEL_ROM)
+                     or n.startswith(("platform_pm_", "power_manager_", "platform_rtc_get")) or n.startswith("btaon_fast_update") or n == "btmac_pm_set_power_mode"
                      or n in ("RamVectorTableInit", "RamVectorTableUpdate", "ulSetInterruptMaskFromISR", "vClearInterruptMaskFromISR")}
         if self.upper:      # the app's gate into the stack runs (it calls the stack's dispatcher at 0x2016AC); hci_if stops
             real.add(self.sym("SystemCall_Stack"))
             self.syms.update(HCI_IF)
+        if self.real: self.syms[0x2ECF0] = "radio_restore"      # unnamed in the SDK
         self.syms.update({DELAY_US: "platform_delay_us", DELAY_MS: "platform_delay_ms", ROM_HARDFAULT: "HardFault_Handler",
-                          CALL_RET: "call_ret", BT_DONE: "bt_done", BOOT_NEXT: "boot_next"})
+                          CALL_RET: "call_ret", PM_BT: "bt_pm_check", BT_DONE: "bt_done", BOOT_NEXT: "boot_next"})
         if self.rom:
             self.syms.update({a: n for n, a in ROM_SPINS.items()})
             # ROM addresses where execution stops for a stand-in: every named entry not in ROM_REAL, and the spins
@@ -539,6 +589,9 @@ class Emu:
             self.ftl.update(enumerate(rec))
         self.skin_c, self.on_finger, self.vc30_k, self.vc30_fifo = 33.0, True, 0, bytearray(0x80)   # the R09 chip's inputs and queue
         self.hw = {}                # hardware event sources: name -> {at, interval or None, fire}
+        self.dlps, self.wakes = False, collections.Counter()    # in deep sleep; wake-ups by cause
+        self.skipped, self.on_us = {"idle": 0, "dlps": 0}, collections.Counter()    # time_account, in us
+        self.clk_on, self.clk_since = None, 0
         self.accel_drained = self.accel_k = 0
         self.still = False          # True: the fake accelerometer lies flat and motionless
         self.lie, self.turning = (0, 0, 1000), 0    # mg while still: where gravity points; turn() changes it and moves until then (ms)
@@ -559,6 +612,9 @@ class Emu:
         self.ota, self.ota_writes, self.ota_chunk = None, 0, 200     # phone-side state of a firmware update in progress
         self.gpio_int = 0           # latched GPIO interrupt bits
         self.rtc_cnt = 0            # R09 image: the last RTC counter value read
+        self.rtc_val = self.rtc_since = 0       # the RTC's counter at LOW_HZ tick rtc_since
+        self.pm_next, self.pm_line = [None, None], False    # power manager's RTC: when its comparators match (LOW_HZ ticks); its NMI
+        self.tim_ms = {}            # the periods of the running timers, as last printed
         self.tim_int = set()        # timers with an interrupt waiting (status register 0x10)
         self.bus, self.pending = {}, None    # fake I2C/SPI buses and the one with an unprinted transfer
         self.app_ram, self.seen_rom_ram = set(), set()
@@ -652,6 +708,7 @@ class Emu:
         noise = random.Random(self.resets)
         for a, b in ((APP_GLOBALS, RAM_END), (BUF_RAM, BUF_RAM + 0x4000)): self.uc.mem_write(a, noise.randbytes(b - a))
         self.wdg, self.wdg_kick = 0, self.now
+        self.clock_reset(ROM_CLOCKS)
 
     def rom_ram_init(self):
         """What the real ROM leaves in its own RAM before it starts the app."""
@@ -669,6 +726,8 @@ class Emu:
         self.w32(self.sym("platform_delay_us"), DELAY_US | 1)
         self.w32(self.sym("platform_delay_ms"), DELAY_MS | 1)
         self.preset(0x2002DC, bytes([self.uc.mem_read(0x2002DC, 1)[0] | 1]))   # OTP->stack_en; SystemInit returns at once without it
+        self.preset(0x2003C8, struct.pack("<I", LOW_HZ))
+        self.preset(0x2001EC, bytes([LOW_HZ == 32000]))
         if self.real:       # 0x2003C2 keeps the ROM default 0x28 (the ring reads the same): a HardFault spins
             self.call(0x12B2D)
             self.call(0x12B55)
@@ -693,6 +752,10 @@ class Emu:
         self.resets += 1
         self.ev(f"CHIP RESET #{self.resets}" + (f" (watchdog mode {mode})" if mode is not None else ""), "reset")
         magic = bytes(self.uc.mem_read(0x203154, 4))
+        self.clocks()
+        for n in range(5): self.hw.pop(f"rtc{n}", None)
+        self.tim_ms.clear()
+        self.dlps, self.rtc_val, self.rtc_since, self.rtc_cnt, self.pm_next, self.pm_line = False, 0, self.low(), 0, [None, None], False
         for base, size in ((0x200000, APP_GLOBALS - 0x200000), (RAM_END, 0x240000 - RAM_END), (BUF_RAM, 0x10000),
                            (0x40000000, 0x100000), (0xE0000000, 0x100000)):
             self.uc.mem_write(base, bytes(size))
@@ -775,6 +838,10 @@ class Emu:
                 return ptr("app_pre_main")
             def services():     # ROM 0x550C
                 self.call(self.sym("os_timer_init"))
+                self.call(0xD244)           # the power manager: its RTC, the wake-up path, the platform's unit (0x30 bytes)
+                self.call(0xE328)
+                self.uc.mem_write(BT_UNIT, struct.pack("<6IHBBIB3xi2I", PM_BT | 1, 0, 0, 0, 0, 0, 0, 0, 0, 0x202, 0, -1, 0, 0))
+                self.call(0xD06C, BT_UNIT)  # and the lower stack's (0x3EC20), here a stand-in
                 if self.ftl_rom: self.ftl_start()
                 self.bt_task()
                 for heap, size in enumerate(LOWER_HEAP):    # block header (8) included
@@ -899,6 +966,8 @@ class Emu:
 
     # The ROM's WDG_* on the register, operation by operation (0x12958..0x129FA).  A kick by any route goes through wdg_write.
     def wdg_clock(self):
+        self.clocks()
+        self.clk_on = None
         for reg, bits in ((0x40000230, 0x40), (0x40000360, 0x100), (0x40000210, 0x10000)): self.w32(reg, self.r32(reg) | bits)
     def wdg_config(self, div, limit, mode):
         self.wdg_write(self.wdg & 0x81FF0000 | (div & 0xFFFF or 1) | (limit & 0xF) << 25 | (mode & 3) << 29)
@@ -918,14 +987,12 @@ class Emu:
 
     def aon_wdg_reg(self, name, off, w, value):
         """The always-on watchdog (rtl876x.h AON_WDG_TypeDef): +0 control (1:0 = 10b off, 3 reset level, 25:8 the period in counts),
-        +4 write 1 reloads, +8 write 1 opens +0 for writing.  It counts in deep sleep, which here is time as any other; with
-        bit 2 clear it would not, and bit 4 (reload on leaving deep sleep) has nothing to do."""
+        +4 write 1 reloads, +8 write 1 opens +0 for writing.  Bit 2: it counts in deep sleep too; bit 4: leaving deep sleep reloads it."""
         if off > 8: raise NotModelled(f"AON watchdog register +{off:#x}")
         if not w: return self.aon_wdg if off == 0 else None
         if off == 4 and value & 1: self.aon_kick = self.now
         if off == 0:
             if not self.r32(0x40000198) & 1: self.ev("AON watchdog: write without write enable, ignored")
-            elif value & 3 != 2 and not value & 4: raise NotModelled("the AON watchdog stopped in deep sleep (CNT_CTL = 0)")
             else: self.aon_wdg, self.aon_kick = value, self.now
 
     def wdg_due(self):
@@ -933,7 +1000,8 @@ class Emu:
         div, limit = self.wdg & 0xFFFF, min(self.wdg >> 25 & 0xF, 11)
         on = self.wdg >> 16 & 0xFF == WDG_ON and not self.wdg >> 31
         due = self.wdg_kick - (-(div + 1) * ((2 << limit) - 1) * 1000 // WDG_HZ) if on else FOREVER
-        return due, self.aon_kick - (-(self.aon_wdg >> 8 & 0x3FFFF) * 1000 // AON_WDG_HZ) if self.aon_wdg & 3 != 2 else FOREVER
+        aon = self.aon_wdg & 3 != 2 and (self.aon_wdg & 4 or not self.dlps)
+        return due, self.aon_kick - (-(self.aon_wdg >> 8 & 0x3FFFF) * 1000 // AON_WDG_HZ) if aon else FOREVER
 
     def wdg_fire(self):
         """The watchdog that is due latches where the CPU is, then does what its mode says."""
@@ -971,33 +1039,40 @@ class Emu:
         base, name = self.periph[i]
         w = access == UC_MEM_WRITE
         if 0x400001F0 <= addr <= 0x400001F8:            # RTC registers are written through this data/address/strobe port
-            if addr == 0x400001F8:
-                reg, data = self.r32(0x400001F4), self.r32(0x400001F0)
-                self.w32(0x40000100 + reg, data)
-                self.ev(f"RTC {RTC_REGS.get(reg, hex(reg))} = {data:#x}")
-                # shortcut: R09 image only.  The RY02 tests, sweep.py and cmdmap.py raise this interrupt by hand on a fixed
-                # 60 s grid (cmdmap.minute_tick, hw["rtc"]); model it for both images when those are moved over.
-                if self.rt09:
-                    if reg == 0x04: self.w32(0x40000108, self.r32(0x40000108) & ~data)      # INT_CLR
-                    self.rtc_arm()
+            if addr == 0x400001F8: self.rtc_write(self.r32(0x400001F4), self.r32(0x400001F0))
             return
-        if addr == 0x40000130:                          # RTC counter, 32768 Hz divided by the prescaler
-            cnt = self.now * 32768 // 1000 // (self.r32(0x4000010C) + 1)
+        if 0x40000140 <= addr < 0x40000164:
+            if addr == 0x40000158: self.w32(addr, self.low())
+            elif w: raise NotModelled(f"write to register {addr:#x} past the RTC port")
+            return
+        if addr == 0x40000130:                          # RTC counter
+            cnt = self.rtc_count()
             # R09 image: its clock (0x8279EE) takes "counter == the value the minute handler latched" as a wrapped
-            # counter (+131071 s), and here no time passes while code runs.  shortcut: every read is one count (30 us)
-            # after the last, R09 image only; count executed instructions when the RY02 runs move to rtc_arm.
-            if self.rt09: cnt = self.rtc_cnt = max(cnt, self.rtc_cnt + 1)
-            uc.mem_write(addr, struct.pack("<I", cnt & 0xFFFFFFFF))
+            # counter (+131071 s), and in the modelled kernel no time passes while code runs.  shortcut: every read is one count
+            # (31 us) after the last there, R09 image only; count executed instructions when the RY02 runs move to rtc_arm.
+            if self.rt09 and not self.real: cnt = self.rtc_cnt = max(cnt, self.rtc_cnt + 1)
+            self.w32(addr, cnt)
             return
+        if addr == 0x40006030:                          # vendor block: a free-running 40 MHz counter (the ROM's tick restore 0xDE5C)
+            self.w32(addr, self.us() * 40)
+            return
+        if addr == 0x40058F00 and not w:    # calibration of the low-speed RC oscillator, register 21:16: number 0x11 bits 13:12 = done.
+            v = self.r32(addr)              # The power manager asks it (0xC1CA, its "32k check") before every deep sleep
+            self.w32(addr, v & 0xFFFF0000 | (0x1000 if v >> 16 & 0x3F == 0x11 else 0))
+        if name[:3] == "TIM": self.gate("TIM")
+        elif name in GATES: self.gate(name)
+        elif w and 0x40000200 <= addr < 0x40000364:
+            self.clocks()
+            self.clk_on = None
         self.stats[("W " if w else "R ") + name] += 1
         if w and self.pending and self.pending != name: self.flush()    # e.g. chip-select released
         model = {"I2C0": self.i2c, "I2C1": self.i2c, "SPI0": self.spi, "SPI1": self.spi, "ADC": self.adc,
-                 "GPIO": self.gpio, "WDG": self.wdg_reg, "AON_WDG": self.aon_wdg_reg}.get(name, self.hwtimer if name in TIMER_VEC else None)
+                 "GPIO": self.gpio, "WDG": self.wdg_reg, "AON_WDG": self.aon_wdg_reg}.get(name, self.hwtimer if name[:3] == "TIM" else None)
         if model:
             v = model(name, addr - base, w, value & 0xFFFFFFFF)
             if not w and v is not None: uc.mem_write(addr, v.to_bytes(4, "little")[:size])
             if not w or v is not None: return           # status polls and data bytes are shown as transfers
-        elif not any(lo <= addr < hi for lo, hi in IO_MEMORY):
+        elif not any(lo <= addr < hi for lo, hi in IO_MEMORY) and (w and value or not any(lo <= addr < hi for lo, hi in IO_OFF)):
             raise NotModelled(f"{'write to' if w else 'read of'} register {addr:#x} ({name}+{addr - base:#x}): no model of this block "
                               f"(ringemu.IO_MEMORY), pc={self.r(UC_ARM_REG_PC):#x} lr={self.r(UC_ARM_REG_LR):#x}")
         if not self.quiet_mem:
@@ -1009,17 +1084,203 @@ class Emu:
         raise NotModelled(f"{'write to' if access == UC_MEM_WRITE else 'read of'} {addr:#x}: no RAM there on the chip "
                           f"(it ends at {RAM_END:#x} and {BUF_RAM + 0x4000:#x}), pc={self.r(UC_ARM_REG_PC):#x} lr={self.r(UC_ARM_REG_LR):#x}")
 
+    # ---- the two RTCs (always on), clock gates, deep sleep
+    def low(self): return self.cyc * LOW_HZ // CPU_HZ if self.real else self.now * LOW_HZ // 1000      # ticks of the low-speed clock
+
+    def rtc_count(self):
+        cr = self.r32(0x40000100)
+        return 0 if cr & 2 else self.rtc_val + (cr & 1) * ((self.low() - self.rtc_since) // (self.r32(0x4000010C) + 1)) & FOREVER
+
+    def rtc_write(self, reg, data):
+        """A write through the RTC port: the app's RTC (0x40000100, the SDK's rtl876x_rtc.c) or the power manager's (+0x40..0x60)."""
+        if reg >= 0x40: return self.pm_write(reg, data)
+        self.ev(f"RTC {RTC_REGS.get(reg, hex(reg))} = {data:#x}")
+        if reg in (0x00, 0x0C):         # start, stop, counter reset (bit 1), prescale counter reset (bit 2), another divider
+            if reg == 0 and data & 0xFD00: raise NotModelled(f"RTC CR0 = {data:#x}: the tick, prescale and COMPnGT events have no model")
+            cr, part = self.r32(0x40000100), (self.low() - self.rtc_since) % (self.r32(0x4000010C) + 1)
+            self.rtc_val = 0 if reg == 0 and data & 2 else self.rtc_count()
+            self.rtc_since = self.low() - (part if cr & 1 and not (reg == 0 and data & 4) else 0)
+            if reg == 0 and data & 2: self.rtc_cnt = 0
+        self.w32(0x40000100 + reg, data)
+        if reg == 0x04: self.w32(0x40000108, self.r32(0x40000108) & ~data)      # INT_CLR
+        self.rtc_arm()
+
     def rtc_arm(self):
-        """RTC comparator 0 (CR0 bit 0 = run, bit 16 = its interrupt; status bit 8; RTC_IRQn 13 = vector slot 29): the
-        interrupt when the counter read at 0x40000130 reaches COMP0.  The R09 image's clock tick: it sets COMP0 to the
-        next full minute, and nothing periodic (heart rate, the half-hour temperature) runs without it."""
-        self.hw.pop("comp0", None)
-        div = self.r32(0x4000010C) + 1
-        if self.r32(0x40000100) & 0x10001 != 0x10001 or self.r32(0x40000108) & 0x100: return
-        cnt = self.now * 32768 // 1000 // div
-        target = cnt + (self.r32(0x40000110) - cnt & 0xFFFFFFFF)
-        fire = lambda: (self.w32(0x40000108, self.r32(0x40000108) | 0x100), self.irq("RTC", 29))
-        self.hw["comp0"] = {"at": -(-target * div * 1000 // 32768), "interval": None, "fire": fire}
+        """The RTC's next events, each when the counter comes to equal the value (one already passed waits for the counter's wrap):
+        comparators 0..3 (interrupt CR0 16 + n, wake-up 20 + n; status 8 + n, 12 + n) and the overflow (9; status 1).  RTC_IRQn 13 =
+        vector slot 29.  The R09 image's clock tick: it sets COMP0 to the next full minute, and nothing periodic runs without it.
+        shortcut: R09 image only.  The RY02 tests, sweep.py and cmdmap.py raise this interrupt by hand on a fixed 60 s grid
+        (cmdmap.minute_tick, hw["rtc"]); model it for both images when those are moved over."""
+        cr, div, low = self.r32(0x40000100), self.r32(0x4000010C) + 1, self.low()
+        for i in range(5):
+            self.hw.pop(f"rtc{i}", None)
+            if not self.rt09 or cr & 3 != 1 or not cr & (0x200 if i == 4 else 0x110000 << i): continue
+            goal = 0 if i == 4 else self.r32(0x40000110 + 4 * i)
+            at = low - (low - self.rtc_since) % div + ((goal - self.rtc_count() - 1 & FOREVER) + 1) * div
+            self.hw[f"rtc{i}"] = {"at": -(-at * 1000 // LOW_HZ), "interval": None, "fire": lambda i=i: self.rtc_fire(i)}
+
+    def rtc_fire(self, i):
+        cr = self.r32(0x40000100)
+        self.w32(0x40000108, self.r32(0x40000108) | (2 if i == 4 else (cr >> 16 & 1 << i) << 8 | (cr >> 20 & 1 << i) << 12))
+        self.rtc_arm()
+        self.rtc_irq()
+
+    def rtc_irq(self):
+        if not self.dlps and self.r32(0x40000108) & 0xF02: self.irq("RTC", 29)
+
+    def pm_write(self, reg, data):
+        """The power manager's RTC (ROM 0xE738..0xE870): +0x40 bit 0 runs, 15:14 comparator interrupts, 17:16 comparator wake-ups, 29 wakes
+        the chip, 30 interrupts (the NMI, ROM 0xD6D6); +0x44, +0x48 comparators; +0x54 bits 31:30 the same events by software; +0x5C
+        clears +0x60, status 3:2 and wake-up status 5:4.  The counter at +0x58 always runs."""
+        if reg not in (0x40, 0x44, 0x48, 0x54, 0x5C): raise NotModelled(f"power manager's RTC, register +{reg:#x}")
+        self.pm_due()
+        self.w32(0x40000100 + reg, data)
+        if reg == 0x5C: self.w32(0x40000160, self.r32(0x40000160) & ~data)
+        cr, low = self.r32(0x40000140), self.low()
+        self.pm_next = [low + (self.r32(0x40000144 + 4 * i) - low - 1 & FOREVER) + 1 if cr & 1 and cr & 0x14000 << i else None for i in (0, 1)]
+        self.pm_check()
+
+    def pm_due(self):
+        for i, at in enumerate(self.pm_next):
+            if at is not None and self.low() >= at:
+                self.w32(0x40000160, self.r32(0x40000160) | (self.r32(0x40000140) >> 14 & 1 << i) << 2 | (self.r32(0x40000140) >> 16 & 1 << i) << 4)
+                self.pm_next[i] = at + (1 << 32)
+                self.pm_check()
+
+    def pm_check(self):
+        cr = self.r32(0x40000140)
+        line = not self.dlps and cr >> 30 & 1 and (self.r32(0x40000160) >> 2 | self.r32(0x40000154) >> 30) & cr >> 14 & 3
+        if line and not self.pm_line: self.pend(2)
+        self.pm_line = bool(line)
+
+    def clock_reset(self, more=0):
+        """The clock block as after a reset."""
+        for reg, v in CLOCKS.items(): self.w32(0x40000000 + reg, v)
+        self.w32(0x40000230, CLOCKS[0x230] | more)
+        self.clk_on = None
+
+    def clocks(self):
+        """The blocks whose clocks are on (GATES); adds up the time they were.  Called before anything changes the clock registers."""
+        if self.clk_on is None:
+            regs = struct.unpack("<89I", self.uc.mem_read(0x40000200, 356))
+            self.clk_on = {n for n, need in GATES.items() if all(regs[r - 0x200 >> 2] & b for r, b in need)}
+        us = self.us()
+        for n in self.clk_on: self.on_us[n] += us - self.clk_since
+        self.clk_since = us
+        return self.clk_on
+
+    def gate(self, name):
+        """A block works only with its clock on.  The chip then ignores writes and reads something; here the run stops."""
+        if self.clk_on is None: self.clocks()
+        if name not in self.clk_on:
+            raise NotModelled(f"{name} is used but its clock is not on (RCC_PeriphClockCmd; WDG_ClockEnable for the watchdog; lost in deep sleep), "
+                              f"pc={self.r(UC_ARM_REG_PC):#x} lr={self.r(UC_ARM_REG_LR):#x}")
+
+    def time_account(self):
+        """Virtual time so far in microseconds: active (the CPU runs, busy waits included), idle (waiting for an interrupt), dlps (deep
+        sleep), which add up to the elapsed time; wakes: ends of deep sleep by cause; on: per block, the time its clock was on.
+        The modelled kernel has no deep sleep and its code takes no time: there active is only the busy waits."""
+        self.clocks()
+        return {"active": self.us() - sum(self.skipped.values()), **self.skipped, "wakes": dict(self.wakes), "on": dict(self.on_us)}
+
+    def dlps_enter(self):
+        """The wfi at the end of the power manager's way into deep sleep: what is not always on loses its state (DLPS_LOST; the block
+        registers then read 0, the clock block its reset values), the CPU too.  The watchdog stops with its block."""
+        if not self.aon.get(0, 0) & 2: raise NotModelled("PLATFORM_POWERDOWN: power off without the deep-sleep bit")
+        self.flush()
+        up, was = self.account() - self.woke if self.woke else None, self.nap_last
+        if up and was and all(abs(up[k] - was[k]) < 100 for k in ("_up", "_idle")): self.nap_us, self.nap_until = up, self.now + 600_000
+        elif up or self.nap_us and self.now > self.nap_until: self.nap_us = None        # a wake-up for something else does not make them unequal
+        self.nap_last, self.woke = up, None
+        for base, n in DLPS_LOST: self.uc.mem_write(base, bytes(n))
+        self.clock_reset()
+        self.wdg = self.gpio_int = 0
+        self.tim_int.clear()
+        for name in TIMER_VEC: self.hw.pop(name, None)
+        for st in self.bus.values():
+            st["tar"] = 0
+            st["rx"].clear()
+        self.cpu_reset()
+        self.dlps, self.dlps_at, self.pm_line, self.wake_pads, self.pads_hit = True, self.now, False, {}, set()
+        for pad, reg in enumerate(PAD_REG):
+            v = self.aon.get(reg, 0)
+            if not v & PAD_WAKE_EN or not PAD_WAKE[pad]: continue
+            if v & PAD_DEBOUNCE: raise NotModelled(f"pad {pad:#x} wakes with debounce")
+            if v & PAD_PINMUX: raise NotModelled(f"pad {pad:#x} is to wake the chip in pinmux mode, and the pin functions are lost in deep sleep (the SDK's samples use PAD_SW_MODE)")
+            if pad_gpio(pad) not in (ACCEL_PIN, VC30_PIN) and (not v & PAD_PULL or pad_gpio(pad) == CHARGER_PIN and v & PAD_PULL_DOWN):
+                raise NotModelled(f"pad {pad:#x} is to wake the chip and floats: no chip drives it high and it has no pull-up")
+            self.wake_pads[pad_gpio(pad)] = pad, not v & PAD_WAKE_LOW
+        if not self.quiet_mem: self.ev("deep sleep")
+
+    def wake_cause(self):
+        """What ends deep sleep now, as bits 4:0 of AON register 0x1C (platform_pm_get_wakeup_reason 0xD7B8), 0: nothing."""
+        pm, cr = self.r32(0x40000140), self.r32(0x40000100)
+        for gpio, (pad, high) in self.wake_pads.items():
+            if gpio == ACCEL_PIN and self.lis and self.lis.int1 == high: self.pads_hit.add(pad)
+        return (pm >> 29 & 1 and self.r32(0x40000160) >> 4 & pm >> 16 & 3 and 1) | (cr >> 29 & 1 and self.r32(0x40000108) & 0xF000 and 2) \
+            | bool(self.bt_out) << 2 | bool(self.pads_hit) << 3
+
+    def dlps_exit(self, why):
+        """The chip comes up through the reset vector; the ROM sees the DLPS bit and restores (0xD22C)."""
+        self.dlps = False
+        planned = self.r32(0x200788) >> 16 == 3     # the power manager's note of what limited the sleep: 3 the radio's next event, 2 an RTOS timer or delay
+        for name, hit in (("timer", why & 1 and not planned), ("radio", why & 1 and planned or why & 4), ("rtc", why & 2), ("pad", why & 8)):
+            if hit: self.wakes[name] += 1
+        self.woke = self.account() if why == 1 and planned and not self.r32(0x40000108) & 0xF02 else None       # radio_nap: no RTC interrupt waited for it
+        self.aon[0x1C] = self.aon.get(0x1C, 0) & ~0x1F | why
+        self.w32(0x4000001C, self.r32(0x4000001C) & ~1)
+        for pad in self.pads_hit:
+            reg, bit = PAD_WAKE[pad]
+            self.aon[reg] = self.aon.get(reg, 0) | 1 << bit
+        if self.pads_hit: self.pend(16)         # System_IRQn 0
+        if self.aon_wdg & 0x10: self.aon_kick = self.now                        # reload on leaving deep sleep
+        elif not self.aon_wdg & 4: self.aon_kick += self.now - self.dlps_at     # it stood still
+        self.pm_check()
+        self.rtc_irq()
+        self.uc.reg_write(UC_ARM_REG_PC, RESET_ENTRY)
+
+    def account(self):
+        self.clocks()
+        return collections.Counter(self.on_us) + collections.Counter({"_idle": self.skipped["idle"], "_up": self.us() - self.skipped["dlps"]})
+
+    def radio_nap(self):
+        """A wake-up for a radio event with nothing to say does the same work every time (the power manager's and the callbacks', 3 ms).
+        Once two in a row took the same time, the next ones are only counted, with that time and their ticks, and the chip sleeps on; two
+        are run again after 10 minutes and a wake-up for anything else.
+        shortcut: what a firmware's own callbacks do at each is not repeated, and the ROM's rounding (a clock or two per wake-up, 0.1 % of the
+        tick count) is left out; Emu.naps = False runs them all, ten times slower."""
+        due = [self.hw[n] for n in ("adv", "conn") if n in self.hw]
+        if not self.nap_us or self.r32(0x200788) >> 16 != 3 or not due or self.exc_pend or self.r32(0x40000108) & 0xF02: return False
+        if "conn_event" in vars(self): return False         # a test does something at the connection events: the chip is up for them
+        event = min(due, key=lambda h: h["at"])
+        if not self.now <= event["at"] < self.now + 10: return False
+        on = (min([event["at"] + event["interval"]] + [h["at"] for h in due if h is not event]) - event["at"]) * LOW_HZ // 1000
+        tick, slept, count = LOW_HZ // 100, self.r32(0x2007A0), self.r32(TICK_COUNT)
+        n = (self.low() - slept & FOREVER) // tick
+        if self.r32(0x2003C8) != LOW_HZ or self.r32(NEXT_UNBLOCK) < count + n + on // tick + 5: return False     # an RTOS timer or delay ends first
+        # the ticks so far are counted and the start of the sleep moves by as many: the power manager adds the rest when it wakes
+        for a, v in ((TICK_COUNT, count + n), (0x2007A0, slept + n * tick), (0x2007AC, self.r32(0x2007AC) + n * 10000 - self.nap_us["_up"]), (0x200794, self.r32(0x200794) + 1)):
+            self.w32(a, v)
+        self.w32(0x40000160, self.r32(0x40000160) & ~0x3C)
+        for i in (0, 1):
+            self.w32(0x40000144 + 4 * i, self.r32(0x40000144 + 4 * i) + on)
+            self.pm_next[i] = self.low() + (self.r32(0x40000144 + 4 * i) - self.low() & FOREVER)
+        self.w32(BT_UNIT + 0x24, self.r32(BT_UNIT + 0x24) + on)
+        self.wakes["radio"] += 1
+        if self.aon_wdg & 0x10: self.aon_kick = self.now        # as dlps_exit; without bit 2 it counted while the chip was up
+        elif not self.aon_wdg & 4: self.aon_kick -= self.nap_us["_up"] // 1000
+        self.skipped["idle"] += self.nap_us["_idle"]
+        self.skipped["dlps"] -= self.nap_us["_up"]
+        self.on_us.update({k: v for k, v in self.nap_us.items() if k[0] != "_"})
+        return True
+
+    def rom_bt_pm_check(self):
+        """The Bluetooth unit's check(&now, &longest, &sleep), in the place of btmac_pm_check_rom 0x3E4A8 and the patch's 0x204A28, which need the
+        link layer: yes if the mode set by btmac_pm_set_power_mode is deep sleep (0), until the next radio event that is known."""
+        if self.uc.mem_read(0x2010D4, 1)[0] or self.bt_out: return 0
+        radio = [self.hw[n]["at"] for n in ("adv", "conn") if n in self.hw]
+        if radio: self.w32(self.arg(2), max(0, min(radio) * LOW_HZ // 1000 - self.low()))
+        return 1
 
     def on_rom_ram(self, uc, access, addr, size, value, _):
         if access == UC_MEM_WRITE: self.app_ram.update(range(addr, addr + size))
@@ -1138,8 +1399,11 @@ class Emu:
     def accel_constant(self, t): return len(self.recording) == 1 if self.recording else self.still and t >= self.turning * 1000
 
     def accel_line(self, level):
-        """The accelerometer's INT1 on its GPIO: the level shows in the input register, an edge the pin is set to latches."""
+        """The accelerometer's INT1 on its GPIO: the level shows in the input register, an edge the pin is set to latches.  With no
+        pad on the pin the block sees low, and an edge when a pad of high level is connected (aon_write).  That is an assumption with
+        a reason: stock's wake handler (0x831B04) only clears the pad's status, the motion comes by this interrupt."""
         bit = 1 << ACCEL_PIN
+        if self.dlps or not self.pad_of(ACCEL_PIN): return      # in deep sleep the pad's wake-up looks at the level (wake_cause)
         inten, mask, edge, high, both = (self.r32(0x40001000 + off) & bit for off in (0x30, 0x34, 0x38, 0x3C, 0x68))
         if inten and not edge: raise NotModelled(f"GPIO {ACCEL_PIN} with a level interrupt: only edges are modelled")
         if not inten or not both and level != bool(high): return
@@ -1223,13 +1487,13 @@ class Emu:
     def vc30_frame(self, regs):
         """One frame into the queue: 5 light samples (25 Hz, a pulse at PULSE_BPM), two extra channels, proximity.  Then
         the registers the driver reads on the interrupt: status 04, queue write index, the two oscillator counters
-        (20 kHz, which the driver measures against an RTC it takes as 32000 Hz: 20428.8 counts a second here) and the
+        (20 kHz, which the driver measures against an RTC it takes as 32000 Hz and wants at 19901..19999) and the
         17-byte result block: proximity byte at 6, the NTC's resistance over 10 kOhm (B = 3380) at 13..16."""
         k, prox = self.vc30_k, VC30_PROX[self.on_finger]
         light = [int(20000 + 600 * math.sin(2 * math.pi * PULSE_BPM / 60 * (5 * k + i) / 25)) for i in range(5)]
         self.vc30_fifo[k % 8 * 16:k % 8 * 16 + 16] = struct.pack(">8H", *light, 1000, 1000, prox)
         self.vc30_k = k + 1
-        osc = int(self.now * 20.4288) & 0xFFFF
+        osc = int(self.now * 19.95 * LOW_HZ / 32000) & 0xFFFF
         ntc = round(10000 * math.exp(3380 * (1 / (self.skin_c + 273.2) - 1 / 298.15)))     # + 0.05: the firmware cuts to a tenth
         regs.update(enumerate(struct.pack(">BxB2H6xB6x2H", 4, (k + 1) % 8 * 16, osc, osc, prox >> 8, ntc, 10000), 2))
         self.raise_pin(VC30_PIN)
@@ -1272,7 +1536,25 @@ class Emu:
         if handler: self.spawn("irq:" + name, handler, stack=0x1000)
         else: self.ev(f"IRQ {name}: no handler in vector slot {slot}")
 
+    def pad_of(self, pin):
+        """The AON register of the pad that leads to the GPIO: powered, in pinmux mode, function GPIO; None: no pad does.  The open-drain
+        charger line also needs its pull-up.  Not looked at in the modelled kernel: stock's optical pad (0x21) is in software mode until
+        the first deep sleep's exit callback changes it."""
+        if not self.real: return True
+        for pad, reg in enumerate(PAD_REG):
+            v = self.aon.get(reg, 0)
+            if pad_gpio(pad) == pin and self.uc.mem_read(0x40000280 + pad, 1)[0] == DWGPIO and v & PAD_PINMUX and v & PAD_POWER:
+                if pin == CHARGER_PIN and v & (PAD_PULL | PAD_PULL_DOWN) != PAD_PULL: raise NotModelled(f"GPIO {pin} floats: an open-drain line and no pull-up on its pad")
+                return reg
+
     def raise_pin(self, pin):
+        """A pulse on a pin's line, away from its level at rest."""
+        if self.dlps:
+            pad, high = self.wake_pads.get(pin, (0, None))
+            if high == (pin != CHARGER_PIN): self.pads_hit.add(pad)
+            return self.ev(f"GPIO pin {pin}: pulse in deep sleep, " + ("wakes the chip" if pad in self.pads_hit else "lost: its pad does not wake"), "irq", pin=pin)
+        if self.r32(0x40001030) >> pin & 1 and not self.pad_of(pin):
+            return self.ev(f"GPIO pin {pin}: pulse lost, no pad leads to the pin", "irq", pin=pin)
         self.ev(f"GPIO pin {pin} interrupt raised", "irq", pin=pin)
         self.gpio_int |= 1 << pin
         self.irq(f"GPIO{pin}", GPIO_GROUP_VEC[pin % 4])
@@ -1284,19 +1566,27 @@ class Emu:
             return None
         if off == 0x40: return self.gpio_int & self.r32(0x40001030) & ~self.r32(0x40001034)
         if off == 0x44: return self.gpio_int
+        if off == 0x50:
+            for pin in (CHARGER_PIN, ACCEL_PIN, VC30_PIN):
+                if self.rt09 and self.r32(0x40001030) >> pin & 1 and not self.pad_of(pin):
+                    raise NotModelled(f"GPIO {pin} is read with its interrupt on, but no pad leads to it (Pad_Config: PAD_PINMUX_MODE, PAD_IS_PWRON; Pinmux_Config: DWGPIO)")
         if off == 0x50 and self.lis: return self.r32(0x40001050) & ~(1 << ACCEL_PIN) | self.lis.int1 << ACCEL_PIN     # pin levels
         return None
 
     def hwtimer(self, name, off, w, value):
         if off == 0x10 and not w: return int(name in self.tim_int)     # interrupt status (the TIM4/5 dispatcher reads it)
         if off == 0x0C: self.tim_int.discard(name)                      # end of interrupt
+        if w and off == 0x08 and value & 1 and name not in TIMER_VEC: raise NotModelled(f"{name} started: only {', '.join(TIMER_VEC)} are modelled")
         if w and off == 0x08:                           # control: bit0 enable, bit2 interrupt masked
             load = self.r32(next(b for b, n in self.periph if n == name))
             if value & 1 and not value & 4:
                 ms = max(1, (load + 1) * 1000 // CPU_HZ)
                 self.hw[name] = {"at": self.now + ms, "interval": ms, "fire": lambda: self.irq(name, TIMER_VEC[name])}
-                self.ev(f"{name} periodic interrupt every {ms}ms")
-            else: self.hw.pop(name, None)
+                if self.tim_ms.get(name) != ms: self.ev(f"{name} periodic interrupt every {ms}ms")      # not at every restore after deep sleep
+                self.tim_ms[name] = ms
+            else:
+                self.hw.pop(name, None)
+                self.tim_ms.pop(name, None)
         return None
 
     # ---- run loop
@@ -1352,10 +1642,18 @@ class Emu:
     # stacking, no EXC_RETURN, no NVIC, no SysTick.  This layer does what the core and the NVIC do, at translation-block
     # boundaries (cps, msr and isb end a block, so a pend or an unmask takes effect right after them).
     def exc_reset(self):
-        self.exc_pend, self.exc_active, self.nv_en, self.exc_live = set(), [], 0, False
-        self.st_next, self.st_flag = None, False        # SysTick: cycle of its next wrap while it runs; COUNTFLAG
         self.bt_out, self.bt_exit = collections.deque(), collections.deque()
-        self.sysreset, self.stop_cyc, self.idle_tcb, self.idle_passes = False, 0, None, 0
+        self.sysreset, self.stop_cyc, self.idle_tcb = False, 0, None
+        # radio_nap: account() at this wake-up for the radio; what the last one took; what the last two took, and when to look again
+        self.woke = self.nap_last = self.nap_us = None
+        self.nap_until = 0
+        self.cpu_reset()
+
+    def cpu_reset(self):
+        self.exc_pend, self.exc_active, self.nv_en, self.exc_live = set(), [], 0, False
+        self.st_next, self.st_flag, self.idle_passes = None, False, 0       # SysTick: cycle of its next wrap while it runs; COUNTFLAG
+        self.no_sleep = False       # the last idle pass did not end in deep sleep
+        self.st_left = 0            # its count while it is stopped; writing it clears it
         for reg, v in ((UC_ARM_REG_XPSR, 1 << 24), (UC_ARM_REG_CONTROL, 0), (UC_ARM_REG_PRIMASK, 0), (UC_ARM_REG_MSP, 0x203800)):
             self.uc.reg_write(reg, v)
 
@@ -1382,6 +1680,7 @@ class Emu:
     def exc_enter(self, n):
         """Entry: r0-r3, r12, lr, pc, xPSR onto the active stack (8-byte aligned; xPSR bit 9 = one padding word), handler
         mode on MSP, lr = EXC_RETURN, pc = the vector at VTOR + 4n."""
+        if n != 15: self.no_sleep = False
         handler, ctrl, sp = bool(self.exc_active), self.r(UC_ARM_REG_CONTROL), self.r(UC_ARM_REG_SP)
         frame = (sp - 32) & ~7
         regs = [self.r(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_LR, UC_ARM_REG_PC)]
@@ -1432,13 +1731,17 @@ class Emu:
         scale = 1 if csr & 4 else CPU_HZ // self.r32(0x2003C8)      # CLKSOURCE clear: the reference clock the ROM set LOAD from (32 kHz)
         period = (self.r32(SCS + 0x14) + 1) * scale
         if access == UC_MEM_WRITE:
-            if off == 0x010: self.st_next = (self.st_next or self.cyc + period) if value & 1 else None
-            elif off == 0x018 and self.st_next is not None: self.st_next = self.cyc + period
+            if off == 0x010 and value & 1: self.st_next = self.st_next or self.cyc + (self.st_left * scale or period)
+            elif off == 0x010 and self.st_next is not None: self.st_left, self.st_next = (self.st_next - self.cyc) % period // scale, None
+            elif off == 0x018:
+                self.st_left = 0
+                if self.st_next is not None: self.st_next = self.cyc + period
             elif off == 0x100: self.nv_en |= value
             elif off == 0x180: self.nv_en &= ~value
             elif off in (0x200, 0x280):
                 for i in range(32):
                     if value >> i & 1: self.pend(16 + i, off == 0x200)
+                if value & 1 and any(self.aon.get(r, 0) & b for r, b in AON_W1C.items()): self.pend(16)     # System_IRQn: a level, up until the pads' wake-up status is cleared
             elif off == 0xD04:
                 for bit, n, on in ((31, 2, 1), (28, 14, 1), (27, 14, 0), (26, 15, 1), (25, 15, 0)):
                     if value >> bit & 1: self.pend(n, on)
@@ -1446,7 +1749,7 @@ class Emu:
             self.pend(None)
             return
         if off == 0x010: v, self.st_flag = self.r32(addr) & 7 | self.st_flag << 16, False
-        elif off == 0x018: v = (self.st_next - self.cyc) % period // scale if self.st_next is not None else 0
+        elif off == 0x018: v = (self.st_next - self.cyc) % period // scale if self.st_next is not None else self.st_left
         elif off in (0x100, 0x180): v = self.nv_en
         elif off in (0x200, 0x280): v = sum(1 << n - 16 for n in self.exc_pend if n >= 16)
         elif off == 0xD04: v = (self.exc_active[-1] if self.exc_active else 0) | (14 in self.exc_pend) << 28 | (15 in self.exc_pend) << 26
@@ -1470,13 +1773,21 @@ class Emu:
                 if h["at"] <= self.now:
                     if h["interval"]: h["at"] = self.now + h["interval"]
                     else: del self.hw[name]
+                    self.no_sleep = False
                     h["fire"]()
+            self.pm_due()
             wdg_at = min(self.wdg_due())
             if self.now >= wdg_at:
                 self.wdg_fire()
                 continue
             if self.now > limit_ms: return
-            if not self.hung:
+            if self.dlps:
+                why = self.wake_cause()
+                if why == 1 and self.naps and self.radio_nap(): continue
+                if why:
+                    self.dlps_exit(why)
+                    continue
+            if not self.hung and not self.dlps:
                 n = self.exc_ready()
                 if n is not None:
                     self.exc_enter(n)
@@ -1484,13 +1795,20 @@ class Emu:
                 if self.bt_out and self.r32(BT_STUB + 0x40) and not self.exc_active and not self.r(UC_ARM_REG_PRIMASK):
                     self.bt_deliver()
                     continue
-            nxt = min([(limit_ms + 1) * CPU_HZ // 1000, wdg_at * CPU_HZ // 1000] + [-(-h["at"] * CPU_HZ // 1000) for h in self.hw.values()])
+            nxt = min([(limit_ms + 1) * CPU_HZ // 1000, wdg_at * CPU_HZ // 1000] + [-(-h["at"] * CPU_HZ // 1000) for h in self.hw.values()]
+                      + [-(-at * CPU_HZ // LOW_HZ) for at in self.pm_next if at is not None])
+            if self.dlps:
+                self.skipped["dlps"] += self.skip_to(nxt)
+                continue
             if not self.is_idle(): self.idle_passes = 0
             idle = self.idle_passes > 1
-            if idle and self.tickless and self.st_next is not None: self.skip_ticks(nxt)
+            if idle and self.tickless and self.st_next is not None:
+                if self.no_sleep: self.skip_ticks(nxt)
+                self.no_sleep = True        # deep sleep refused: the idle task asks again at the next tick, and from the second no on nothing changes by itself
             nxt = min(nxt, self.st_next or nxt)
             if self.hung or idle:       # nothing runs until the next event: skip there
-                self.cyc, self.idle_passes = max(self.cyc, nxt), 0
+                us, self.idle_passes = self.skip_to(nxt), 0
+                if not self.hung: self.skipped["idle"] += us
                 continue
             self.stop_cyc = nxt
             self.romcall = False
@@ -1504,7 +1822,15 @@ class Emu:
             pc = self.r(UC_ARM_REG_PC)
             if pc >= EXC_PAGE: self.exc_return(pc | 1)
             elif self.romcall: self.dispatch(pc)
+            elif (self.aon.get(0, 0) & 2 or self.r32(0x4000001C) & 1) and self.uc.mem_read(pc - 2, 2) == WFI: self.dlps_enter()
 
+    def skip_to(self, cyc):
+        """Time passes and nothing runs; returns how long, in microseconds."""
+        was = self.us()
+        self.cyc = max(self.cyc, cyc)
+        return self.us() - was
+
+    naps = True         # False: every wake-up for the radio runs, for comparing
     tickless = True     # False: every tick runs, for comparing
     def skip_ticks(self, until):
         """Idle: count the ticks before cycle `until` that wake no task, instead of running each (they do nothing else)."""
@@ -1608,7 +1934,8 @@ class Emu:
             if not due:
                 self.ev("idle: every task is waiting and no timer is armed")
                 return False
-            self.now = max(self.now, min(due))
+            was, self.now = self.now, max(self.now, min(due))
+            if not self.hung: self.skipped["idle"] += (self.now - was) * 1000
             if self.now > limit_ms: return False
             if self.now >= wdg_at:
                 self.wdg_fire()
@@ -1677,6 +2004,7 @@ class Emu:
         n = self.arg(2)
         self.ev(f"LOG #{self.arg(1):#x} args={[hex(self.arg(3 + i)) for i in range(min(n, 8))]}", "log")
 
+    def rom_log_pm_check(self): return 1        # the power manager asks whether the log UART has sent everything
     def rom_trace_string(self): return self.arg(1)
     rom_trace_bdaddr = rom_trace_string
 
@@ -1846,10 +2174,10 @@ class Emu:
         return 1
     flash_erase_ms = FLASH_ERASE_MS
     def rom_WDG_ClockEnable(self): self.wdg_clock()
-    def rom_WDG_Config(self): self.wdg_config(self.arg(0), self.arg(1), self.arg(2))
-    def rom_WDG_Enable(self): self.wdg_enable(WDG_ON)
-    def rom_WDG_Disable(self): self.wdg_enable(0)
-    def rom_WDG_Restart(self): self.wdg_write(self.wdg | 1 << 24)
+    def rom_WDG_Config(self): self.gate("WDG"); self.wdg_config(self.arg(0), self.arg(1), self.arg(2))
+    def rom_WDG_Enable(self): self.gate("WDG"); self.wdg_enable(WDG_ON)
+    def rom_WDG_Disable(self): self.gate("WDG"); self.wdg_enable(0)
+    def rom_WDG_Restart(self): self.gate("WDG"); self.wdg_write(self.wdg | 1 << 24)
 
     def flash_bank(self, i):
         """Flash dump: the ROM's answer (0x80B8: a switch over the layout words) without its alias bit, which the flash
@@ -1917,13 +2245,21 @@ class Emu:
 
     # ---- misc
     # AON: 16-bit registers at even offsets; the 8-bit accessors take the odd offset as the high byte (ROM 0x32FB0)
+    def aon_write(self, reg, v, mask=0xFFFF):
+        """The bits of mask take v; the pads' wake-up status bits are cleared by writing 1."""
+        old, w1c = self.aon.get(reg, 0), AON_W1C.get(reg, 0)
+        led = self.lis and self.lis.int1 and reg < 0x100 and reg in PAD_REG and not self.pad_of(ACCEL_PIN)
+        self.aon[reg] = old & ~(mask & ~w1c) & ~(v & mask & w1c) | v & mask & ~w1c
+        if led and self.pad_of(ACCEL_PIN): self.accel_line(True)
     def rom_btaon_fast_read_safe(self): return self.aon.get(self.arg(0) & ~1, 0)
-    def rom_btaon_fast_write_safe(self): self.aon[self.arg(0) & ~1] = self.arg(1) & 0xFFFF
+    rom_btaon_fast_read = rom_btaon_fast_read_safe
+    def rom_btaon_fast_write_safe(self): self.aon_write(self.arg(0) & ~1, self.arg(1) & 0xFFFF)
     rom_btaon_fast_write = rom_btaon_fast_write_safe
     def rom_btaon_fast_read_safe_8b(self): return self.aon.get(self.arg(0) & ~1, 0) >> 8 * (self.arg(0) & 1) & 0xFF
+    rom_btaon_fast_read_8b = rom_btaon_fast_read_safe_8b
     def rom_btaon_fast_write_8b(self):
-        reg, sh = self.arg(0) & ~1, 8 * (self.arg(0) & 1)
-        self.aon[reg] = self.aon.get(reg, 0) & ~(0xFF << sh) | (self.arg(1) & 0xFF) << sh
+        sh = 8 * (self.arg(0) & 1)
+        self.aon_write(self.arg(0) & ~1, (self.arg(1) & 0xFF) << sh, 0xFF << sh)
     rom_btaon_fast_write_safe_8b = rom_btaon_fast_write_8b
     # the modelled kernel never preempts, so the real heap code's scheduler lock has nothing to do
     def rom_vTaskSuspendAll(self): pass
@@ -1938,7 +2274,9 @@ class Emu:
                 self.notified.append(msg)
                 self.ev(f"BLE notify to phone: {msg.hex(' ')}", "ble_tx", data=msg.hex())
             self.uc.mem_write(self.arg(7), bytes([1]))    # the veneer reads the result through this pointer, not r0
-        if self.arg(0) == 0x100: self.evt_q, self.io_q = self.arg(1), self.arg(2)     # gap_start_bt_stack
+        if self.arg(0) == 0x100:                        # gap_start_bt_stack; from then on the ring advertises, here with stock's interval
+            self.evt_q, self.io_q = self.arg(1), self.arg(2)
+            if self.real: self.advertise(1005)
         if self.arg(0) == 0x3102:                       # server_add_service(p_id, table, length, callbacks)
             uuid = bytes(self.uc.mem_read(self.r32(self.arg(2) + 20), 16)) if self.r32(self.arg(2) + 20) else b""
             self.services.append({"uuid": uuid[::-1].hex(), "write": self.arg(5), "cccd": self.arg(6)})   # callbacks struct is passed by value
@@ -1991,6 +2329,8 @@ class Emu:
 
     def hci_command(self, op, p):
         h = p[:2]
+        if op == 0x2006: self.adv_ms = struct.unpack("<H", h)[0] * 5 // 8 + 5     # interval, plus the random 0..10 ms at its mean
+        if op == 0x200A: self.advertise(self.adv_ms if p[0] else 0)
         done = {0x2016: lambda: self.hci_event(0x3E, b"\x04\x00" + h + bytes(8)),                 # LE remote features
                 0x041D: lambda: self.hci_event(0x0C, b"\x00" + h + struct.pack("<BHH", 9, 0x5D, 0)),  # remote version
                 0x2013: lambda: self.hci_event(0x3E, b"\x03\x00" + h + struct.pack("<H", 39) + p[6:10]),  # conn update
@@ -2005,7 +2345,13 @@ class Emu:
                0x201A: h, 0x201B: h, 0xFD82: p}.get(op, b"")
         self.hci_event(0x0E, struct.pack("<BHB", 1, op, 0) + ret)    # Command Complete, status 0, one command credit
 
+    def advertise(self, ms):
+        """Advertising every ms, or not (0): here only a moment the chip has to be up for."""
+        self.hw.pop("adv", None)
+        if ms: self.hw["adv"] = {"at": self.now + ms, "interval": ms, "fire": lambda: None}
+
     def link_up(self):
+        self.hw.pop("adv", None)
         c = self.hci["conn"] = {"handle": 0x10, "down": collections.deque(), "up": collections.deque(), "tokens": 0.0,
                                 "last": self.now, "wait": False, "reqs": [], "pending": [], "sub": set(), "found": False}
         self.services, self.connected = [], True

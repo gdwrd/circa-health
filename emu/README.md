@@ -228,8 +228,35 @@ In both, the heap the closed code holds on a ring is taken before the app starts
 also `UPPER_HEAP`), so free heap is near the ring's: 264 data-heap bytes on the R09 (the ring's RAM dump: 264), 616 on
 the RY02 (its ring: 528). The `model` kernel does not do this.
 
-Still modelled in both: flash and FTL contents (Python, no timing in `model`), AON registers, logging, DLPS (the
-power-manager hooks run; nothing sleeps), sensors.
+Still modelled in both: flash and FTL contents (Python, no timing in `model`), AON registers, logging, sensors.
+
+**Deep sleep (DLPS)**, real kernel only. The ROM's own power manager runs, with the patch's hooks and the firmware's own
+callbacks: the idle hook, the check callbacks, store, enter, the reset vector's way back, exit, the tick count moved on.
+Python has the two ends: `Emu.dlps_enter` / `dlps_exit` are the hardware at the last `wfi`, and `rom_bt_pm_check` answers for
+the Bluetooth unit (it lets the chip sleep until the next advertising or connection event). The `model` kernel never sleeps and
+looks at no pad: test sleep with `kernel="real"`.
+- Lost: the CPU, NVIC and SysTick, and `DLPS_LOST` (clock gates and pin functions, GPIO, timers, watchdog, I2C, SPI, UART, ADC, the
+  flash controller): what the SDK's `io_dlps.c` and the ROM's exit put back. Kept: RAM, pads, AON registers, both RTCs.
+- Wakes: the power manager's RTC comparators (RTOS timers and the radio), the app's RTC comparators with their wake bit, an enabled
+  pad, a radio event. `Emu.wakes` counts them by kind; the AON watchdog runs on or stops as its bits say.
+- `Emu.time_account()`: microseconds active, idle and in deep sleep (they sum to the time since `boot`), and the time each block's
+  clock was on. No current in it yet (NW11).
+- After two equal wake-ups for the radio alone the next are counted, not run (two run again every 10 minutes). A test that looks inside them
+  sets `Emu.naps = False`.
+- A still, unconnected stock R09 wakes 60 times a minute, all for advertising (1,005 ms), about 3 ms each: 99.7 % asleep.
+
+**Clock gates and pads** (`GATES`, `Pad_Config`). A register of I2C, SPI, UART, GPIO, TIM, ADC or WDG whose clock is off raises `NotModelled` with
+the block's name, in both kernels (the RTC has no gate in the SDK). Real kernel: a GPIO line needs a powered pad in pinmux mode with the GPIO function, else a pulse
+on it is lost and reading a pin set to interrupt raises. A wake-up pad that floats, uses the debounce or sits in pinmux mode raises
+when the chip goes to sleep.
+
+**RTC**: prescaler, counter, comparators 0..3, tick and overflow, interrupts and wake-up, at `LOW_HZ` = 32,000. That is what stock
+uses everywhere on the ring: its clock divides by 32,768 only if the OTP flag `0x2001EC` is 0, and the ring's RAM dump has 1.
+
+**Only a ring can confirm**: the oscillator's true rate; which blocks lose their registers (taken from what is restored, not measured);
+that the accelerometer's level gives an edge when its pad is connected again; that stock's minute interrupt, which has no wake
+bit, waits for the next wake-up; what a wake-up costs (the 32 kHz settling and flash wake-up take no time here); the phone's
+connection has no slave latency here, so a connected ring wakes 20 times a second (the ring's dump: 8 on average).
 
 **The ROM patch image** (`0x803000`, v1.0.191, the same on both rings) runs under the real kernel when
 `firmware/dump_r09_20261221/` is there (`Emu.rom_patch`); without it the ROM runs unpatched. Its RAM part (13,584 bytes at
@@ -265,7 +292,8 @@ fault is a store through a pointer of 0; before, such stores went through silent
 **Watchdogs and resets** (both kernels). The watchdog is off after a reset and runs from its word `0x40006000` (divider,
 counter limit, mode, kick; `Emu.wdg_reg`). The ROM starts it after the app's entry if that set bit 4 of `0x20037A`: the
 stock images do, and get the ROM's own setting, 4.095 s, reset all. Only the app's 2 s TIM5 message kicks it. A firmware that
-does not set the bit has no watchdog until it starts one: a hang is then for good. The always-on watchdog `0x40000190` is
+does not set the bit has no watchdog until it turns its clock on and starts one: a hang is then for good. Deep sleep stops it, and the ROM starts it afresh at
+each wake-up. The always-on watchdog `0x40000190` is
 modelled too (nothing of Colmi's uses it); its clock is only known as 450 Hz..2.3 kHz, the fast end is taken. A reset fills
 the app's RAM and the buffer RAM with noise, the same in every run; the reset reason, the latch and (but for mode 3) the
 AON registers stay.

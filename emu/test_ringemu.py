@@ -42,8 +42,9 @@ def test_exception_layer_masks_takes_and_returns(psp):
 
 @needs_rom
 def test_real_kernel_runs_the_measurement():
-    # The ROM's FreeRTOS schedules the app: SysTick from the 32 kHz reference at 100 Hz, PendSV switches, TIM5 through
-    # the ROM's Timer4/5 dispatcher every 2 s feeding the app's watchdog kick; the pulse comes out as with the model.
+    # The ROM's FreeRTOS schedules the app: SysTick from the 32 kHz reference at 100 Hz, PendSV switches; the pulse comes out as
+    # with the model.  The chip sleeps between the samples: the ticks of the sleep come from the power manager's RTC, and TIM5
+    # (the app's 2 s watchdog kick) starts anew at every wake-up and so never ends; the power manager starts the watchdog anew too.
     ringemu.PULSE_BPM = 60
     e = ringemu.Emu(quiet_mem=True, kernel="real")
     e.command(3000, bytes([0x69, 0x01]))
@@ -52,7 +53,8 @@ def test_real_kernel_runs_the_measurement():
         e.run(30000)
     readings = [n[3] for n in e.notified if n[0] == 0x69 and n[3]]
     assert readings and all(abs(r - 60) <= 2 for r in readings), readings
-    assert 2700 <= e.stats["exception 15"] <= 3000 and e.stats["exception 14"] > 100 and e.stats["exception 24"] >= 14
+    assert 2900 <= e.r32(ringemu.TICK_COUNT) <= 3000 and e.stats["exception 15"] < 1000 and e.stats["exception 14"] > 100
+    assert e.time_account()["dlps"] > 25_000_000 and e.stats["exception 24"] < 3
     assert e.resets == 1 and e.sched_started                       # only the first-boot config write
 
 
@@ -63,7 +65,7 @@ def test_real_kernel_watchdog_ends_a_long_interrupts_off_window(erase_ms, restar
     # and the latch holds where it was.  A real 4 KB erase (tens to a few hundred ms) stays well inside.
     e = ringemu.Emu(quiet_mem=True, trace=True, kernel="real")
     e.hw["erase"] = {"at": 5000, "interval": None, "fire": lambda: setattr(e, "flash_erase_ms", erase_ms)}
-    e.hw["dirty"] = {"at": 80000, "interval": None, "fire": lambda: e.uc.mem_write(0x8780E0, bytes(0x20))}    # slot rewrite: erase
+    e.hw["dirty"] = {"at": 80000, "interval": None, "fire": lambda: e.uc.mem_write(0x878040, bytes(0x20))}    # slot rewrite: erase
     e.command(5500, bytes.fromhex("01250120060400") + b"\x01")
     e.command(5700, bytes.fromhex("16020105"))
     import cmdmap
@@ -107,7 +109,7 @@ def test_what_has_no_model_stops_the_run():
     with contextlib.redirect_stdout(io.StringIO()):
         e.call(gate)                                                    # an allowed function
         with pytest.raises(ringemu.NotModelled, match=f"hw_aes_init \\({aes:#x}\\) called from {ringemu.CALL_RET:#x}"): e.call(aes)
-    for address, what in ((0x40000154, "RTC"), (0x40014000, "HW_AES"), (ringemu.RAM_END, "no RAM"), (0x230000, "no RAM"), (0x284000, "no RAM")):
+    for address, what in ((0x40000170, "RTC"), (0x40014000, "HW_AES"), (ringemu.RAM_END, "no RAM"), (0x230000, "no RAM"), (0x284000, "no RAM")):
         if address == 0x230000 and not e.rom: continue                  # the app's own heap in that mode
         with pytest.raises(ringemu.NotModelled, match=f"{address:#x}.*{what}.*pc={code + 2:#x}"): access(address)
 
@@ -118,7 +120,7 @@ def test_idle_is_skipped_with_the_watchdog_off():
     # is still skipped (it ran the idle loop pass by pass: some 130,000 a second).
     e = ringemu.Emu(quiet_mem=True, kernel="real")
     e.rom_WDG_Restart = lambda: None
-    e.hw["off"] = {"at": 100, "interval": 100, "fire": e.rom_WDG_Disable, "keep": True}
+    e.hw["off"] = {"at": 100, "interval": 100, "fire": lambda: e.dlps or e.rom_WDG_Disable(), "keep": True}      # no clock in deep sleep
     e.boot()
     with contextlib.redirect_stdout(io.StringIO()):
         e.run(6000)
@@ -129,6 +131,7 @@ def bare():
     """An emulator with no firmware running, and a store to a register by an instruction."""
     e = ringemu.Emu(quiet_mem=True, trace=True)
     e.boot = lambda: None
+    e.wdg_clock()
     e.uc.mem_write(ringemu.SCRATCH, struct.pack("<2H", 0x6001, 0x4770))       # str r1, [r0]; bx lr
     def store(address, value):
         with contextlib.redirect_stdout(io.StringIO()): e.call(ringemu.SCRATCH, address, value)
@@ -183,8 +186,6 @@ def test_aon_watchdog_resets_unless_fed():
     e.hw["feed"] = {"at": 500, "interval": None, "fire": lambda: store(0x40000194, 1)}
     assert run_bare(e, 5000) == [1500] and e.resets == 1 and e.aon_wdg == ringemu.AON_WDG_OFF
     assert set(ringemu.AON_WDG_LATCH) <= e.aon.keys()
-    store(0x40000198, 1)
-    with pytest.raises(ringemu.NotModelled, match="deep sleep"): store(0x40000190, on & ~4)
 
 
 @needs_rom
@@ -895,7 +896,7 @@ def test_wear_state_and_when_it_changed():
     stock = on_and_off(ringemu.IMAGE.read_bytes(), reads)
     assert [n for n in stock.notified if n[0] == 0xA1] == [bytes([0xA1, 0xFF]) + bytes(13) + b"\xa0"] * len(reads)
     log = lambda em: bytes(em.uc.mem_read(0x878000, 0x100))
-    assert log(e) == log(stock) and e.uc.mem_read(0x8780E1, 1)[0] == 60     # the hook only observes
+    assert log(e) == log(stock) and e.uc.mem_read(0x8780EC, 1)[0] == 60     # the hook only observes
     assert [n for n in e.notified if n[0] != 0xA1] == [n for n in stock.notified if n[0] != 0xA1]
 
 
@@ -1011,11 +1012,11 @@ def ry02_pulse(image, bpm, force=None, asleep=False):
         ringemu.PULSE_BPM = old
     log = [n for n in e.notified if n[0] == 0x15]
     slots = log[1][6:15] + b"".join(n[2:15] for n in log[2:]) if log[1:] else bytes(288)    # no record: one packet, 15 ff
-    filled = {i: v for i, v in enumerate(slots) if v}       # the emulator's clock jumps 36 h in the minute tick: slot 221
-    assert len(slots) >= 288 and set(filled) <= {221}
+    filled = {i: v for i, v in enumerate(slots) if v}       # the emulator's clock jumps 37 h (2^32 / 32000 s) in the minute tick: slot 232
+    assert len(slots) >= 288 and set(filled) <= {232}
     live = [n[3] for n in e.notified if n[:3] == bytes([0x69, 1, 0])]
     assert len(live) == 11 and not live[0]                  # the answer to the command, then 25.5 s later ten 500 ms apart
-    return filled.get(221, 0), set(live[1:])
+    return filled.get(232, 0), set(live[1:])
 
 
 @pytest.mark.parametrize("bpm, force, asleep, ours, stock_log, stock_live", [
@@ -1265,6 +1266,9 @@ def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, monkeypatch,
         e.uc.mem_write(BUSY + 0x7E0, b"busy\0")
         add_busy_task(e)
     def fire():
+        if e.dlps:          # an interrupt while the chip is up
+            e.hw["fault"] = {"at": e.now + 1, "interval": None, "fire": fire}
+            return
         if where == "task": return e.w32(BUSY + 0x800, 1)
         e.w32(0x200000 + 4 * (16 + 5), BUSY + 0x100 | 1)
         e.nv_en |= 1 << 5
@@ -1272,12 +1276,13 @@ def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, monkeypatch,
     e.boot = task_boot
     kept = before_resets(e, patch_fw.REC, 60)
     e.command(10000, bytes([0xA1, 0x13, sel]))
+    e.naps = False      # an interrupt out of nowhere needs a chip that is up
     e.hw["fault"] = {"at": 11000, "interval": None, "fire": fire}
     e.boot()
     with contextlib.redirect_stdout(io.StringIO()):
         e.run(17000)
     fired = [ev["t"] for ev in e.trace if ev["text"].startswith("WATCHDOG")]
-    assert len(fired) == 1 and 11000 < fired[0] <= 11000 + ringemu.WDG_TIMEOUT_MS and e.resets == 2
+    assert len(fired) == 1 and 11000 < fired[0] <= 11200 + ringemu.WDG_TIMEOUT_MS and e.resets == 2       # up within 100 ms, the task's next look 100 ms on
     assert any(ev["text"].startswith("HANG (HardFault: b .") for ev in e.trace)
     assert sum(ev["kind"] == "fault" for ev in e.trace) == 1             # the hook did not fault
     rec = struct.unpack("<15I", kept[-1])
@@ -1576,6 +1581,193 @@ def test_r09_under_the_real_kernel():
     # The first write after connecting used to get no answer here (Emu.ble_write: the callback ran before CONNECTED was handled).
     test_r09_answers_the_phone_as_the_real_ring_did("real")
     test_r09_real_time_heart_rate_tracks_fake_pulse("real")
+
+
+def asleep(ms, setup=lambda e: None, still=True, stack="model"):
+    """Stock R09 on the ROM's kernel and power manager for ms; every wake-up from deep sleep with its AON reason bits is in e.ups."""
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=R09, kernel="real", stack=stack)
+    e.still, e.ups, wake = still, [], e.dlps_exit
+    def up(why):
+        e.ups.append((e.now, why))
+        wake(why)
+    e.dlps_exit = up
+    setup(e)
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()): e.run(ms)
+    return e
+
+
+def later(e, ms, fire): e.hw[f"later{ms}"] = {"at": ms, "interval": None, "fire": fire}
+
+
+def when_up(e, ms, fire):
+    """fire at the first wake-up after ms, once its callbacks are through."""
+    e.naps = False
+    later(e, ms, lambda: when_up(e, e.now + 1, fire) if e.dlps or e.now < e.ups[-1][0] + 2 else fire())
+
+
+@needs_rom
+def test_stock_r09_sleeps_through_a_still_minute():
+    # Stock's rate: it wakes for each advertising event (1000 ms and a random 0..10) and for nothing else, 3 ms at a time.
+    # The RTC's minute interrupt does not wake it (CR0 = 0x60010001: no bit 20), it is served at the next of these wake-ups.
+    marks = {}
+    def mark(e): marks[e.now] = e.time_account(), e.us()
+    def setup(e):
+        for ms in (60000, 120000): later(e, ms, lambda: mark(e))
+    e = asleep(130000, setup)
+    (a, from_us), (b, to_us) = marks[60000], marks[120000]
+    minute = {k: b[k] - a[k] for k in ("active", "idle", "dlps")}
+    assert sum(minute.values()) == to_us - from_us == 60_000_000                        # the account adds up to the time
+    assert {k: b["wakes"][k] - a["wakes"].get(k, 0) for k in b["wakes"]} == {"timer": 0, "radio": 60}
+    assert 0.99 < minute["dlps"] / 60e6 < 1 and 1000 < (minute["active"] + minute["idle"]) / 60 < 6000
+    assert all(0 < b["on"][n] - a["on"][n] < 60 * 6000 for n in ("GPIO", "I2C0", "TIM", "WDG"))       # their clocks are lost in deep sleep
+    ticks = [(ev["t"], int(ev["text"].split("= ")[1], 16)) for ev in e.trace if ev["text"].startswith("RTC COMP0")]
+    minutes = [(t, c) for t, c in ticks if t > 50000]
+    assert e.r32(0x40000100) == 0x60010001 and len(minutes) == 2 and minutes[1][1] - minutes[0][1] == 60 * ringemu.LOW_HZ
+    assert all(0 <= t - (c / ringemu.LOW_HZ - 60) * 1000 < 1010 for t, c in minutes), minutes
+
+
+@needs_flash
+def test_counted_radio_wake_ups_are_the_run_ones():
+    # Emu.radio_nap against every wake-up run: the same packets, wake-ups within 0.5 %, the same time asleep; the tick within 0.1 %.
+    def one(naps):
+        def setup(e):
+            e.naps = naps
+            e.command(3000, bytes.fromhex("01261220132930"))        # a phone stays connected: an event every 49 ms
+        e = asleep(60000, setup, stack="real")
+        return e.notified, e.time_account(), e.r32(ringemu.TICK_COUNT)
+    (n1, a1, t1), (n2, a2, t2) = one(False), one(True)
+    assert n1 == n2 and n1 and abs(a1["wakes"]["radio"] - a2["wakes"]["radio"]) <= 0.005 * a1["wakes"]["radio"] and a1["wakes"]["radio"] > 1000
+    assert abs(a1["dlps"] - a2["dlps"]) < 100_000 and abs(a1["active"] - a2["active"]) < 0.03 * a1["active"] and abs(t1 - t2) <= 10
+
+
+@needs_rom
+def test_the_accelerometers_pin_wakes_the_chip_only_when_enabled():
+    # The ring moves from 20.3 s on: INT1 goes high, the pad ends the deep sleep, stock's GPIO interrupt starts its motion read.
+    # With the pad's wake-up bit clear nothing happens until the radio's next wake-up connects the pad.
+    pad = ringemu.PAD_REG[ringemu.ACCEL_PIN]
+    def setup(on):
+        def go(e):
+            if not on: when_up(e, 10000, lambda: e.aon.update({pad: e.aon[pad] & ~ringemu.PAD_WAKE_EN}))
+            later(e, 20300, lambda: setattr(e, "still", False))
+        return go
+    moved = lambda e: next(ev["t"] for ev in e.trace if ev["t"] >= 20300 and ev["kind"] == "irq" and ev["text"] == "GPIO pin 22 interrupt raised")
+    woken, deaf = asleep(23000, setup(True)), asleep(23000, setup(False))
+    first = next(t for t, why in woken.ups if why == 8)
+    assert 20300 < first < 20700 and moved(woken) - first <= 1
+    assert not any(why & 8 for _, why in deaf.ups) and moved(deaf) > first + 100
+    assert any(t <= moved(deaf) <= t + 1 for t, why in deaf.ups if why == 1)
+
+
+@needs_rom
+@pytest.mark.parametrize("wake", [True, False])
+def test_an_rtc_comparator_wakes_the_chip_at_its_time(wake):
+    # Comparator 2 at 20.5 s; its wake-up (CR0 bit 22) ends the deep sleep there and the reason reads RTC; its interrupt
+    # alone (bit 18) does not, the status bit waits.
+    seen = {}
+    def arm(e):
+        e.rtc_write(0x18, e.rtc_count() + ringemu.LOW_HZ // 2)
+        e.rtc_write(0x00, e.r32(0x40000100) | (1 << 22 if wake else 1 << 18))
+    def after(e):
+        seen["sr"], seen["reason"] = e.r32(0x40000108), e.aon.get(0x1C, 0) & 0x1F
+        e.rtc_write(0x00, e.r32(0x40000100) & ~(1 << 22 | 1 << 18))
+        e.rtc_write(0x04, 0x4400)
+    def setup(e): later(e, 20000, lambda: arm(e)); later(e, 20501, lambda: after(e))
+    e = asleep(20800, setup)
+    rtc = [t for t, why in e.ups if why & 2]
+    assert (rtc[:1] == [20500] and seen == {"sr": 0x4000, "reason": 2}) if wake else (not rtc and seen["sr"] == 0x400), (rtc, seen)
+
+
+def test_the_rtc_counts_divides_compares_and_overflows():
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=R09)
+    e.boot = lambda: None
+    fired = []
+    e.irq = lambda name, slot: fired.append((e.now, name, slot, e.r32(0x40000108)))
+    port = e.rtc_write
+    e.hw["ms"] = {"at": 0, "interval": 1, "fire": lambda: None}         # else run() jumps to the next event, past its end
+    port(0x0C, 31)                                                      # divided by 32
+    for i, c in enumerate((100, 200, 300, 400)): port(0x10 + 4 * i, c)
+    port(0x00, 1 | 0xF0000 | 1 << 9)                                    # runs, comparators 0..3 and the overflow interrupt
+    e.run(50)
+    assert e.rtc_count() == e.low() // 32 >= 50
+    e.run(1000)
+    at_ms = [-(-c * 32 * 1000 // ringemu.LOW_HZ) for c in (100, 200, 300, 400)]
+    assert fired == [(t, "RTC", 29, sum(0x100 << k for k in range(i + 1))) for i, t in enumerate(at_ms)]
+    port(0x04, 0xF00)
+    e.rtc_val, e.rtc_since = 0xFFFFFFF0, e.low()                        # near the end: the overflow, then comparator 0 again
+    port(0x10, 5)
+    e.run(1100)
+    assert [f[3] for f in fired[4:]] == [2, 0x102]
+    port(0x00, 0)
+    stopped = e.rtc_count()
+    e.run(1200)
+    assert e.rtc_count() == stopped
+    with pytest.raises(ringemu.NotModelled, match="tick"): port(0x00, 1 | 1 << 8)
+
+
+@needs_rom
+def test_a_peripheral_register_is_lost_in_deep_sleep_unless_restored():
+    # A GPIO direction bit stock does not use, set at 20 s: through the SDK's callbacks (DLPS_IO_EnterDlpsCb, DLPS_IO_ExitDlpsCb)
+    # it comes back; with the exit callback gone it does not, and the first measurement the phone asks for finds a block without a clock.
+    seen = {}
+    def setup(restore):
+        def poke(e):
+            e.w32(0x40001004, e.r32(0x40001004) | 1 << 5)
+            if not restore: e.uc.mem_write(0x207F48, b"\x70\x47")       # DLPS_IO_ExitDlpsCb: bx lr
+        def go(e):
+            when_up(e, 20000, lambda: poke(e))
+            if not restore: e.command(23000, bytes.fromhex("6901"))
+            wfi = e.dlps_enter
+            def enter():
+                seen["before"] = e.r32(0x40001004)
+                wfi()
+                seen["asleep"] = e.r32(0x40001004)
+            e.dlps_enter = enter
+        return go
+    asleep(25000, setup(True))
+    assert seen["before"] >> 5 & 1 and seen["asleep"] == 0              # restored at every wake-up since, gone in every sleep
+    with pytest.raises(ringemu.NotModelled, match="(GPIO|I2C0|TIM) is used but its clock is not on.*lost in deep sleep"): asleep(25000, setup(False))
+
+
+def test_a_block_without_its_clock_fails():
+    e, store = bare()
+    store(0x40000360, 0)
+    e.clock_reset(ringemu.ROM_CLOCKS)                                   # what the ROM leaves: no clock of these is on
+    for name, address in (("I2C0", 0x40015000), ("I2C1", 0x40015400), ("SPI0", 0x40013000), ("ADC", 0x40010000), ("GPIO", 0x40001004), ("TIM", 0x40002000), ("WDG", 0x40006000)):
+        base = next(b for b, n in e.periph if n[:3] == name[:3] and (n == name or name == "TIM"))
+        with pytest.raises(ringemu.NotModelled, match=f"{name} is used but its clock is not on.*pc={ringemu.SCRATCH:#x}"): store(base + 4 * (name == "GPIO"), 0)
+        for reg, bits in ringemu.GATES[name]: store(0x40000000 + reg, e.r32(0x40000000 + reg) | bits)
+        store(base + 4 * (name == "GPIO"), 0)                           # with it on: works
+    with pytest.raises(ringemu.NotModelled, match="WDG"):
+        store(0x40000360, 0)
+        e.rom_WDG_Restart()
+
+
+@needs_rom
+@pytest.mark.parametrize("bits, resets", [(4, [21000]), (0, []), (0x14, [])])
+def test_the_aon_watchdog_across_deep_sleep(bits, resets):
+    # Bit 2: it counts in deep sleep, and unfed resets the chip; clear: it only counts while the chip is up, 3 ms a second;
+    # with bit 4 every wake-up feeds it (advertising: one a second, under its 1.1 s).
+    count = 2530 if bits & 0x10 else 2300
+    def on(e):
+        e.w32(0x40000198, 1)
+        e.aon_wdg_reg("AON_WDG", 0, True, 1 | bits | 1 << 3 | count << 8)
+    e = asleep(30000, lambda e: later(e, 20000, lambda: on(e)))
+    fired = [ev["t"] for ev in e.trace if ev["text"].startswith("AON WATCHDOG")]
+    assert [t for t in fired[:1]] == resets, fired
+
+
+@needs_rom
+def test_a_floating_wake_up_pad_is_an_error():
+    # The charger chip's line is open drain (NF2): without the pad's pull-up it is anything.
+    pad = ringemu.PAD_REG[0x20]
+    def setup(e):       # at the last moment: stock sets its pads up again before every sleep
+        wfi = e.dlps_enter
+        def enter():
+            if e.now > 20000: e.aon[pad] &= ~ringemu.PAD_PULL
+            wfi()
+        e.naps, e.dlps_enter = False, enter
+    with pytest.raises(ringemu.NotModelled, match="pad 0x20 .*floats"): asleep(25000, setup)
 
 
 def r09_half_hour(skin_c, ms=60000, setup=lambda e: None):
