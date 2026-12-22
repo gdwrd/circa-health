@@ -15,7 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,14 +28,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,12 +49,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.nsheremet.circa.pushSample
 import kotlinx.coroutines.launch
@@ -94,6 +103,40 @@ internal fun phqBand(total: Int) = when {
     else -> "Severe"
 }
 
+internal const val PHQ_NOTE = "The questionnaire's bands, not a diagnosis."
+
+/** [total] beside the result before it, [prev] on the day [on]. */
+internal fun phqChange(total: Int, prev: Int, on: String): String {
+    val d = total - prev
+    return when { d > 0 -> "Up $d from $prev on $on"; d < 0 -> "Down ${-d} from $prev on $on"; else -> "The same as on $on" }
+}
+
+/** Where [total] falls on 0..27: a stroke for each of the questionnaire's five bands, its own thicker, and a dot. */
+@Composable
+internal fun PhqScale(total: Int) {
+    val s = MaterialTheme.colorScheme
+    val measurer = rememberTextMeasurer()
+    val figures = AppType.tab.copy(color = s.onSurfaceVariant)
+    val starts = listOf(0, 5, 10, 15, 20, 27)
+    Canvas(Modifier.fillMaxWidth().height(20.dp + with(LocalDensity.current) { 16.sp.toDp() }).semantics { contentDescription = "$total of 27, ${phqBand(total)}" }) {
+        val pad = 8.dp.toPx()
+        val y = pad + 1.dp.toPx()
+        fun x(v: Float) = pad + v / 27 * (size.width - 2 * pad)
+        starts.zipWithNext { a, b ->
+            val own = total >= a && (total < b || b == 27)
+            val end = x(b.toFloat()) - if (b == 27) 0f else pad
+            drawLine(if (own) s.outline else s.outlineVariant, Offset(x(a.toFloat()), y), Offset(end, y), (if (own) 6 else 3).dp.toPx(), StrokeCap.Round)
+        }
+        val at = Offset(x(total.toFloat()), y)
+        drawCircle(s.surfaceContainer, 8.dp.toPx(), at)
+        drawCircle(s.primary, 5.5.dp.toPx(), at)
+        starts.forEach { v ->
+            val t = measurer.measure("$v", figures)
+            drawText(t, topLeft = Offset((x(v.toFloat()) - t.size.width / 2).coerceIn(0f, size.width - t.size.width), 20.dp.toPx()))
+        }
+    }
+}
+
 /**
  * The PHQ-9, one question a page. A tap answers and moves on; Back goes to the previous question with its answer kept.
  * Nothing is stored until the ninth answer: then `phq9_total` and `phq9_item9` at that second. Leaving earlier stores nothing.
@@ -130,27 +173,21 @@ fun PhqSheet(onDismiss: () -> Unit) {
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = c.background, shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
     ) {
         BackHandler { if (page in 1..8) page-- else onDismiss() }
-        // 92 %: a fixed height (pages differ in length) that leaves the page behind in view, as an iOS sheet does.
+        // 92 %: a fixed height (pages differ in length) that leaves the page behind in view.
         Column(Modifier.fillMaxHeight(0.92f).verticalScroll(rememberScrollState()).padding(horizontal = AppSpace.l).padding(bottom = AppSpace.xl)) {
             // Header: Cancel / Done, and a quiet "3 of 9" over a thin bar.
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (page == 9) "Done" else "Cancel", style = AppType.body.copy(fontWeight = if (page == 9) FontWeight.SemiBold else FontWeight.Normal),
-                    color = c.tint, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onDismiss).padding(vertical = AppSpace.m),
-                )
+                TextButton(onDismiss) { Text(if (page == 9) "Done" else "Cancel") }
                 Box(Modifier.weight(1f))
                 Text(if (page < 9) "${page + 1} of 9" else "Two-minute check", style = AppType.subhead, color = c.secondaryLabel)
             }
             val progress by animateFloatAsState(
-                (page + 1).coerceAtMost(9) / 9f,if (reduce) spring(Spring.DampingRatioNoBouncy, Spring.StiffnessHigh) else spring(Spring.DampingRatioLowBouncy, Spring.StiffnessLow),
+                (page + 1).coerceAtMost(9) / 9f, spring(Spring.DampingRatioNoBouncy, if (reduce) Spring.StiffnessHigh else Spring.StiffnessLow),
                 label = "progress",
             )
-            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)).background(c.emptySegment)) {
-                Box(Modifier.fillMaxWidth(progress).height(3.dp).clip(RoundedCornerShape(50)).background(c.mind))
-            }
+            LinearProgressIndicator({ progress }, Modifier.fillMaxWidth(), drawStopIndicator = {})
             AnimatedContent(
                 page, label = "phq",
                 transitionSpec = {
@@ -165,16 +202,9 @@ fun PhqSheet(onDismiss: () -> Unit) {
                 if (p < 9) Column(Modifier.fillMaxWidth().padding(top = AppSpace.xl), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
                     Text(STEM, style = AppType.subhead, color = c.secondaryLabel)
                     Text(ITEMS[p], style = AppType.title, modifier = Modifier.padding(bottom = AppSpace.s))
-                    InsetCard {
+                    Group {
                         ANSWERS.forEachIndexed { v, a ->
-                            if (v > 0) Hairline(Modifier.padding(start = AppSpace.l))
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { answer(v) }.padding(horizontal = AppSpace.l, vertical = AppSpace.m),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(a, style = AppType.body, modifier = Modifier.weight(1f))
-                                if (answers[p] == v) Icon(Icons.Rounded.Check, "Chosen", tint = c.mind, modifier = Modifier.size(22.dp))
-                            }
+                            GroupRow(a, trailing = { if (answers[p] == v) Icon(Icons.Rounded.Check, "Chosen", tint = c.tint) }) { answer(v) }
                         }
                     }
                     Text(CREDIT, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s))
@@ -189,7 +219,7 @@ private fun Result(total: Int, item9: Int, last: Pair<Long, Int>?) {
     val ctx = LocalContext.current
     val c = AppTheme.colors
     Column(Modifier.fillMaxWidth().padding(top = AppSpace.xl), verticalArrangement = Arrangement.spacedBy(AppSpace.l)) {
-        if (item9 > 0) InsetCard {
+        if (item9 > 0) InsetCard(color = MaterialTheme.colorScheme.primaryContainer) {
             Text(SAFETY, style = AppType.headline, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l, bottom = AppSpace.m))
             Hairline(Modifier.padding(start = AppSpace.l))
             Row(
@@ -198,8 +228,8 @@ private fun Result(total: Int, item9: Int, last: Pair<Long, Int>?) {
                 }.padding(horizontal = AppSpace.l),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("findahelpline.com", style = AppType.body, color = c.tint, modifier = Modifier.weight(1f))
-                Text("›", style = AppType.body, color = c.secondaryLabel)
+                Text("findahelpline.com", style = AppType.headline, modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
             }
         }
         InsetCard {
@@ -208,19 +238,18 @@ private fun Result(total: Int, item9: Int, last: Pair<Long, Int>?) {
                     Text("$total", style = AppType.display)
                     Text(" of 27", style = AppType.headline, color = c.secondaryLabel, modifier = Modifier.padding(bottom = AppSpace.s))
                 }
-                Text(phqBand(total), style = AppType.title, color = c.mind)
+                Text(phqBand(total), style = AppType.title)
                 last?.let { (ts, prev) ->
                     val on = Instant.ofEpochSecond(ts).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
-                    val d = total - prev
                     Text(
-                        when { d > 0 -> "Up $d from $prev on $on"; d < 0 -> "Down ${-d} from $prev on $on"; else -> "The same as on $on" },
+                        phqChange(total, prev, on),
                         style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs),
                     )
                 }
             }
         }
         Text(
-            "The questionnaire's bands, not a diagnosis.", style = AppType.footnote, color = c.secondaryLabel,
+            PHQ_NOTE, style = AppType.footnote, color = c.secondaryLabel,
             modifier = Modifier.padding(horizontal = AppSpace.l),
         )
     }

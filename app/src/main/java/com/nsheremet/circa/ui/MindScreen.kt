@@ -1,8 +1,8 @@
 package com.nsheremet.circa.ui
 
+import android.graphics.Paint
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,22 +12,30 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,12 +44,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.nsheremet.circa.SampleStore
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLabelComponent
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
@@ -54,6 +69,8 @@ import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
 import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
 import com.patrykandpatrick.vico.core.cartesian.decoration.Decoration
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.common.Position
+import com.patrykandpatrick.vico.core.common.component.TextComponent
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,7 +81,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -75,15 +94,14 @@ private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
 private fun day(e: JsonElement?) = (e as? JsonPrimitive)?.contentOrNull?.let(LocalDate::parse)
 
 /**
- * Body › Mind: the mood chart (30 days), questionnaire results with "Answer now", medication by dose and the
- * titration PDF. A part with nothing to show does not draw; with none of them, one empty state.
+ * Body › Mind: mood over the last 7 days, the mood chart (30 days), questionnaire results with "Answer now", medication
+ * by dose and the titration PDF. A part with nothing to show does not draw; with none of them, one empty state.
  */
 @Composable
 fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
     if (backend != true) return NoBackendTab("Body", backend)
     val ctx = LocalContext.current
     val activity = ctx as ComponentActivity
-    val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     var loaded by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf<JsonObject?>(null) }
@@ -99,10 +117,6 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
     fun phqList(j: JsonObject?) = (j?.get("phq") as? JsonArray)?.mapNotNull { o ->
         val p = o.obj() ?: return@mapNotNull null
         (p["ts"].num() ?: return@mapNotNull null) to (p["total"].num() ?: return@mapNotNull null)
-    }
-    fun phqLabel(r: Pair<Double, Double>): Pair<String, String> {
-        val d = java.time.Instant.ofEpochMilli((r.first * 1000).toLong()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-        return d.format(DateTimeFormatter.ofPattern(if (d.year == LocalDate.now().year) "d MMM" else "d MMM yyyy", Locale.getDefault())) to "${r.second.toInt()} of 27"
     }
     suspend fun load() {
         Api.settings(ctx)?.let { settings = it }
@@ -121,7 +135,7 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
 
     val started = settings?.get("medication_started").str()?.takeIf { it.isNotBlank() }
     val firstStep = settings?.let { Api.doseSteps(it).firstOrNull() }
-    val moodFrom = day(mood.firstOrNull()?.get("date"))?.atStartOfDay(java.time.ZoneId.systemDefault())?.toEpochSecond()
+    val moodFrom = day(mood.firstOrNull()?.get("date"))?.atStartOfDay(ZoneId.systemDefault())?.toEpochSecond()
     val moodPhq = phq.filter { moodFrom != null && it.first >= moodFrom }.map { it.first.toLong() to it.second.toInt() }
     val showMood = moodPhq.isNotEmpty() || mood.any { it["energy"].num() != null || it["valence"].num() != null }
     val showPhq = settings?.get("phq").str() == "1" || phq.isNotEmpty()
@@ -133,35 +147,27 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
         if (!showMood && !showPhq && started == null) item {
             InsetCard { EmptyState(Icons.Rounded.Psychology, "Nothing here yet", "Your mood check-ins, questionnaire results and medication by dose will show here.") }
         }
-        if (showMood) item { MoodCard(mood, moodPhq) }
-        if (showPhq) item {
-            Section("Questionnaire") {
-                phq.reversed().forEachIndexed { i, r ->
-                    if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
-                    val (d, total) = phqLabel(r)
-                    Box(Modifier.clickable(onClickLabel = "Remove") { haptic.tick(); removePhq = r }) { ValueRow(d, total) }
-                }
-                Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                    if (phq.isNotEmpty()) Text("Tap a result to remove it. To correct one, remove it and answer again.", style = AppType.footnote, color = c.secondaryLabel)
-                    TintButton("Answer now") { haptic.tick(); phqOpen = true }
-                }
-            }
+        if (showMood) {
+            item { MoodHero(mood) }
+            item { MoodCard(mood, moodPhq) }
         }
+        if (showPhq) item { Questionnaire(phq, { removePhq = it }) { haptic.tick(); phqOpen = true } }
         started?.let { st -> item { MedicationCard(med, st, rhr90) } }
         if (started != null && firstStep != null) item {
-            TintButton("Titration summary (PDF)") {
-                if (!sharing) { haptic.tick(); shareFile(activity, "circa-titration.pdf", "application/pdf", { sharing = it }) { loadTitration(ctx, settings!!, firstStep) } }
+            Group {
+                GroupRow("Titration summary (PDF)", icon = Icons.Rounded.Description, enabled = !sharing) {
+                    haptic.tick()
+                    shareFile(activity, "circa-titration.pdf", "application/pdf", { sharing = it }) { loadTitration(ctx, settings!!, firstStep) }
+                }
             }
         }
     }
     if (phqOpen) PhqSheet { phqOpen = false }
     removePhq?.let { r ->
-        val (d, total) = phqLabel(r)
         AlertDialog(
             onDismissRequest = { removePhq = null },
-            containerColor = c.card,
             title = { Text("Remove this result?") },
-            text = { Text("$d · $total", style = AppType.body) },
+            text = { Text(phqTitle(r), style = AppType.body) },
             confirmButton = {
                 TextButton({
                     removePhq = null
@@ -177,114 +183,273 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
                             }
                         }
                     }
-                }) { Text("Remove", color = c.tint) }
+                }) { Text("Remove") }
             },
-            dismissButton = { TextButton({ removePhq = null }) { Text("Cancel", color = c.tint) } },
+            dismissButton = { TextButton({ removePhq = null }) { Text("Cancel") } },
         )
     }
 }
 
+private fun phqDay(r: Pair<Double, Double>): String {
+    val d = Instant.ofEpochMilli((r.first * 1000).toLong()).atZone(ZoneId.systemDefault()).toLocalDate()
+    return d.format(DateTimeFormatter.ofPattern(if (d.year == LocalDate.now().year) "d MMM" else "d MMM yyyy", Locale.getDefault()))
+}
+private fun phqTitle(r: Pair<Double, Double>) = "${phqDay(r)} · ${r.second.toInt()} of 27"
+
+/** The results of [phq] (ts s, total; oldest first), latest on top: a tap opens one in place, its menu removes it. */
+@Composable
+internal fun Questionnaire(phq: List<Pair<Double, Double>>, onRemove: (Pair<Double, Double>) -> Unit, onAnswer: () -> Unit) {
+    val c = AppTheme.colors
+    val haptic = LocalHapticFeedback.current
+    var open by rememberSaveable { mutableStateOf<Double?>(null) } // the ts of the opened result
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        SectionTitle("Questionnaire", "PHQ-9")
+        Group {
+            phq.indices.reversed().forEach { i ->
+                val r = phq[i]
+                val total = r.second.toInt()
+                key(r.first) {
+                    Column {
+                        GroupRow(phqTitle(r), phqBand(total), lead = { Notch() }, trailing = {
+                            ExpandChevron(open == r.first)
+                            Box {
+                                var menu by remember { mutableStateOf(false) }
+                                IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "More for ${phqTitle(r)}", tint = c.secondaryLabel) }
+                                DropdownMenu(menu, { menu = false }) {
+                                    DropdownMenuItem({ Text("Remove") }, { menu = false; haptic.tick(); onRemove(r) })
+                                }
+                            }
+                        }) { haptic.tick(); open = if (open == r.first) null else r.first }
+                        if (open == r.first) Column(
+                            Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l),
+                            verticalArrangement = Arrangement.spacedBy(AppSpace.s),
+                        ) {
+                            PhqScale(total)
+                            phq.getOrNull(i - 1)?.let { Text(phqChange(total, it.second.toInt(), phqDay(it)), style = AppType.subhead) }
+                            Text(PHQ_NOTE, style = AppType.footnote, color = c.secondaryLabel)
+                        }
+                    }
+                }
+            }
+            Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                if (phq.isNotEmpty()) Text("To correct a result, remove it and answer again.", style = AppType.footnote, color = c.secondaryLabel)
+                TintButton("Answer now", onClick = onAnswer)
+            }
+        }
+    }
+}
+
+private fun oneDecimal(v: Double) = "%.1f".format(v)
+
+/** Mean of scale [k] over the last 7 of [days], to one decimal as shown; null without an entry. */
+internal fun weekMean(days: List<JsonObject>, k: String): Double? =
+    days.takeLast(7).mapNotNull { it[k].num() }.takeIf { it.isNotEmpty() }?.average()?.let { (it * 10).roundToInt() / 10.0 }
+
+/** Mood over the last 7 days: the figure, then where it falls in the usual daily range. */
+@Composable
+internal fun MoodHero(days: List<JsonObject>) {
+    val c = AppTheme.colors
+    val mood = weekMean(days, "valence")
+        ?: return Text("No mood logged in the last 7 days.", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.xs))
+    val energy = weekMean(days, "energy")?.let { "Energy ${oneDecimal(it)}" }
+    val usual = usualRange(days.mapNotNull { d -> d["valence"].num()?.let { (it * 10).roundToInt() / 10.0 } })
+    val spoken = listOfNotNull(usualSpoken("Mood, last 7 days", "${oneDecimal(mood)} of 5", mood, usual, ::oneDecimal), energy).joinToString(", ")
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs).clearAndSetSemantics { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(AppSpace.xl), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column {
+            Text("Mood, last 7 days", style = AppType.footnote, color = c.secondaryLabel)
+            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+                Text(oneDecimal(mood), style = AppType.display, modifier = Modifier.alignByBaseline())
+                Text("of 5", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(usualText(mood, usual, ::oneDecimal).substringBefore(" · "), style = AppType.title)
+            if (energy != null) Text(energy, style = AppType.subhead, color = c.secondaryLabel)
+            if (usual != null) {
+                UsualBand(mood, usual)
+                Text("usual ${rangeText(usual, ::oneDecimal)}", style = AppType.footnote, color = c.secondaryLabel)
+            }
+        }
+    }
+}
+
 /**
- * Energy and mood per day (1..5) as two lines over [days] (oldest first); days without a check-in are gaps; dose-step changes are vertical lines.
- * Questionnaire totals ([phq]: epoch s, total) sit as labelled points in a lane under the lines (y 0..1, no axis label).
+ * Energy and mood per day (1..5) as two lines over [days] (oldest first); days without a check-in are gaps. A dose step is a tall
+ * notch with its strength; questionnaire totals ([phq]: epoch s, total) are notches on a hairline of their own under the lines.
  */
 @Composable
-private fun MoodCard(days: List<JsonObject>, phq: List<Pair<Long, Int>>) {
+internal fun MoodCard(days: List<JsonObject>, phq: List<Pair<Long, Int>>) {
     val c = AppTheme.colors
     val first = day(days.firstOrNull()?.get("date")) ?: return
-    val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
-    val zone = java.time.ZoneId.systemDefault()
-    val points = phq.map { (ts, total) -> (java.time.Instant.ofEpochSecond(ts).atZone(zone).toLocalDate().toEpochDay() - first.toEpochDay()).toDouble() to total }
+    val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+    val zone = ZoneId.systemDefault()
+    val points = phq.map { (ts, total) -> (Instant.ofEpochSecond(ts).atZone(zone).toLocalDate().toEpochDay() - first.toEpochDay()).toDouble() to total }
         .filter { it.first >= 0 && it.first < days.size }
         .sortedBy { it.first }.associate { it }.toList() // one point a day: its latest total (the backend lists them by time)
-    val minY = if (points.isEmpty()) 1.0 else 0.0
     // Runs of consecutive days with a value: each run is its own series, so a missing day breaks the line.
     fun runs(k: String) = days.indices.mapNotNull { i -> days[i][k].num()?.let { i.toDouble() to it } }
         .fold(mutableListOf<MutableList<Pair<Double, Double>>>()) { acc, p -> acc.apply { if (lastOrNull()?.last()?.first == p.first - 1) last() += p else add(mutableListOf(p)) } }
     val energy = runs("energy")
     val mood = runs("valence")
     val steps = days.indices.filter { i -> i > 0 && days[i]["mg"].num().let { it != null && it != days[i - 1]["mg"].num() } }
+    fun date(x: Double) = first.plusDays(x.toLong()).format(fmt)
+    fun mg(i: Int) = Api.mgLabel(days[i]["mg"].num()!!)
+    val stepText = steps.map { "${mg(it)} from ${date(it.toDouble())}" }
+    val span = "${date(0.0)} – ${date(days.size - 1.0)}"
+    val spoken = (
+        listOf("Mood and energy, ${span.replace("–", "to")}, 1 to 5") +
+            listOf("Mood" to mood, "Energy" to energy).mapNotNull { (n, r) -> r.lastOrNull()?.last()?.let { "$n ${oneDecimal(it.second)} on ${date(it.first)}" } } +
+            stepText + points.map { (x, total) -> "PHQ-9 $total of 27 on ${date(x)}" }
+        ).joinToString(". ")
     val producer = remember { CartesianChartModelProducer() }
-    LaunchedEffect(days) { producer.runTransaction { lineSeries { (energy + mood).forEach { r -> series(r.map { it.first }, r.map { it.second }) } } } }
+    LaunchedEffect(days) { if ((energy + mood).isNotEmpty()) producer.runTransaction { lineSeries { (energy + mood).forEach { r -> series(r.map { it.first }, r.map { it.second }) } } } }
     @Composable
-    fun scaleLine(color: Color) = LineCartesianLayer.rememberLine(
+    fun scaleLine(color: Color, thick: Float, lone: Boolean) = LineCartesianLayer.rememberLine(
         fill = LineCartesianLayer.LineFill.single(fill(color)),
-        stroke = LineCartesianLayer.LineStroke.Continuous(thicknessDp = 2.5f),
+        stroke = LineCartesianLayer.LineStroke.Continuous(thicknessDp = thick),
         // A lone day has no segment to draw: the dot keeps it visible.
-        pointProvider = LineCartesianLayer.PointProvider.single(LineCartesianLayer.Point(rememberShapeComponent(fill(color), CorneredShape.Pill), 6f)),
+        pointProvider = if (lone) LineCartesianLayer.PointProvider.single(LineCartesianLayer.Point(rememberShapeComponent(fill(color), CorneredShape.Pill), 6f)) else null,
     )
-    val eLine = scaleLine(c.energy)
-    val mLine = scaleLine(c.mood)
+    val lines = energy.map { scaleLine(c.energy, 1.75f, it.size == 1) } + mood.map { scaleLine(c.mood, 3f, it.size == 1) }
+    val ends = listOf(Triple("Energy", energy, c.energy), Triple("Mood", mood, c.mood))
+        .mapNotNull { (name, r, color) -> r.lastOrNull()?.last()?.let { LineEnd(name, it.first, it.second, color.toArgb()) } }
+    val names = ends.map { it.name } + if (points.isEmpty()) emptyList() else listOf("PHQ-9")
+    val measurer = rememberTextMeasurer()
+    val room = with(LocalDensity.current) { (names.maxOfOrNull { measurer.measure(it, AppType.tab).size.width } ?: 0).toDp() } + 10.dp
+    val face = LocalFontFamilyResolver.current.resolve(AppType.tab.fontFamily, FontWeight.SemiBold).value as android.graphics.Typeface
     InsetCard {
-        Text("Mood", style = AppType.headline, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l))
-        Text("${first.format(fmt)} – ${first.plusDays(days.size - 1L).format(fmt)} · 1 to 5", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l))
-        Row(Modifier.padding(start = AppSpace.l, top = AppSpace.s), horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically) {
-            listOf("Energy" to c.energy, "Mood" to c.mood).forEach { (name, col) ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(col))
-                    Text(name, style = AppType.footnote, color = c.secondaryLabel)
-                }
-            }
-            if (steps.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                Box(Modifier.size(width = 2.dp, height = 12.dp).background(c.pill))
-                Text("Dose step", style = AppType.footnote, color = c.secondaryLabel)
-            }
-            if (points.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(c.label))
-                Text("PHQ-9", style = AppType.footnote, color = c.secondaryLabel)
-            }
-        }
-        ScrubChartHost(
-            rememberCartesianChart(
-                rememberLineCartesianLayer(
-                    LineCartesianLayer.LineProvider.series(energy.map { eLine } + mood.map { mLine }),
-                    rangeProvider = CartesianLayerRangeProvider.fixed(minX = -0.5, maxX = days.size.toDouble(), minY = minY, maxY = 5.0),
+        Text("Mood and energy", style = AppType.headline, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l))
+        Text("$span · 1 to 5", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l))
+        if (names.all { it == "PHQ-9" }) Text(
+            "No mood or energy logged on these days.", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(AppSpace.l),
+        ) else Box(Modifier.clearAndSetSemantics { contentDescription = spoken }) {
+            ScrubChartHost(
+                rememberCartesianChart(
+                    rememberLineCartesianLayer(
+                        LineCartesianLayer.LineProvider.series(lines),
+                        // Over 5 stand the strengths of the dose steps, under 1 lies the questionnaire's hairline.
+                        rangeProvider = CartesianLayerRangeProvider.fixed(
+                            minX = -0.5, maxX = days.size.toDouble(), minY = if (points.isEmpty()) 1.0 else -1.0, maxY = if (steps.isEmpty()) 5.0 else 6.0,
+                        ),
+                    ),
+                    startAxis = startAxis(1.0, CartesianValueFormatter { _, y, _ -> if (y in SCALE_LINES) y.roundToInt().toString() else " " }).copy(guideline = null),
+                    endAxis = bandAxis(room),
+                    bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> date(x) }, 7),
+                    marker = rememberScrubMarker(c.energy) { x ->
+                        val d = days.getOrNull(x.roundToInt())
+                        (listOfNotNull(
+                            d?.get("energy").num()?.let { "Energy %.1f".format(it) }, d?.get("valence").num()?.let { "Mood %.1f".format(it) },
+                        ) + date(x)).joinToString(" · ")
+                    },
+                    decorations = listOf(
+                        MoodNotches(
+                            steps.map { it.toDouble() to mg(it) }, points.map { (x, total) -> x to "$total of 27" }, ends, chartText(),
+                            rememberAxisLabelComponent(color = c.label, typeface = face, textSize = AppType.tab.fontSize),
+                            c.label.toArgb(), c.separator.toArgb(), c.card.toArgb(),
+                        ),
+                    ),
                 ),
-                startAxis = startAxis(1.0, CartesianValueFormatter { _, y, _ -> if (y < 1) " " else y.roundToInt().toString() }),
-                bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> first.plusDays(x.toLong()).format(fmt) }, if (days.size > 31) 15 else 7),
-                marker = rememberScrubMarker(c.energy) { x ->
-                    val d = days.getOrNull(x.roundToInt())
-                    (listOfNotNull(
-                        d?.get("energy").num()?.let { "Energy %.1f".format(it) }, d?.get("valence").num()?.let { "Mood %.1f".format(it) },
-                    ) + first.plusDays(x.toLong()).format(fmt)).joinToString(" · ")
-                },
-                decorations = listOf(DoseWindows(steps.map { it.toDouble() to it.toDouble() }, c.pill.toArgb(), alpha = 0), PhqPoints(points, c.label.toArgb())),
-            ),
-            producer, 200.dp,
-        )
+                producer, 230.dp,
+            )
+        }
         // No-break spaces: a line breaks only after a "·", never inside one step.
         if (steps.isNotEmpty()) Text(
-            steps.joinToString("\u00A0· ") { "${Api.mgLabel(days[it]["mg"].num()!!)} from ${first.plusDays(it.toLong()).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))}".replace(' ', '\u00A0') },
+            stepText.joinToString("\u00A0· ") { it.replace(' ', '\u00A0') },
             style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l),
         )
     }
 }
 
-/** Each questionnaire total as a dot with its number above, in the lane y 0..1 under the mood lines (x as the chart's). */
-private class PhqPoints(private val points: List<Pair<Double, Int>>, private val color: Int) : Decoration {
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textAlign = android.graphics.Paint.Align.CENTER }
+/**
+ * Left edge of the label of each notch at [xs] (ascending), or null where it has no room: right of the notch when it ends
+ * before the next one, else left of it when nothing stands there.
+ */
+internal fun labelSpots(xs: List<Float>, widths: List<Float>, gap: Float, left: Float, right: Float): List<Float?> {
+    var free = left
+    return xs.mapIndexed { i, x ->
+        val w = widths[i]
+        val spot = if (x + gap + w <= xs.getOrElse(i + 1) { right }) x + gap else (x - gap - w).takeIf { it >= free }
+        free = maxOf(x, (spot ?: x) + w) + gap
+        spot
+    }
+}
+
+/** The last point of a line, named at the right edge of the plot. */
+private class LineEnd(val name: String, val x: Double, val y: Double, val color: Int)
+
+/** Where the mood chart writes its scale and draws a hairline. */
+private val SCALE_LINES = listOf(1.0, 3.0, 5.0)
+
+/** What was said, on the mood chart: [steps] as tall notches, [phq] on a hairline at the foot; and the [ends] of the lines with their names. */
+private class MoodNotches(
+    private val steps: List<Pair<Double, String>>, private val phq: List<Pair<Double, String>>, private val ends: List<LineEnd>,
+    private val text: TextComponent, private val said: TextComponent, private val ink: Int, private val hair: Int, private val card: Int,
+) : Decoration {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+
+    private fun CartesianDrawingContext.py(v: Double) =
+        ranges.getYRange(null).let { layerBounds.bottom - ((v - it.minY) / it.length).toFloat() * layerBounds.height() }
+
+    private fun CartesianDrawingContext.line(x1: Float, y1: Float, x2: Float, y2: Float, color: Int, dp: Float) {
+        paint.color = color
+        paint.strokeWidth = dpToPx(dp)
+        canvas.drawLine(x1, y1, x2, y2, paint)
+    }
+
+    override fun drawUnderLayers(context: CartesianDrawingContext) = with(context) {
+        SCALE_LINES.forEach { line(layerBounds.left, py(it), layerBounds.right, py(it), hair, 0.5f) }
+    }
 
     override fun drawOverLayers(context: CartesianDrawingContext) = with(context) {
         val b = layerBounds
-        fun px(x: Double) = b.left + layerDimensions.startPadding + ((x - ranges.minX) / ranges.xStep).toFloat() * layerDimensions.xSpacing - scroll
-        val lane = b.height() / 5 // y 0..1 of the fixed 0..5 range
-        paint.color = color
-        paint.textSize = spToPx(11f)
-        paint.isFakeBoldText = true
-        points.forEach { (x, total) ->
-            val cx = px(x)
-            canvas.drawCircle(cx, b.bottom - lane * 0.3f, dpToPx(4f), paint)
-            val label = total.toString()
-            val half = paint.measureText(label) / 2
-            canvas.drawText(label, cx.coerceIn(b.left + half, b.right - half), b.bottom - lane * 0.3f - dpToPx(7f), paint)
+        /** Notches from [top] to [bottom], each with a gap in what it cuts, and their labels beside the upper end. */
+        fun notches(list: List<Pair<Double, String>>, top: Float, bottom: Float) {
+            val xs = list.map { px(it.first) }
+            val spots = labelSpots(xs, list.map { said.getWidth(this, it.second) }, dpToPx(5f), b.left, b.right)
+            xs.forEachIndexed { i, x ->
+                line(x, top, x, bottom, card, 6f)
+                line(x, top, x, bottom, ink, 2f)
+                spots[i]?.let { said.draw(this, list[i].second, it, top, Position.Horizontal.End, Position.Vertical.Bottom) }
+            }
+        }
+        val right = b.right + dpToPx(8f)
+        val apart = spToPx(14f)
+        val byHeight = ends.sortedByDescending { it.y }
+        val close = byHeight.size == 2 && py(byHeight[1].y) - py(byHeight[0].y) < apart
+        val middle = byHeight.map { py(it.y) }.average().toFloat()
+        notches(steps, b.top, if (phq.isEmpty()) b.bottom else py(0.8))
+        byHeight.forEachIndexed { i, e ->
+            paint.color = card
+            canvas.drawCircle(px(e.x), py(e.y), dpToPx(6f), paint)
+            paint.color = e.color
+            canvas.drawCircle(px(e.x), py(e.y), dpToPx(4f), paint)
+            text.draw(this, e.name, right, if (close) middle + (i - 0.5f) * apart else py(e.y), Position.Horizontal.End, Position.Vertical.Center)
+        }
+        if (phq.isNotEmpty()) {
+            val y = py(-0.7)
+            line(b.left, y, b.right, y, hair, 2f)
+            notches(phq, y - spToPx(18f), y + dpToPx(5f))
+            text.draw(this, "PHQ-9", right, y, Position.Horizontal.End, Position.Vertical.Center)
         }
     }
 }
 
 private val MED_ROWS = listOf("day_hr", "rhr", "hrv", "bed_start", "total_min")
 
+/** Times asleep and bedtimes are estimates. */
 @Composable
-private fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObject>) {
+private fun medValue(metric: String, v: Double?): AnnotatedString = when {
+    v == null -> AnnotatedString("—")
+    metric == "total_min" -> circa("${v.roundToInt() / 60} h ${"%02d".format(v.roundToInt() % 60)}") // short enough for its column
+    metric == "bed_start" -> circa(metricValue(metric, v))
+    else -> AnnotatedString(metricValue(metric, v))
+}
+
+@Composable
+internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObject>) {
     val c = AppTheme.colors
     val since = runCatching { LocalDate.parse(started).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())) }.getOrDefault(started)
     val all = (med?.get("all") as? JsonArray)?.mapNotNull { it.obj() }?.associateBy { it["metric"].str() }.orEmpty()
@@ -296,8 +461,8 @@ private fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObje
                 Text("Days with medication vs without", style = AppType.headline)
                 Row {
                     Spacer(Modifier.weight(1f))
-                    listOf("With", "Without", "Change").forEach {
-                        Text(it, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
+                    listOf("With" to 84.dp, "Without" to 84.dp, "Change" to 64.dp).forEach { (name, width) ->
+                        Text(name, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(width))
                     }
                 }
                 MED_ROWS.forEach { m ->
@@ -308,9 +473,9 @@ private fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObje
                     val d = if (w != null && wo != null) (w.roundToInt() - wo.roundToInt()).toDouble() else e["delta"].num() ?: 0.0
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(METRIC[m]?.first ?: m, style = AppType.subhead, modifier = Modifier.weight(1f))
-                        Text(w?.let { metricValue(m, it) } ?: "—", style = AppType.subhead, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
-                        Text(wo?.let { metricValue(m, it) } ?: "—", style = AppType.subhead, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
-                        Text(metricDelta(m, d, null), style = AppType.subhead, color = effectColor(m, d), textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
+                        Text(medValue(m, w), style = AppType.subhead, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(84.dp))
+                        Text(medValue(m, wo), style = AppType.subhead, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(84.dp))
+                        Text(metricDelta(m, d, null), style = AppType.subhead, color = effectColor(m, d), textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
                     }
                 }
                 Text("$nWith days with a dose, $nWithout without, since $since.", style = AppType.footnote, color = c.secondaryLabel)
@@ -334,8 +499,15 @@ private fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObje
             }
             val levels = Api.doseLevels(med).filter { it.n > 0 } // a step with no dose days has nothing to show
             if (levels.isNotEmpty()) {
-                Hairline(Modifier.padding(vertical = AppSpace.xs))
-                ByDose(levels)
+                var open by rememberSaveable { mutableStateOf(false) }
+                Row(
+                    Modifier.fillMaxWidth().clip(AppShape.small).clickable(role = Role.Button) { open = !open }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("By dose", style = AppType.headline, modifier = Modifier.weight(1f))
+                    ExpandChevron(open)
+                }
+                if (open) ByDose(levels)
             }
             Text("Averages from your own data. Other things may play a part. Not medical advice.", style = AppType.footnote, color = c.secondaryLabel)
         }
@@ -355,6 +527,8 @@ internal val BY_DOSE:List<Pair<String, (Map<String, Double?>) -> String?>> = lis
     "Blood pressure" to { m -> m["sys"]?.let { s -> m["dia"]?.let { d -> "${s.roundToInt()}/${d.roundToInt()}" } } },
 )
 
+private val ESTIMATED = setOf("Time asleep", "Bedtime")
+
 /**
  * Steps as columns, measures as rows (as the with / without table above). The label column stays put; the step
  * columns share one scroll state, so from three steps on they slide together and open at the latest.
@@ -366,7 +540,6 @@ private fun ByDose(levels: List<Api.DoseLevel>) {
     LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
     val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     val min = (12 + 84 * LocalDensity.current.fontScale).dp // "11:37 PM" plus a gap, at any text size
-    Text("By dose", style = AppType.headline)
     BoxWithConstraints {
         // Narrow screen or large text: a label beside the values would leave room for one step only, so it goes above them.
         val stack = levels.size > 1 && (maxWidth - 112.dp) / min < 2f
@@ -391,11 +564,8 @@ private fun ByDose(levels: List<Api.DoseLevel>) {
             }
             Line("") { l ->
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        Api.mgLabel(l.mg), style = AppType.footnote.copy(fontWeight = FontWeight.SemiBold), color = c.pill, maxLines = 1,
-                        modifier = Modifier.clip(CircleShape).background(c.pill.copy(alpha = 0.16f)).padding(horizontal = AppSpace.s, vertical = 2.dp),
-                    )
-                    Text(l.from.format(fmt), style = AppType.footnote, color = c.secondaryLabel, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                    Text(Api.mgLabel(l.mg), style = AppType.headline, maxLines = 1)
+                    Text(l.from.format(fmt), style = AppType.footnote, color = c.secondaryLabel, maxLines = 1)
                 }
             }
             Line("Dose days") { Text(it.n.toString(), style = AppType.subhead, fontWeight = FontWeight.SemiBold) }
@@ -403,7 +573,7 @@ private fun ByDose(levels: List<Api.DoseLevel>) {
                 Hairline()
                 Line(label) { l ->
                     val v = value(l.means)
-                    Text(v ?: "—", style = AppType.subhead, color = if (v == null) c.secondaryLabel else c.label, maxLines = 1)
+                    Text(if (v != null && label in ESTIMATED) circa(v) else AnnotatedString(v ?: "—"), style = AppType.subhead, color = if (v == null) c.secondaryLabel else c.label, maxLines = 1)
                 }
             }
             Text(
