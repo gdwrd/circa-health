@@ -14,14 +14,22 @@ SECTIONS
 {
     .header :
     {
+#ifdef MAIN
+        LONG(MAIN_MAGIC) LONG(0) LONG(SystemInit) LONG(BOARD)   /* struct main_header (image.h); mkimg.py fills in the rest */
+        . = 0x40;
+#else
         KEEP(*(.app.flash.header))
         KEEP(*(.app.flash.header.auth))
         . = ALIGN(4);
+#endif
     } > FLASH
+#ifndef MAIN
     ASSERT(SIZEOF(.header) == 0x400, "the image header must be 0x400 bytes")
+#endif
 
     .text :
     {
+        KEEP(*(.selector .main.first))      /* at a fixed place: 0x826400, the rescue's entry; the test switch of a main */
         *(.text* .app.flash.text .app.overlay_a)
         *(.glue_7* .vfp11_veneer .v4_bx .iplt .rel.iplt .igot.plt)      /* linker stubs, all empty here */
         *(.rodata* .app.flash.rodata)
@@ -66,5 +74,8 @@ SECTIONS
     end = 0;        /* newlib's own heap, linked in by the SDK's vsnprintf: there is none, a use faults at once */
 
     App.trace (NOLOAD) : { *(.TRACE*) } > TRACE
+#ifdef MAIN
+    /DISCARD/ : { *(.app.flash.header .app.flash.header.auth) }
+#endif
     /DISCARD/ : { *(.comment .debug* .ARM.attributes .ARM.exidx* .ARM.extab* .note*) }
 }

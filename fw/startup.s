@@ -34,7 +34,7 @@ Default_Handler:
     vector \n\()_Handler
     .endr
     .word HardFault_Handler             @ 5: platform error
-    .irp n, I2S0_TX, I2S0_RX, Timer4_5, GPIO4, GPIO5, UART1, UART0, RTC, SPI0, SPI1, I2C0, I2C1, ADC, Peripheral
+    .irp n, I2S0_RX, I2S0_TX, Timer4_5, GPIO4, GPIO5, UART1, UART0, RTC, SPI0, SPI1, I2C0, I2C1, ADC, Peripheral
     vector \n\()_Handler
     .endr
     .irp n, GDMA0_Channel0, GDMA0_Channel1, GDMA0_Channel2, GDMA0_Channel3, Enhanced_Timer0, Enhanced_Timer1

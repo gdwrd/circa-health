@@ -1,4 +1,5 @@
-"""Builds fw/build/hello.bin (the update file) and hello.map: python fw/build.py.  Needs fw/sdk (get_sdk.py) and a GCC.
+"""Builds the update files in fw/build: python fw/build.py.  rescue.bin (selector and rescue), main_stub.bin (a main to test
+them with), first.bin (both, to install over stock) and hello.bin; a .map each.  Needs fw/sdk (get_sdk.py) and a GCC.
 
 Pinned compiler: Arm GNU Toolchain 14.2.Rel1, used when arm-none-eabi-gcc is on the PATH; else the GCC of Flipper's ufbt.
 """
@@ -30,19 +31,35 @@ def build():
     print(f"compiler: GCC {version}, {gcc}" + ("" if version == PIN else f" (not the pinned {PIN})"))
     OUT.mkdir(exist_ok=True)
     run = lambda *a: subprocess.run([gcc, *CPU, *map(str, a)], check=True)
-    run("-E", "-P", "-x", "c", *INC, HERE / "app.ld.in", "-o", OUT / "app.ld")
-    run(*C, *INC, "-Wall", "-Werror", "-c", HERE / "main.c", "-o", OUT / "main.o")
-    run(*C, *INC, "-w", "-fpermissive", "-c", SDK / get_sdk.SYSTEM_C, "-o", OUT / "system.o")       # GCC 14 refuses one line of it otherwise
-    run("-c", HERE / "startup.s", "-o", OUT / "startup.o")
-    run("-specs=nano.specs", "-nostartfiles", f"-T{OUT / 'app.ld'}", f"-Wl,--gc-sections,--orphan-handling=error,--fatal-warnings,--no-warn-rwx-segments,-Map={OUT / 'hello.map'}",
-        *(OUT / o for o in ("startup.o", "system.o", "main.o")), *(SDK / l for l in get_sdk.LIBS), "-lc", "-lnosys", "-o", OUT / "hello.elf")
     tool = lambda name, *a: subprocess.run([Path(gcc).with_name(Path(gcc).name.replace("gcc", name)), *map(str, a)], check=True, capture_output=True, text=True).stdout
-    tool("objcopy", "-O", "binary", "-S", "--remove-section=App.trace", OUT / "hello.elf", OUT / "hello.raw")
-    image = mkimg.make((OUT / "hello.raw").read_bytes(), VERSION)
-    (OUT / "hello.bin").write_bytes(image)
-    size = {f[0]: int(f[1]) for f in map(str.split, tool("size", "-A", OUT / "hello.elf").splitlines()) if len(f) == 3 and f[1].isdigit()}
-    print(f"hello.bin: {len(image)} bytes; flash {size['.header'] + size['.text'] + size['.data']} (header {size['.header']}, code {size['.text']}, "
-          f"data {size['.data']}), RAM {size['.data'] + size['.bss']}")
+
+    def link(name, define, *sources):
+        """fw/build/<name>.elf, .map and .raw; returns the raw image."""
+        c, at = [*C, *define, *INC], lambda f: OUT / f"{name}{f}"
+        run("-E", "-P", "-x", "c", *define, *INC, HERE / "app.ld.in", "-o", at(".ld"))
+        for s in sources: run(*c, "-Wall", "-Werror", "-c", HERE / f"{s}.c", "-o", at(f"_{s}.o"))
+        run(*c, "-w", "-fpermissive", "-c", SDK / get_sdk.SYSTEM_C, "-o", at("_system.o"))       # GCC 14 refuses one line of it otherwise
+        run("-c", HERE / "startup.s", "-o", at("_startup.o"))
+        run("-specs=nano.specs", "-nostartfiles", f"-T{at('.ld')}", f"-Wl,--gc-sections,--orphan-handling=error,--fatal-warnings,--no-warn-rwx-segments,-Map={at('.map')}",
+            *(at(f"_{s}.o") for s in ("startup", "system", *sources)), *(SDK / l for l in get_sdk.LIBS), "-lc", "-lnosys", "-o", at(".elf"))
+        tool("objcopy", "-O", "binary", "-S", "--remove-section=App.trace", at(".elf"), at(".raw"))
+        size = {f[0]: int(f[1]) for f in map(str.split, tool("size", "-A", at(".elf")).splitlines()) if len(f) == 3 and f[1].isdigit()}
+        print(f"{name}: flash {size['.header'] + size['.text'] + size['.data']} (header {size['.header']}, code {size['.text']}, "
+              f"data {size['.data']}), RAM {size['.data'] + size['.bss']}")
+        return at(".raw").read_bytes()
+
+    def write(name, image):
+        (OUT / name).write_bytes(image)
+        print(f"{name}: {len(image)} bytes")
+        return image
+
+    write("hello.bin", mkimg.make(link("hello", [], "main"), VERSION))
+    rescue = link("rescue", ["-DRESCUE"], "selector", "rescue", "update", "charger")
+    main = write("main_stub.bin", mkimg.make_main(link("main_stub", ["-DMAIN"], "main", "startlog"), b"RT09_NF_stub_1"))
+    entry = mkimg.BASE + mkimg.HDR
+    rescue = rescue.ljust(mkimg.RESCUE, b"\xff")
+    write("rescue.bin", mkimg.make(rescue, b"RT09_NF_rescue_1", entry))
+    write("first.bin", mkimg.make(rescue + main[mkimg.WRAP:], b"RT09_NF_first_1", entry))    # both, for a ring that still has stock
     return OUT / "hello.bin"
 
 
