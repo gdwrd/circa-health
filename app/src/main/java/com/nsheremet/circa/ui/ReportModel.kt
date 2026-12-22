@@ -151,7 +151,7 @@ internal fun ReportModelRows(offer: Boolean, onOffered: () -> Unit) {
         containerColor = c.card,
         title = { Text("Download the model?") },
         text = { Text("Reports are written by ${models[0].label}, a ${gb(models[0].bytes)} file kept on this phone. It downloads over Wi-Fi only.", style = AppType.body) },
-        confirmButton = { TextButton({ download(models[0]); onOffered() }) { Text("Download", color = c.tint) } },
-        dismissButton = { TextButton(onOffered) { Text("Not now", color = c.tint) } },
+        confirmButton = { TextButton({ download(models[0]); onOffered() }) { Text("Download") } },
+        dismissButton = { TextButton(onOffered) { Text("Not now") } },
     )
 }

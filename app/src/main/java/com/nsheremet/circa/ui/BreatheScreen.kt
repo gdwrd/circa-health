@@ -3,7 +3,6 @@ package com.nsheremet.circa.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
-import android.graphics.BlurMaskFilter
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -27,16 +26,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SentimentDissatisfied
 import androidx.compose.material.icons.rounded.SentimentNeutral
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material.icons.rounded.SentimentVeryDissatisfied
 import androidx.compose.material.icons.rounded.SentimentVerySatisfied
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,15 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.nativePaint
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -86,6 +89,12 @@ internal val FACES = listOf(
     Icons.Rounded.SentimentSatisfied, Icons.Rounded.SentimentVerySatisfied,
 )
 private val FACE_NAMES = listOf("Very bad", "Bad", "Okay", "Good", "Very good")
+
+/** How much of a session of [rounds] is done: [fill] (0..1) of [phase] in [round] (from 1). */
+internal fun sessionProgress(round: Int, rounds: Int, phase: String, fill: Float): Float {
+    val i = PHASES.indexOfFirst { it.first == phase }
+    return ((round - 1) * 19 + PHASES.take(i).sumOf { it.second } + PHASES[i].second * fill) / (rounds * 19)
+}
 
 private fun mss(s: Long) = "%d:%02d".format(s / 60, s % 60)
 
@@ -182,7 +191,7 @@ fun BreatheScreen(onBack: () -> Unit) {
                         Orb(idle, box = 224.dp) { Text("4 · 7 · 8", style = AppType.display) }
                         Text("In through the nose 4 s, hold 7 s, out through the mouth 8 s.", style = AppType.subhead, color = c.secondaryLabel, textAlign = TextAlign.Center)
                         PhaseBar()
-                        Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.fillMaxWidth().clip(AppShape.small).clickable { expanded = !expanded }.heightIn(min = 48.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("What the evidence says", style = AppType.footnote, color = c.secondaryLabel)
                                 ExpandChevron(expanded)
@@ -198,22 +207,20 @@ fun BreatheScreen(onBack: () -> Unit) {
                     }
                 }
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                        InsetCard {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Rounds", style = AppType.body, modifier = Modifier.weight(1f))
-                                Stepper("−", "Fewer rounds", rounds > 3) { rounds--; ctx.breathRounds = rounds; haptic.tick() }
-                                Text("$rounds", style = AppType.headline, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = AppSpace.s))
-                                Stepper("+", "More rounds", rounds < 12) { rounds++; ctx.breathRounds = rounds; haptic.tick() }
+                    Group {
+                        GroupRow("Rounds", "About ${mss(rounds * 19L)}", trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilledTonalIconButton({ rounds--; ctx.breathRounds = rounds; haptic.tick() }, enabled = rounds > 3) { Icon(Icons.Rounded.Remove, "Fewer rounds") }
+                                Text("$rounds", style = AppType.headline, textAlign = TextAlign.Center, modifier = Modifier.widthIn(min = 40.dp))
+                                FilledTonalIconButton({ rounds++; ctx.breathRounds = rounds; haptic.tick() }, enabled = rounds < 12) { Icon(Icons.Rounded.Add, "More rounds") }
                             }
-                        }
-                        Text("About ${mss(rounds * 19L)}", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l))
+                        })
                     }
                 }
                 item { FeelCard("How do you feel?", feelBefore) { feelBefore = it } }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                        TintButton("Begin", onClick = ::begin)
+                        TintButton("Begin", main = true, onClick = ::begin)
                         guard?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
                     }
                 }
@@ -225,7 +232,7 @@ fun BreatheScreen(onBack: () -> Unit) {
             else -> {
                 item {
                     HeroCard {
-                        ScoreRing(1f, Modifier.size(200.dp), RingState.PROGRESS) {
+                        ScoreRing(done / rounds.toFloat(), Modifier.size(200.dp), RingState.PROGRESS) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(mss((endMs - startMs) / 1000), style = AppType.display)
                                 Text("$done rounds", style = AppType.subhead, color = c.secondaryLabel)
@@ -235,7 +242,7 @@ fun BreatheScreen(onBack: () -> Unit) {
                             Row {
                                 Text("${samples.first().second}", Modifier.alignByBaseline(), style = AppType.largeTitle)
                                 Text(" → ", style = AppType.title, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-                                Text("${samples.last().second}", Modifier.alignByBaseline(), color = c.heart, style = AppType.largeTitle)
+                                Text("${samples.last().second}", Modifier.alignByBaseline(), style = AppType.largeTitle)
                                 Text(" bpm", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                             }
                             val low = samples.minBy { it.second }
@@ -247,7 +254,7 @@ fun BreatheScreen(onBack: () -> Unit) {
                 item { FeelCard("And now?", feelAfter) { feelAfter = it } }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                        TintButton("Done") {
+                        TintButton("Done", main = true) {
                             if (saving) return@TintButton
                             saving = true; error = null
                             scope.launch {
@@ -265,7 +272,8 @@ fun BreatheScreen(onBack: () -> Unit) {
     }
 }
 
-/** The running session's hero card; [light] is the session's growing list of pulse readings (wave hidden while empty). */
+/** The running session's hero card, with the only wavy progress of the app (flat under reduce-motion); [light] is the session's growing list of pulse readings (wave hidden while empty). */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BreatheRunning(
     phase: String, left: Int, scale: Float, fill: Float, round: Int, rounds: Int,
@@ -283,31 +291,29 @@ internal fun BreatheRunning(
         }
         AnimatedVisibility(light.isNotEmpty()) { PulseWave(light, Modifier.fillMaxWidth().height(96.dp)) }
         PhaseBar(PHASES.indexOfFirst { it.first == phase }, fill)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(rounds) { Box(Modifier.size(8.dp).clip(CircleShape).background(if (it < round) c.breathe else c.emptySegment)) }
-        }
+        val done = sessionProgress(round, rounds, phase, fill)
+        LinearWavyProgressIndicator({ done }, Modifier.fillMaxWidth(), amplitude = { if (reduce) 0f else 1f })
         Text("Round $round of $rounds", style = AppType.subhead, color = c.secondaryLabel)
         val line = samples.lastOrNull()?.let { "${it.second} bpm · started at ${samples.first().second}" } ?: hrNote ?: "—"
-        Text(line, style = AppType.subhead, color = if (samples.isEmpty() && hrNote != null) c.secondaryLabel else c.heart, textAlign = TextAlign.Center)
+        Text(line, style = AppType.subhead, color = if (samples.isEmpty()) c.secondaryLabel else c.label, textAlign = TextAlign.Center)
     }
 }
 
-/** Hero group: radial mint tint fading into the card, content centred. */
+/** Hero card, content centred. */
 @Composable
 private fun HeroCard(content: @Composable () -> Unit) {
-    val c = AppTheme.colors
     InsetCard {
         Column(
-            Modifier.fillMaxWidth().background(Brush.radialGradient(listOf(c.breathe.copy(alpha = 0.12f), c.breathe.copy(alpha = 0f)))).padding(AppSpace.xl),
+            Modifier.fillMaxWidth().padding(AppSpace.xl),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.m),
         ) { content() }
     }
 }
 
-/** Breathing orb: breatheLight -> breathe radial fill, blurred glow, two faint ripple rings; [scale] 0.6..1 sizes it, [fade] is its alpha. */
+/** Breathing orb on `primaryContainer` with two faint ripple rings; [scale] 0.6..1 sizes it, [fade] is its alpha. */
 @Composable
 private fun Orb(scale: Float, fade: Float = 1f, box: Dp = 260.dp, content: @Composable BoxScope.() -> Unit) {
-    val c = AppTheme.colors
+    val s = MaterialTheme.colorScheme
     // Ripples drift outwards and fade; still under reduce-motion.
     val t = if (LocalReduceMotion.current) 0.25f else rememberInfiniteTransition(label = "ripple")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "ripple").value
@@ -317,20 +323,11 @@ private fun Orb(scale: Float, fade: Float = 1f, box: Dp = 260.dp, content: @Comp
             val r = 104.dp.toPx() * scale
             for (k in 0..1) {
                 val f = (t + k * 0.5f) % 1f
-                drawCircle(c.breathe.copy(alpha = 0.3f * (1 - f)), r * (1.04f + 0.2f * f), style = Stroke(1.5.dp.toPx()))
+                drawCircle(s.primary.copy(alpha = 0.3f * (1 - f)), r * (1.04f + 0.2f * f), style = Stroke(1.5.dp.toPx()))
             }
-            drawIntoCanvas {
-                val glow = Paint().nativePaint.apply {
-                    isAntiAlias = true
-                    color = c.breathe.copy(alpha = c.glow).toArgb()
-                    maskFilter = BlurMaskFilter(r * 0.3f, BlurMaskFilter.Blur.NORMAL)
-                }
-                it.nativeCanvas.drawCircle(center.x, center.y, r, glow)
-            }
-            drawCircle(Brush.radialGradient(listOf(c.breatheLight.copy(alpha = 0.6f), c.breathe.copy(alpha = 0.35f)), center - Offset(r * 0.3f, r * 0.3f), r * 1.3f), r)
-            drawCircle(c.breathe.copy(alpha = 0.5f), r, style = Stroke(1.dp.toPx()))
+            drawCircle(s.primaryContainer, r)
         }
-        content()
+        CompositionLocalProvider(LocalContentColor provides s.onPrimaryContainer) { content() }
     }
 }
 
@@ -343,7 +340,7 @@ private fun PhaseBar(current: Int = -1, fill: Float = 1f) {
             val f = when { current < 0 || i < current -> 1f; i == current -> fill; else -> 0f }
             Column(Modifier.weight(secs.toFloat()), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                 Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(c.emptySegment)) {
-                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(CircleShape).background(Brush.horizontalGradient(listOf(c.breathe, c.breatheLight))))
+                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(CircleShape).background(c.tint))
                 }
                 Text("$name $secs\u00A0s", style = AppType.footnote, color = if (i == current) c.label else c.secondaryLabel, maxLines = 1)
             }
@@ -351,19 +348,10 @@ private fun PhaseBar(current: Int = -1, fill: Float = 1f) {
     }
 }
 
-@Composable
-private fun Stepper(sign: String, name: String, enabled: Boolean, onClick: () -> Unit) {
-    val c = AppTheme.colors
-    Box(
-        Modifier.size(44.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = name, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Text(sign, style = AppType.title, color = if (enabled) c.tint else c.secondaryLabel) }
-}
-
 /** Five faces, 1..5; tapping the selected one clears it (optional). */
 @Composable
 private fun FeelCard(title: String, value: Int?, onPick: (Int?) -> Unit) {
-    val c = AppTheme.colors
+    val s = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     InsetCard {
         Text(title, style = AppType.body, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.m))
@@ -371,9 +359,10 @@ private fun FeelCard(title: String, value: Int?, onPick: (Int?) -> Unit) {
             FACES.forEachIndexed { i, icon ->
                 val n = i + 1
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.RadioButton) { haptic.tick(); onPick(if (value == n) null else n) },
+                    Modifier.size(48.dp).clip(CircleShape).background(if (value == n) s.secondaryContainer else Color.Transparent)
+                        .selectable(value == n, role = Role.RadioButton) { haptic.tick(); onPick(if (value == n) null else n) },
                     contentAlignment = Alignment.Center,
-                ) { Icon(icon, FACE_NAMES[i], tint = if (value == n) c.breathe else c.secondaryLabel, modifier = Modifier.size(32.dp)) }
+                ) { Icon(icon, FACE_NAMES[i], tint = if (value == n) s.onSecondaryContainer else s.onSurfaceVariant, modifier = Modifier.size(32.dp)) }
             }
         }
     }

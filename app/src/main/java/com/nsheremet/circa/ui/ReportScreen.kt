@@ -7,13 +7,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,28 +25,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Coffee
-import androidx.compose.material.icons.rounded.Cookie
-import androidx.compose.material.icons.rounded.ElectricBolt
-import androidx.compose.material.icons.rounded.Hotel
-import androidx.compose.material.icons.rounded.SmokingRooms
 import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.HorizontalRule
-import androidx.compose.material.icons.rounded.Medication
-import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.WbTwilight
-import androidx.compose.material.icons.rounded.WineBar
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -59,7 +45,14 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,13 +65,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -93,6 +83,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -221,67 +213,30 @@ private fun title(kind: String): Pair<String, ImageVector> = when (kind) {
     else -> "Body signals" to Icons.Rounded.MonitorHeart
 }
 
-/** PLAN12 Cards table: the hero by its verdict, the others by kind. */
+/** The one loading look of Reports: the stock indicator, still under reduce-motion. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun accent(card: ReportCard): Color = AppTheme.colors.run {
-    when (card.kind) {
-        "today" -> when (card.verdict) { "push" -> activity; "easy" -> breathe; "rest" -> sleep; else -> readiness }
-        "night" -> sleep
-        "yesterday" -> activity
-        "tonight" -> sleepLight
-        "week_overview" -> tint
-        "week_sleep" -> sleep
-        "week_activity" -> activity
-        "week_mind" -> breathe
-        "week_effects" -> readiness
-        else -> heart
-    }
-}
-
-@Composable
-private fun wash(verdict: String?): Color = AppTheme.colors.run {
-    when (verdict) { "push" -> pushWash; "easy" -> easyWash; "rest" -> restWash; else -> steadyWash }
-}
-
-/** Loading bars in place of a note: [lines] rounded bars one note line apart, the last shorter, a highlight sweeping across. */
-@Composable
-private fun NoteSkeleton(lines: Int) {
-    val base = AppTheme.colors.emptySegment
-    val shine = base.copy(alpha = base.alpha * 0.35f)
-    val reduce = LocalReduceMotion.current
-    val sweep by rememberInfiniteTransition(label = "shimmer")
-        .animateFloat(-0.5f, 1.5f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "sweep")
-    val lineH = with(LocalDensity.current) { AppType.note.lineHeight.toDp() }
-    Canvas(Modifier.fillMaxWidth().height(lineH * lines)) {
-        val bar = 11.dp.toPx()
-        val x = (if (reduce) -1f else sweep) * size.width
-        val brush = Brush.linearGradient(listOf(base, shine, base), Offset(x - size.width * 0.3f, 0f), Offset(x + size.width * 0.3f, 0f))
-        repeat(lines) { i ->
-            val w = size.width * if (i == lines - 1) 0.6f else 1f
-            drawRoundRect(brush, Offset(0f, i * lineH.toPx() + (lineH.toPx() - bar) / 2), Size(w, bar), CornerRadius(bar / 2))
-        }
-    }
+private fun Waiting() = Box(Modifier.fillMaxWidth().semantics { contentDescription = "Loading" }, contentAlignment = Alignment.Center) {
+    if (LocalReduceMotion.current) LoadingIndicator({ 1f }) else LoadingIndicator()
 }
 
 /**
  * One card. [onOpen] set = the compact form on Today: verdict word and the note's first two sentences, a chevron, no advice.
- * [writing]: a write is running, so a [ReportCard.pending] card shows loading bars until its note lands.
+ * [writing]: a write is running, so a [ReportCard.pending] card shows the loading indicator until its note lands.
  * [rail] (DT4, the page's hero): the note becomes the timeline's morning node written at [morningAt]; [after] draws the rest of the rail.
  */
 @Composable
 internal fun ReportCardView(
     card: ReportCard, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null, writing: Boolean = false,
-    rail: Boolean = false, morningAt: Long? = null, after: (@Composable (Color) -> Unit)? = null, week: JsonObject? = null,
+    rail: Boolean = false, morningAt: Long? = null, after: (@Composable () -> Unit)? = null, week: JsonObject? = null,
 ) {
-    val skeleton = writing && card.pending && onOpen == null
+    val waiting = writing && card.pending && onOpen == null
     val c = AppTheme.colors
-    val a = accent(card)
     val haptic = LocalHapticFeedback.current
     val hero = card.kind == "today"
     InsetCard(modifier) {
         Column(
             Modifier.fillMaxWidth()
-                .then(if (hero) wash(card.verdict).let { w -> Modifier.background(Brush.verticalGradient(listOf(w, w.copy(alpha = 0f)))) } else Modifier)
                 .then(if (onOpen != null) Modifier.clickable(role = Role.Button) { haptic.tick(); onOpen() } else Modifier)
                 .padding(AppSpace.l),
         ) {
@@ -289,31 +244,27 @@ internal fun ReportCardView(
             // DT4: an earlier day's first card is named by its weekday, not "Today".
             val name = if (hero && card.date != LocalDate.now()) card.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault()) else title
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(26.dp).background(a.copy(alpha = 0.16f), RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = a, modifier = Modifier.size(16.dp))
-                }
-                Text(name, style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = a, modifier = Modifier.padding(start = AppSpace.s).weight(1f))
+                LeadIcon(icon, 28.dp)
+                Text(name, style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.tint, modifier = Modifier.padding(start = AppSpace.s).weight(1f))
                 if (onOpen != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Open report", tint = c.secondaryLabel)
             }
-            if (hero) Text(card.verdict.orEmpty().replaceFirstChar { it.titlecase(Locale.getDefault()) }, style = AppType.largeTitle, color = a, modifier = Modifier.padding(top = AppSpace.m))
+            if (hero) Text(card.verdict.orEmpty().replaceFirstChar { it.titlecase(Locale.getDefault()) }, style = AppType.largeTitle, modifier = Modifier.padding(top = AppSpace.m))
             if (rail) {
                 // DT4: the morning note is the rail's first node; [after] adds the day's events, updates and the pill.
-                RailRow(a, first = true, last = after == null, node = 28.dp, nodeTop = 0.dp, dot = {
-                    Box(Modifier.size(28.dp).background(a, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.WbSunny, null, tint = AppTheme.colors.onTint, modifier = Modifier.size(16.dp)) }
-                }) {
+                RailRow(first = true, last = after == null, node = 28.dp, nodeTop = 0.dp, dot = { LeadIcon(Icons.Rounded.WbSunny, 28.dp) }) {
                     Column {
-                        NodeHeader(morningAt?.toDouble(), "Morning", a)
-                        CardBody(card, a, onOpen, skeleton, hero, week)
+                        NodeHeader(morningAt?.toDouble(), "Morning")
+                        CardBody(card, onOpen, waiting, hero, week)
                     }
                 }
-                after?.invoke(a)
-            } else CardBody(card, a, onOpen, skeleton, hero, week)
+                after?.invoke()
+            } else CardBody(card, onOpen, waiting, hero, week)
         }
     }
 }
 
 @Composable
-private fun CardBody(card: ReportCard, a: Color, onOpen: (() -> Unit)?, skeleton: Boolean, hero: Boolean, week: JsonObject?) {
+private fun CardBody(card: ReportCard, onOpen: (() -> Unit)?, waiting: Boolean, hero: Boolean, week: JsonObject?) {
     val c = AppTheme.colors
     Column {
             // LW6: the effects card shows its facts as rows in place of the note.
@@ -323,18 +274,18 @@ private fun CardBody(card: ReportCard, a: Color, onOpen: (() -> Unit)?, skeleton
                     Text(clockText(if (f.trimEnd().endsWith(".")) f else f.trimEnd() + "."), style = AppType.note, modifier = Modifier.padding(vertical = AppSpace.m))
                 }
             } else
-            // While writing: loading bars (null) first, the written note cross-fades in.
+            // While writing: the loading indicator (null) first, the written note cross-fades in.
             Crossfade(
-                if (skeleton) null else if (onOpen != null) card.note.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ") else card.note,
+                if (waiting) null else if (onOpen != null) card.note.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ") else card.note,
                 // Capped measure: the full-width hero on an unfolded screen would run ~100 characters a line.
                 Modifier.padding(top = if (hero) AppSpace.xs else AppSpace.m).widthIn(max = 640.dp).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
                 spring(stiffness = Spring.StiffnessMediumLow), label = "note",
-            ) { if (it == null) NoteSkeleton(if (hero) 5 else 4) else Text(clockText(it), style = AppType.note) }
+            ) { if (it == null) Waiting() else Text(clockText(it), style = AppType.note) }
             // The fallback already ends with the advice lines: show a row only for a line it does not contain.
-            val advice = card.advice.filter { card.written != null || skeleton || !card.fallback.contains(it.trim().removeSuffix("."), ignoreCase = true) }
+            val advice = card.advice.filter { card.written != null || waiting || !card.fallback.contains(it.trim().removeSuffix("."), ignoreCase = true) }
             if (onOpen == null && advice.isNotEmpty()) {
                 Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.m))
-                AdviceRows(advice, a)
+                AdviceRows(advice)
             }
             // Fixed text from the app, never the model's (PLAN12: Body signals keeps today's rules).
             if (onOpen == null && card.kind == "body" && card.verdict == "watch") Text(
@@ -346,18 +297,18 @@ private fun CardBody(card: ReportCard, a: Color, onOpen: (() -> Unit)?, skeleton
                 LaunchedEffect(card.kind, card.verdict, card.date) { graph = runCatching { graphFor(ctx, card, week) }.getOrNull() }
                 graph?.let { g ->
                     Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.s))
-                    g(a)
+                    g(c.tint)
                 }
             }
     }
 }
 
 @Composable
-private fun AdviceRows(advice: List<String>, a: Color, modifier: Modifier = Modifier) {
+private fun AdviceRows(advice: List<String>, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
         advice.forEach { line ->
             Row {
-                Icon(Icons.Rounded.CheckCircle, null, tint = a, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.CheckCircle, null, tint = AppTheme.colors.tint, modifier = Modifier.size(20.dp))
                 Text(clockText(line), style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = AppSpace.s))
             }
         }
@@ -369,9 +320,9 @@ private fun AdviceRows(advice: List<String>, a: Color, modifier: Modifier = Modi
  * Rows touch, so each draws its own rail segments above and below its node and the rail reads as one line.
  */
 @Composable
-private fun RailRow(a: Color, first: Boolean, last: Boolean, node: Dp, nodeTop: Dp, dot: @Composable () -> Unit, content: @Composable () -> Unit) {
+private fun RailRow(first: Boolean, last: Boolean, node: Dp, nodeTop: Dp, dot: @Composable () -> Unit, content: @Composable () -> Unit) {
     val gap = if (first) 0.dp else AppSpace.l
-    val rail = a.copy(alpha = 0.3f)
+    val rail = AppTheme.colors.separator
     Row(
         Modifier.fillMaxWidth().drawBehind {
             val x = 14.dp.toPx()
@@ -388,16 +339,16 @@ private fun RailRow(a: Color, first: Boolean, last: Boolean, node: Dp, nodeTop: 
 
 /** A note's first line, 28 dp tall to sit level with its node: the time in the time column, then what it is. */
 @Composable
-private fun NodeHeader(at: Double?, what: String, a: Color) {
+private fun NodeHeader(at: Double?, what: String) {
     Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically) {
         if (at != null) TimeCol(at)
-        Text(what, style = AppType.footnote.copy(fontWeight = FontWeight.SemiBold), color = a)
+        Text(what, style = AppType.footnote.copy(fontWeight = FontWeight.SemiBold), color = AppTheme.colors.tint)
     }
 }
 
 @Composable
 private fun TimeCol(at: Double) =
-    Text(clock(at), style = AppType.footnote.copy(fontFeatureSettings = "tnum"), color = AppTheme.colors.secondaryLabel, modifier = Modifier.width(if (clock(0.0).length > 5) 68.dp else 48.dp)) // "12:55 PM" needs more than "12:55"
+    Text(clock(at), style = AppType.footnote.copy(fontFeatureSettings = "tnum"), color = AppTheme.colors.secondaryLabel, modifier = Modifier.width(if (clock(0.0).length > 5) 72.dp else 48.dp)) // "12:55 PM" needs more than "12:55"
 
 private fun JsonObject.t() = this["t"].num() ?: 0.0
 private fun JsonObject.isEvening() = (this["evening"] as? JsonPrimitive)?.content == "true"
@@ -409,41 +360,31 @@ internal fun halfHours(events: List<JsonObject>): List<List<JsonObject>> =
         rows
     }
 
-/** The tinted chip the Today screen uses for that kind: a disc in its colour, intakes a quiet rounded square. */
+private fun JsonObject.kind() = (this["kind"] as? JsonPrimitive)?.content.orEmpty()
+
+/** The event kinds the ring or the phone saw; every other kind is something the user said. */
+private val MEASURED = mapOf(
+    "wake" to Icons.Rounded.WbTwilight, "walk" to Icons.Rounded.DirectionsWalk, "steps" to Icons.Rounded.DirectionsWalk,
+    "run" to Icons.Rounded.DirectionsRun, "ride" to Icons.Rounded.DirectionsBike, "workout" to Icons.Rounded.FitnessCenter,
+)
+
 @Composable
-private fun EventChip(kind: String) {
-    val c = AppTheme.colors
-    val (icon, color) = when (kind) {
-        "tired" -> Icons.Rounded.Bedtime to c.sleep
-        "flat" -> Icons.Rounded.HorizontalRule to c.stageCore
-        "wired" -> Icons.Rounded.Bolt to c.stageAwake
-        "good" -> Icons.Rounded.WbSunny to c.readiness
-        "wake" -> Icons.Rounded.WbTwilight to c.sleep
-        "walk", "steps" -> Icons.Rounded.DirectionsWalk to c.activity
-        "ride" -> Icons.Rounded.DirectionsBike to c.activity
-        "workout" -> Icons.Rounded.FitnessCenter to c.activity
-        "coffee" -> Icons.Rounded.Coffee to null
-        "alcohol" -> Icons.Rounded.WineBar to null
-        "meal" -> Icons.Rounded.Restaurant to null
-        "dose" -> Icons.Rounded.Medication to null
-        "snack" -> Icons.Rounded.Cookie to null
-        "energy" -> Icons.Rounded.ElectricBolt to null
-        "nicotine" -> Icons.Rounded.SmokingRooms to null
-        "nap" -> Icons.Rounded.Hotel to null
-        else -> Icons.Rounded.HorizontalRule to null
-    }
-    Box(
-        Modifier.size(24.dp).background((color ?: c.secondaryLabel).copy(alpha = 0.14f), if (color != null) CircleShape else RoundedCornerShape(6.dp)),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = color ?: c.label, modifier = Modifier.size(14.dp)) }
+private fun eventIcon(kind: String): ImageVector =
+    MEASURED[kind] ?: feelingLooks()[kind]?.first ?: INTAKES.firstOrNull { it.first == kind }?.third ?: Icons.Rounded.HorizontalRule
+
+/** On the rail: a notch across it for a row with something the user said, else the block of a measured entry, as in [EntryRow]. */
+@Composable
+private fun EventMark(row: List<JsonObject>) = Box(Modifier.size(14.dp, 8.dp), contentAlignment = Alignment.Center) {
+    if (row.any { it.kind() !in MEASURED }) Notch(Modifier.size(14.dp, 2.dp))
+    else Box(Modifier.size(10.dp, 8.dp).background(MaterialTheme.colorScheme.tertiary))
 }
 
-/** One quiet row: time, the chips, the labels. */
+/** One quiet row: time, the icons, the labels. */
 @Composable
 private fun EventRow(row: List<JsonObject>) {
     Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
         TimeCol(row.first().t())
-        Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) { row.forEach { EventChip((it["kind"] as? JsonPrimitive)?.content.orEmpty()) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) { row.forEach { Icon(eventIcon(it.kind()), null, tint = AppTheme.colors.label, modifier = Modifier.size(20.dp)) } }
         Text(
             row.joinToString(", ") { (it["label"] as? JsonPrimitive)?.content.orEmpty() },
             style = AppType.subhead, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(start = AppSpace.s),
@@ -451,30 +392,18 @@ private fun EventRow(row: List<JsonObject>) {
     }
 }
 
-/** An update entry; no `text` = being written (loading bars), the note cross-fades in when it lands. */
+/** An update entry; no `text` = being written (the loading indicator), the note cross-fades in when it lands. */
 @Composable
-private fun UpdateEntry(u: JsonObject, a: Color, what: String) {
+private fun UpdateEntry(u: JsonObject, what: String) {
     Column {
-        NodeHeader(u["at"].num() ?: (System.currentTimeMillis() / 1000.0), what, a)
+        NodeHeader(u["at"].num() ?: (System.currentTimeMillis() / 1000.0), what)
         Crossfade(
             (u["text"] as? JsonPrimitive)?.content,
             Modifier.padding(top = AppSpace.xs).widthIn(max = 640.dp).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
             spring(stiffness = Spring.StiffnessMediumLow), label = "update",
-        ) { if (it == null) NoteSkeleton(3) else Text(clockText(it), style = AppType.note) }
+        ) { if (it == null) Waiting() else Text(clockText(it), style = AppType.note) }
         val advice = (u["advice"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
-        if (advice.isNotEmpty()) AdviceRows(advice, a, Modifier.padding(top = AppSpace.m))
-    }
-}
-
-/** "Now": a dot in the accent with a soft ring breathing out of it; still under reduce-motion. */
-@Composable
-private fun NowDot(a: Color) {
-    val reduce = LocalReduceMotion.current
-    val p = if (reduce) 0f else rememberInfiniteTransition(label = "now")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "pulse").value
-    Canvas(Modifier.size(10.dp)) {
-        if (!reduce) drawCircle(a.copy(alpha = 0.35f * (1 - p)), radius = size.minDimension / 2 * (1 + 1.4f * p))
-        drawCircle(a)
+        if (advice.isNotEmpty()) AdviceRows(advice, Modifier.padding(top = AppSpace.m))
     }
 }
 
@@ -581,12 +510,13 @@ private fun WeekGraph(days: List<JsonObject>, a: Color, key: String) {
     val tm = rememberTextMeasurer()
     val small = AppType.footnote.copy(color = c.secondaryLabel, fontFeatureSettings = "tnum")
     val lineH = with(LocalDensity.current) { small.lineHeight.toDp() }
-    val v = days.map { it[key].num()?.let { x -> if (sleep) x / 60 else x } }
-    val need = if (sleep) days.firstNotNullOfOrNull { it["need_min"].num() }?.div(60) else null
+    val v = days.map { it[key].num() }
+    val need = if (sleep) days.firstNotNullOfOrNull { it["need_min"].num() } else null
     val beds = days.map { if (sleep) it["bed_min"].num() else null }
     val work = days.map { key == "steps" && (it["workout_min"].num() ?: 0.0) > 0 }
     val letters = letters(days)
     val gh = if (key == "stressed_min") LINES else GRAPH
+    val spoken = spokenDays(if (sleep) "Time asleep, about" else if (key == "steps") "Steps" else "Stressed minutes, about", days, v.map { x -> x?.let { if (sleep) hoursMinutes(it) else whole(it) } })
     val noon = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond().toDouble()
     val lo = beds.filterNotNull().minOrNull()
     val hi = beds.filterNotNull().maxOrNull()
@@ -594,13 +524,13 @@ private fun WeekGraph(days: List<JsonObject>, a: Color, key: String) {
     val gap = if (lo != null) AppSpace.m else 0.dp
     val marks = if (work.any { it }) 14.dp else AppSpace.xs
     Column {
-        Text(when (key) { "sleep_min" -> "Hours asleep · dashed line: your need · dots: fell asleep"; "steps" -> "Steps · dot: workout day"; else -> "Stressed minutes" },
+        Text(when (key) { "sleep_min" -> "Asleep, c. hours · dashed: your need · dots: fell asleep"; "steps" -> "Steps · dot: workout day"; else -> "Stressed, c. minutes" },
             style = AppType.footnote, color = c.secondaryLabel)
-        Canvas(Modifier.fillMaxWidth().padding(top = AppSpace.s).height(lane + gap + lineH + gh + marks + lineH)) {
+        Canvas(Modifier.fillMaxWidth().padding(top = AppSpace.s).height(lane + gap + lineH + gh + marks + lineH), contentDescription = spoken) {
             fun label(s: String) = tm.measure(s, small)
             val loL = lo?.let { label(clock(noon + it * 60)) }
             val hiL = hi?.takeIf { it != lo }?.let { label(clock(noon + it * 60)) }
-            val needL = need?.let { label("%.1f h".format(it)) }
+            val needL = need?.let { label(hoursMinutes(it)) }
             val gutter = listOfNotNull(loL, hiL, needL).maxOfOrNull { it.size.width }?.let { it + AppSpace.s.toPx() } ?: 0f
             val slot = (size.width - gutter) / 7
             fun cx(i: Int) = gutter + slot * (i + 0.5f)
@@ -613,7 +543,7 @@ private fun WeekGraph(days: List<JsonObject>, a: Color, key: String) {
                 loL?.let { drawText(it, topLeft = Offset(0f, 0f)) }
                 hiL?.let { drawText(it, topLeft = Offset(0f, laneH - it.size.height)) }
                 beds.forEachIndexed { i, b ->
-                    if (b != null) drawCircle(c.sleepLight, r, Offset(cx(i), r + ((b - mid) / span + 0.5).toFloat() * (laneH - 2 * r)))
+                    if (b != null) drawCircle(a, r, Offset(cx(i), r + ((b - mid) / span + 0.5).toFloat() * (laneH - 2 * r)))
                 }
             }
             val base = (lane + gap + lineH + gh).toPx()
@@ -634,9 +564,9 @@ private fun WeekGraph(days: List<JsonObject>, a: Color, key: String) {
                 }
                 val bh = maxOf((x / top).toFloat() * h, 2.dp.toPx())
                 drawRoundRect(a, Offset(cx(i) - w / 2, base - bh), Size(w, bh), CornerRadius(minOf(4.dp.toPx(), w / 2)))
-                val t = label(if (sleep) "%.1f".format(x) else if (key == "steps") "${(x / 1000).roundToInt()}k" else "${x.roundToInt()}")
+                val t = label(if (sleep) hoursMinutes(x) else if (key == "steps") "${(x / 1000).roundToInt()}k" else "${x.roundToInt()}")
                 val tl = Offset(cx(i) - t.size.width / 2, base - bh - t.size.height)
-                val pad = 4.dp.toPx() // keeps the dashes clear of the digits, or "6.9" reads "-6.9"
+                val pad = 4.dp.toPx() // keeps the dashes clear of the digits, or "6:55" reads "-6:55"
                 drawRect(c.card, tl - Offset(pad, 0f), Size(t.size.width + 2 * pad, t.size.height.toFloat()))
                 drawText(t, topLeft = tl)
                 if (work[i]) drawCircle(a, 3.dp.toPx(), Offset(cx(i), base + 7.dp.toPx()))
@@ -651,6 +581,14 @@ private fun WeekGraph(days: List<JsonObject>, a: Color, key: String) {
 
 private val LINES = 72.dp
 
+/** Minutes to the nearest five, as the ring only estimates them: 431 is "7:10". */
+internal fun hoursMinutes(min: Double): String = ((min / 5).roundToInt() * 5).let { "%d:%02d".format(it / 60, it % 60) }
+
+/** A week graph for TalkBack: "Steps: Mon 6,340, Tue no data, …". */
+private fun spokenDays(name: String, days: List<JsonObject>, values: List<String?>) = "$name: " + days.zip(values).joinToString { (d, v) ->
+    (d["date"] as? JsonPrimitive)?.content?.let(LocalDate::parse)?.dayOfWeek?.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()).orEmpty() + " " + (v ?: "no data")
+}
+
 private fun letters(days: List<JsonObject>) =
     days.map { (it["date"] as? JsonPrimitive)?.content?.let(LocalDate::parse)?.dayOfWeek?.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault()).orEmpty() }
 
@@ -661,15 +599,15 @@ private fun WeekBody(days: List<JsonObject>, base: JsonObject?) {
     fun band(k: String) = (base?.get(k) as? JsonArray)?.mapNotNull { it.num() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
     fun has(k: String) = days.any { it[k].num() != null }
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.l)) {
-        band("rhr").let { b -> if (has("rhr")) WeekLines(days, listOf(Triple("rhr", "Resting heart rate", c.heart)), if (b != null) "bpm · band: your usual" else "bpm", b) }
-        band("hrv").let { b -> if (has("hrv")) WeekLines(days, listOf(Triple("hrv", "HRV", c.hrv)), if (b != null) "ms · band: your usual" else "ms", b) }
+        band("rhr").let { b -> if (has("rhr")) WeekLines(days, listOf(Triple("rhr", "Resting heart rate", c.tint)), "bpm", b) }
+        band("hrv").let { b -> if (has("hrv")) WeekLines(days, listOf(Triple("hrv", "HRV", c.tint)), "ms", b) }
         if (has("stressed_min")) WeekGraph(days, c.zoneStressed, "stressed_min")
     }
 }
 
 /**
  * LW6: one line per (day key, name, colour) over Mon to Sun, a dot per day, no line across a null day; a legend with coloured dots and [note].
- * [band]: a soft strip of the first line's colour. [scale] set (the mind graph): that fixed range labelled in a gutter, dotted lines;
+ * [band]: the usual range, on which the week's average stands beside the legend. [scale] set (the mind graph): that fixed range labelled in a gutter, dotted lines;
  * else the range fits the values and the band, each dot labelled with its value.
  */
 @Composable
@@ -680,14 +618,22 @@ private fun WeekLines(days: List<JsonObject>, series: List<Triple<String, String
     val lineH = with(LocalDensity.current) { small.lineHeight.toDp() }
     val vals = series.map { (k, _, _) -> days.map { it[k].num() } }
     val letters = letters(days)
+    val usual = band?.let { (a, b) -> a.roundToInt().toDouble()..b.roundToInt().toDouble() }
+    val spoken = series.zip(vals).joinToString(". ") { (s, v) -> spokenDays(s.second, days, v.map { x -> x?.let(::whole) }) }
     Column {
         Text(buildAnnotatedString {
             series.forEachIndexed { i, (_, name, col) -> if (i > 0) append("   "); withStyle(SpanStyle(color = col)) { append("● ") }; append(name) }
             append(" · $note")
         }, style = AppType.footnote, color = c.secondaryLabel)
-        Canvas(Modifier.fillMaxWidth().padding(top = AppSpace.s).height(lineH + 4.dp + LINES + AppSpace.xs + lineH)) {
+        if (scale == null) Row(verticalAlignment = Alignment.CenterVertically) {
+            // Rounded as shown, so that the word never disagrees with the figures beside it. Only here: with [scale] the first series may be empty.
+            val mean = vals[0].filterNotNull().average().roundToInt().toDouble()
+            Text("Average ${whole(mean)} · " + usualText(mean, usual).replaceFirstChar { it.lowercase() }, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.weight(1f))
+            usual?.let { UsualBand(mean, it) }
+        }
+        Canvas(Modifier.fillMaxWidth().padding(top = AppSpace.s).height(lineH + 4.dp + LINES + AppSpace.xs + lineH), contentDescription = spoken) {
             fun label(s: String) = tm.measure(s, small)
-            val all = vals.flatten().filterNotNull() + listOfNotNull(band?.first, band?.second)
+            val all = vals.flatten().filterNotNull()
             var lo = scale?.first ?: all.min()
             var hi = scale?.second ?: all.max()
             if (scale == null) { val pad = maxOf((hi - lo) * 0.15, 2.0); lo -= pad; hi += pad }
@@ -701,7 +647,6 @@ private fun WeekLines(days: List<JsonObject>, series: List<Triple<String, String
                 drawText(ends[0], topLeft = Offset(0f, y(hi) - ends[0].size.height / 2))
                 drawText(ends[1], topLeft = Offset(0f, y(lo) - ends[1].size.height / 2))
             }
-            band?.let { (b0, b1) -> drawRect(series[0].third.copy(alpha = 0.18f), Offset(gutter, y(b1)), Size(size.width - gutter, y(b0) - y(b1))) }
             val r = 3.5.dp.toPx()
             vals.forEachIndexed { k, v ->
                 val col = series[k].third
@@ -733,9 +678,7 @@ private fun LastWeekCard(overview: ReportCard, range: String, writing: Boolean, 
     InsetCard {
         Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); onOpen() }.padding(AppSpace.l)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(26.dp).background(c.tint.copy(alpha = 0.16f), RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.DateRange, null, tint = c.tint, modifier = Modifier.size(16.dp))
-                }
+                LeadIcon(Icons.Rounded.DateRange, 28.dp)
                 Text("Last week", style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.tint, modifier = Modifier.padding(start = AppSpace.s).weight(1f))
                 Text(range, style = AppType.footnote, color = c.secondaryLabel)
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Open last week", tint = c.secondaryLabel)
@@ -744,10 +687,10 @@ private fun LastWeekCard(overview: ReportCard, range: String, writing: Boolean, 
                 if (writing && overview.pending) null else overview.note,
                 Modifier.padding(top = AppSpace.m).widthIn(max = 640.dp).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
                 spring(stiffness = Spring.StiffnessMediumLow), label = "week",
-            ) { if (it == null) NoteSkeleton(4) else Text(clockText(it), style = AppType.note) }
+            ) { if (it == null) Waiting() else Text(clockText(it), style = AppType.note) }
             overview.advice.firstOrNull()?.let {
                 Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.m))
-                AdviceRows(listOf(it), c.tint)
+                AdviceRows(listOf(it))
             }
         }
     }
@@ -757,10 +700,9 @@ private fun LastWeekCard(overview: ReportCard, range: String, writing: Boolean, 
 @Composable
 private fun WeekPage(start: String, writing: Boolean, past: Boolean = false, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val c = AppTheme.colors
     val ctx = LocalContext.current
     var reply by remember { mutableStateOf<JsonObject?>(null) }
-    var cards by remember { mutableStateOf<List<ReportCard>>(emptyList()) }
+    var cards by remember { mutableStateOf<List<ReportCard>?>(null) }
     LaunchedEffect(start, writing) {
         reply = Api.reportWeek(ctx, start)
         // While a write runs, re-read weeks.json as the notes land; the effect restarts once it ends.
@@ -770,9 +712,9 @@ private fun WeekPage(start: String, writing: Boolean, past: Boolean = false, onB
             delay(1500)
         }
     }
-    LargeTitleScaffold(if (past) weekRange(start) else "Last week", back = onBack) {
-        if (!past) item { Text(weekRange(start), style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.xs)) }
-        cards.forEach { card -> item(key = card.kind) { ReportCardView(card, writing = writing, week = reply) } }
+    LargeTitleScaffold(if (past) weekRange(start) else "Last week", back = onBack, subtitle = weekRange(start).takeIf { !past }) {
+        if (cards == null) item { Waiting() }
+        cards?.forEach { card -> item(key = card.kind) { ReportCardView(card, writing = writing, week = reply) } }
     }
 }
 
@@ -780,29 +722,19 @@ private fun WeekPage(start: String, writing: Boolean, past: Boolean = false, onB
 @Composable
 private fun PastWeeksPage(weeks: List<Pair<String, String?>>, onOpen: (String) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     LargeTitleScaffold("Past weeks", back = onBack) {
         item {
-            InsetCard {
-                weeks.forEachIndexed { i, (start, focus) ->
-                    if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { haptic.tick(); onOpen(start) }.padding(horizontal = AppSpace.l, vertical = AppSpace.m),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(weekRange(start), style = AppType.body)
-                            focus?.let { Text(if (it.trimEnd().endsWith(".")) it else it.trimEnd() + ".", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = 2.dp)) }
-                        }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
-                    }
+            Group {
+                weeks.forEach { (start, focus) ->
+                    GroupRow(weekRange(start), focus?.let { if (it.trimEnd().endsWith(".")) it else it.trimEnd() + "." }) { haptic.tick(); onOpen(start) }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit) {
     val c = AppTheme.colors
@@ -902,23 +834,14 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit)
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val haptic = LocalHapticFeedback.current
     val regenerate: @Composable () -> Unit = {
-        val color = if (writing) c.secondaryLabel else c.tint
-        Row(
-            Modifier.heightIn(min = 44.dp).clip(AppShape.small).clickable(enabled = !writing, role = Role.Button) {
-                haptic.tick()
-                report?.let { r ->
-                    cards = cards?.map { it.copy(written = null, pending = true) } // bars at once, before the writer drops the file's entries
-                    weekList = weekList.map { it.copy(written = null, pending = true) }
-                    scope.launch { write(r, true) }
-                }
-            }.padding(horizontal = AppSpace.s),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val turn = if (writing) rememberInfiniteTransition(label = "spin")
-                .animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "turn").value else 0f
-            Icon(Icons.Rounded.Refresh, null, tint = color, modifier = Modifier.size(20.dp).rotate(turn))
-            Text(if (writing) "Writing…" else "Regenerate", style = AppType.body, color = color, modifier = Modifier.padding(start = AppSpace.xs))
-        }
+        FilledTonalIconButton({
+            haptic.tick()
+            report?.let { r ->
+                cards = cards?.map { it.copy(written = null, pending = true) } // the loading look at once, before the writer drops the file's entries
+                weekList = weekList.map { it.copy(written = null, pending = true) }
+                scope.launch { write(r, true) }
+            }
+        }, IconButtonDefaults.shapes(), Modifier.padding(end = AppSpace.s), enabled = !writing) { Icon(Icons.Rounded.Refresh, "Regenerate") }
     }
     openWeek?.let { s -> return if (pastOpen) WeekPage(s, false, past = true) { openWeek = null } else WeekPage(s, writing) { openWeek = null } }
     if (pastOpen) return PastWeeksPage(past, { openWeek = it }) { pastOpen = false }
@@ -928,23 +851,18 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit)
             item(key = "last_week") { LastWeekCard(o, weekRange(o.date.toString()), weekWriting) { openWeek = o.date.toString() } }
         }
         if (past.isNotEmpty()) item(key = "past_weeks") {
-            InsetCard {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { haptic.tick(); pastOpen = true }.padding(horizontal = AppSpace.l, vertical = AppSpace.m),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Past weeks", style = AppType.body, modifier = Modifier.weight(1f))
-                    Text("${past.size}", style = AppType.body, color = c.secondaryLabel)
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
-                }
-            }
+            Group { GroupRow("Past weeks", value = "${past.size}") { haptic.tick(); pastOpen = true } }
         }
     }
-    LargeTitleScaffold("Reports", back = onBack, action = regenerate.takeIf { isToday && !off && !cards.isNullOrEmpty() }) {
+    LargeTitleScaffold(
+        "Reports", back = onBack, action = regenerate.takeIf { isToday && !off && !cards.isNullOrEmpty() },
+        subtitle = if (writing && isToday) "Writing…" else dayLabel(date),
+    ) {
         item { DayPicker(date, scores, "readiness") { date = it } }
         val list = cards
         if (list.isNullOrEmpty()) {
-            if (loaded) item {
+            if (!loaded) item { Waiting() }
+            else item {
                 InsetCard {
                     EmptyState(Icons.Rounded.AutoAwesome, if (isToday) "No report yet" else "No report for this day",
                         if (list == null) "It appears once the server can be reached." else if (isToday) "It fills in after the next sync." else "The ring has too little from this day.")
@@ -959,36 +877,29 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit)
         else item(key = hero.kind) {
             val day = date.toString()
             val morningAt = (saved["$day/today"] as? JsonObject)?.get("at").num()?.toLong()
-            // Event rows and update entries by time, newest last; while updating, an entry with no text holds the loading bars.
+            // Event rows and update entries by time, newest last; while updating, an entry with no text holds the loading indicator.
             // TL1: the morning node stays on top; the rail runs from the day's first wake (every event when there is none), never hiding an action.
             val wake = events.filter { (it["kind"] as? JsonPrimitive)?.content == "wake" }.minOfOrNull { it.t() } ?: 0.0
             val entries: List<Pair<Double, Any>> = (halfHours(events.filter { it.t() >= wake }).map { it.first().t() to it } + updates(saved, day).map { (it["at"].num() ?: 0.0) to it })
                 .sortedBy { it.first } + if (updating && isToday) listOf(0.0 to JsonObject(emptyMap())) else emptyList()
             val pill = isToday && !off
-            ReportCardView(hero, Modifier.hero(), writing = writing, rail = true, morningAt = morningAt, after = (@Composable { a: Color ->
+            ReportCardView(hero, Modifier.hero(), writing = writing, rail = true, morningAt = morningAt, after = (@Composable {
                 entries.forEachIndexed { i, (_, e) ->
                     val last = !pill && i == entries.lastIndex
-                    // DT5: the automatic evening entry is an update with a moon in sleepLight
-                    if (e is JsonObject) { val ev = e.isEvening(); val n = if (ev) c.sleepLight else a
-                        RailRow(a, false, last, 28.dp, 0.dp, dot = {
-                            Box(Modifier.size(28.dp).background(n.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
-                                Icon(if (ev) Icons.Rounded.NightsStay else Icons.Rounded.Update, null, tint = n, modifier = Modifier.size(16.dp))
-                            }
-                        }) { UpdateEntry(e, n, if (ev) "Evening" else "Update") } }
-                    else RailRow(a, false, last, 8.dp, 10.dp, dot = { Box(Modifier.size(8.dp).background(a.copy(alpha = 0.55f), CircleShape)) }) {
-                        @Suppress("UNCHECKED_CAST") EventRow(e as List<JsonObject>)
+                    // DT5: the automatic evening entry is an update with a moon
+                    if (e is JsonObject) { val ev = e.isEvening()
+                        RailRow(false, last, 28.dp, 0.dp, dot = { LeadIcon(if (ev) Icons.Rounded.NightsStay else Icons.Rounded.Update, 28.dp) }) { UpdateEntry(e, if (ev) "Evening" else "Update") } }
+                    else {
+                        @Suppress("UNCHECKED_CAST") val row = e as List<JsonObject>
+                        RailRow(false, last, 8.dp, 10.dp, dot = { EventMark(row) }) { EventRow(row) }
                     }
                 }
-                if (pill) RailRow(a, false, true, 10.dp, 17.dp, dot = { NowDot(a) }) {
+                if (pill) RailRow(false, true, 10.dp, 19.dp, dot = { Box(Modifier.size(10.dp).background(c.tint, CircleShape)) }) { // now
                     Column {
                         val busy = updating || writing
-                        Row(
-                            Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(50)).background(if (busy) a.copy(alpha = 0.55f) else a)
-                                .clickable(enabled = !busy, role = Role.Button) { haptic.tick(); update() }.padding(horizontal = AppSpace.xl),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = AppTheme.colors.onTint, modifier = Modifier.size(18.dp))
-                            Text(if (updating) "Updating…" else "Update me", style = AppType.headline, color = AppTheme.colors.onTint, modifier = Modifier.padding(start = AppSpace.s))
+                        Button({ haptic.tick(); update() }, ButtonDefaults.shapes(), Modifier.heightIn(min = 48.dp), enabled = !busy) {
+                            Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                            Text(if (updating) "Updating…" else "Update me", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = AppSpace.s))
                         }
                         status?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.s)) }
                     }
@@ -1011,23 +922,16 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit)
         lastWeek()
         if (off) item {
             val open = LocalOpenSettings.current
-            InsetCard {
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = open != null) { open?.invoke() }.padding(AppSpace.l),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = c.tint, modifier = Modifier.size(20.dp))
-                    Text(
-                        when {
-                            !ctx.reportWriter -> "Turn on written reports"
-                            ctx.reportProvider == "phone" -> "Download the model to get written notes"
-                            ctx.cloudKey(ctx.reportProvider).isEmpty() -> "Add your API key in Settings › Reports to get written notes"
-                            else -> "Choose a model in Settings › Reports to get written notes"
-                        },
-                        style = AppType.body, color = c.tint, modifier = Modifier.padding(start = AppSpace.m).weight(1f),
-                    )
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
-                }
+            Group {
+                GroupRow(
+                    when {
+                        !ctx.reportWriter -> "Turn on written reports"
+                        ctx.reportProvider == "phone" -> "Download the model to get written notes"
+                        ctx.cloudKey(ctx.reportProvider).isEmpty() -> "Add your API key in Settings › Reports to get written notes"
+                        else -> "Choose a model in Settings › Reports to get written notes"
+                    },
+                    icon = Icons.Rounded.AutoAwesome, onClick = open,
+                )
             }
         }
         if (ctx.reportProvider == "phone" && list.any { it.written != null }) item { // a cloud note did leave the device
