@@ -770,9 +770,7 @@ private fun WeekPage(start: String, writing: Boolean, past: Boolean = false, onB
             delay(1500)
         }
     }
-    LargeTitleScaffold(if (past) weekRange(start) else "Last week", back = {
-        Text(if (past) "‹ Past weeks" else "‹ Reports", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(onClick = onBack).padding(start = AppSpace.xs, bottom = AppSpace.xs))
-    }) {
+    LargeTitleScaffold(if (past) weekRange(start) else "Last week", back = onBack) {
         if (!past) item { Text(weekRange(start), style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.xs)) }
         cards.forEach { card -> item(key = card.kind) { ReportCardView(card, writing = writing, week = reply) } }
     }
@@ -784,9 +782,7 @@ private fun PastWeeksPage(weeks: List<Pair<String, String?>>, onOpen: (String) -
     BackHandler(onBack = onBack)
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
-    LargeTitleScaffold("Past weeks", back = {
-        Text("‹ Reports", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(onClick = onBack).padding(start = AppSpace.xs, bottom = AppSpace.xs))
-    }) {
+    LargeTitleScaffold("Past weeks", back = onBack) {
         item {
             InsetCard {
                 weeks.forEachIndexed { i, (start, focus) ->
@@ -811,10 +807,7 @@ private fun PastWeeksPage(weeks: List<Pair<String, String?>>, onOpen: (String) -
 fun ReportScreen(backend: Boolean?, onBack: () -> Unit) {
     val c = AppTheme.colors
     val ctx = LocalContext.current
-    val back: @Composable () -> Unit = {
-        Text("‹ Today", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(onClick = onBack).padding(start = AppSpace.xs, bottom = AppSpace.xs))
-    }
-    if (backend != true) return LargeTitleScaffold("Reports", back = back) {
+    if (backend != true) return LargeTitleScaffold("Reports", back = onBack) {
         if (backend == false) item { InsetCard { EmptyState(Icons.Rounded.CloudOff, "Reports need the backend", "Set the server URL and token in Settings.") } }
     }
     var cards by remember { mutableStateOf<List<ReportCard>?>(null) }
@@ -946,7 +939,7 @@ fun ReportScreen(backend: Boolean?, onBack: () -> Unit) {
             }
         }
     }
-    LargeTitleScaffold("Reports", back = back, action = regenerate.takeIf { isToday && !off && !cards.isNullOrEmpty() }) {
+    LargeTitleScaffold("Reports", back = onBack, action = regenerate.takeIf { isToday && !off && !cards.isNullOrEmpty() }) {
         item { DayPicker(date) { date = it } }
         val list = cards
         if (list.isNullOrEmpty()) {

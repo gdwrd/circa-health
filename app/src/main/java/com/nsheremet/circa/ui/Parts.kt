@@ -1,0 +1,162 @@
+package com.nsheremet.circa.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** The stock Material pieces every screen shares, set up once: connected buttons, chip, switch and grouped list. */
+
+/** Connected button group: one of [options] is chosen. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val s = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        options.forEachIndexed { i, o ->
+            ToggleButton(
+                i == selected, { onSelect(i) },
+                Modifier.weight(1f).semantics { role = Role.RadioButton; this.selected = i == selected },
+                shapes = when (i) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                // The default is the card's own tone, on which the group would vanish.
+                colors = ToggleButtonDefaults.colors(containerColor = s.surfaceContainerHighest, contentColor = s.onSurfaceVariant),
+                contentPadding = PaddingValues(horizontal = AppSpace.s),
+            ) { Text(o, fontWeight = if (i == selected) FontWeight.SemiBold else null, maxLines = 1) }
+        }
+    }
+}
+
+/** Filter chip: a check mark while [selected], else its [icon]; [trailing] is a small text after the name (the time it was logged). */
+@Composable
+internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null, trailing: String? = null) = FilterChip(
+    selected, onClick,
+    label = {
+        Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+            Text(text)
+            if (trailing != null) Text(trailing, fontWeight = FontWeight.Normal, modifier = Modifier.alpha(0.8f))
+        }
+    },
+    leadingIcon = (if (selected) Icons.Rounded.Check else icon)?.let { { Icon(it, null, Modifier.size(FilterChipDefaults.IconSize)) } },
+    colors = FilterChipDefaults.filterChipColors(labelColor = AppTheme.colors.label, iconColor = AppTheme.colors.tint),
+)
+
+/** The Material switch with a check or a cross in its thumb. */
+@Composable
+internal fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) = Switch(
+    checked, onChange, enabled = enabled,
+    thumbContent = { Icon(if (checked) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(SwitchDefaults.IconSize)) },
+)
+
+/** Icon in a tonal circle. */
+@Composable
+internal fun LeadIcon(icon: ImageVector, size: Dp = 40.dp) {
+    val s = MaterialTheme.colorScheme
+    Box(Modifier.size(size).background(s.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = s.onSecondaryContainer, modifier = Modifier.size(size / 2))
+    }
+}
+
+/** True inside a [Group]. */
+internal val LocalInGroup = compositionLocalOf { false }
+
+/** Grouped list: every direct child is a row on its own tone, 2 dp apart; only the group's outer corners are large, whichever rows are shown. */
+@Composable
+internal fun Group(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val color = AppTheme.colors.card
+    var rows by remember { mutableStateOf(emptyList<Pair<Int, Int>>()) } // top and height of each row
+    CompositionLocalProvider(LocalInGroup provides true) {
+        Layout(
+            content,
+            modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).drawBehind {
+                rows.forEach { (top, height) -> drawRoundRect(color, Offset(0f, top.toFloat()), Size(size.width, height.toFloat()), CornerRadius(4.dp.toPx())) }
+            },
+        ) { measurables, constraints ->
+            val shown = measurables.map { it.measure(constraints.copy(minHeight = 0)) }.filter { it.height > 0 }
+            val gap = 2.dp.roundToPx()
+            var y = 0
+            rows = shown.map { p -> (y to p.height).also { y += p.height + gap } }
+            layout(constraints.maxWidth, (y - gap).coerceAtLeast(0)) { shown.forEachIndexed { i, p -> p.placeRelative(0, rows[i].first) } }
+        }
+    }
+}
+
+/** Row of a [Group]: [icon] in a circle (or any [lead]), title over [supporting], then [value] and [trailing]; a row that opens something ends in a chevron. */
+@Composable
+internal fun GroupRow(
+    title: String,
+    supporting: String? = null,
+    icon: ImageVector? = null,
+    lead: (@Composable () -> Unit)? = null,
+    value: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val c = AppTheme.colors
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+            .then(if (onClick != null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .heightIn(min = 64.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s),
+        horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (lead != null) lead() else if (icon != null) LeadIcon(icon)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = AppType.body, color = if (enabled) c.label else c.secondaryLabel)
+            if (!supporting.isNullOrEmpty()) Text(supporting, style = AppType.subhead, color = c.secondaryLabel)
+        }
+        if (value != null) Text(value, style = AppType.headline)
+        if (trailing != null) trailing() else if (onClick != null && enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
+    }
+}

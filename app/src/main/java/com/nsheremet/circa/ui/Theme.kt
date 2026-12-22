@@ -3,13 +3,10 @@ package com.nsheremet.circa.ui
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.DateUtils
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,27 +14,37 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Settings as SettingsIcon
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.contentColorFor
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -55,7 +62,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.compositionLocalOf
@@ -79,11 +85,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeChild
-import dev.chrisbanes.haze.haze
 import com.nsheremet.circa.Prefs.ownColors
 import com.nsheremet.circa.Prefs.pureBlack
 import com.nsheremet.circa.Prefs.themeMode
@@ -114,13 +115,11 @@ class AppColors(s: ColorScheme) {
     val label = s.onSurface
     val secondaryLabel = s.onSurfaceVariant
     val separator = s.outlineVariant
-    val cardStroke = Color.Transparent
     val tint = s.primary
     /** Text and icons on [tint]. */
     val onTint = s.onPrimary
     /** Faults only (sync failed, wrong input), never a low score. */
     val error = s.error
-    val tabBar = s.surfaceContainer
     /** Unfilled capsule segment. */
     val emptySegment = s.surfaceContainerHighest
 
@@ -320,8 +319,6 @@ val LocalOpenBreathe = compositionLocalOf<(() -> Unit)?> { null }
 
 object AppTheme {
     val colors: AppColors @Composable get() = LocalColors.current
-    /** Blurred bar material: background blur under a lighter tabBar tint (haze falls back to the tint alone). */
-    val bar: HazeStyle @Composable get() = colors.let { HazeStyle(it.background, HazeTint(it.tabBar.copy(alpha = 0.7f)), blurRadius = 24.dp, noiseFactor = 0f) }
 }
 
 /** [dark] is the system's theme; the three theme settings in Prefs decide what is made of it, and a change shows at once. */
@@ -343,107 +340,80 @@ fun AppTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> U
     }
 }
 
+/** Separator between rows of a card; inside a [Group] the gap between rows does its work and it draws nothing. */
 @Composable
 fun Hairline(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(0.5.dp).background(AppTheme.colors.separator))
+    if (!LocalInGroup.current) Box(modifier.fillMaxWidth().height(0.5.dp).background(AppTheme.colors.separator))
 }
 
-/** Rounded group on the card tone; no elevation. */
+/** Rounded card on [color], no stroke and no elevation; the one emphasised card of a screen passes a container role, and its text follows. */
 @Composable
-fun InsetCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier.fillMaxWidth().clip(AppShape.card).background(AppTheme.colors.card)
-            .border(1.dp, AppTheme.colors.cardStroke, AppShape.card),
-        content = content,
-    )
+fun InsetCard(modifier: Modifier = Modifier, color: Color = AppTheme.colors.card, content: @Composable ColumnScope.() -> Unit) {
+    CompositionLocalProvider(LocalContentColor provides contentColorFor(color)) {
+        Column(modifier.fillMaxWidth().clip(AppShape.card).background(color), content = content)
+    }
 }
 
-/** iOS large-title screen: 34 sp bold title that collapses into a blurred 44 dp bar on scroll; pull to refresh when [onRefresh] is set. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Every screen: a large title with an optional [subtitle] that collapses on scroll, a back arrow or the Settings gear; pull to refresh when [onRefresh] is set. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LargeTitleScaffold(
     title: String,
-    back: (@Composable () -> Unit)? = null,
+    back: (() -> Unit)? = null,
     action: (@Composable () -> Unit)? = null,
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    subtitle: String? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val open = LocalOpenSettings.current.takeIf { back == null }
-    val action: (@Composable () -> Unit)? = if (open == null) action else ({
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            action?.invoke()
-            open.let { o ->
-                Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { haptic.tick(); o() }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.SettingsIcon, "Settings", tint = c.tint, modifier = Modifier.size(24.dp))
-                }
-            }
-        }
-    })
-    val state = rememberLazyListState()
-    val haze = remember { HazeState() }
-    val collapsed by remember {
-        derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 60 }
-    }
-    val barAlpha by animateFloatAsState(
-        if (collapsed) 1f else 0f, spring(stiffness = Spring.StiffnessMediumLow), label = "bar",
-    )
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val list = @Composable {
         LazyColumn(
-            Modifier.fillMaxSize().haze(haze),
-            state = state,
-            contentPadding = PaddingValues(start = AppSpace.l, end = AppSpace.l, top = statusTop + AppSpace.s, bottom = AppSpace.xl + LocalBottomBar.current),
+            // Inside the pull box, so a pull first opens the title and only then refreshes.
+            Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+            contentPadding = PaddingValues(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.xl + LocalBottomBar.current),
             verticalArrangement = Arrangement.spacedBy(AppSpace.xl),
         ) {
-            item {
-                Column(Modifier.padding(top = AppSpace.xl)) {
-                    back?.invoke()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, style = AppType.largeTitle, modifier = Modifier.weight(1f).padding(start = AppSpace.xs))
-                        action?.invoke()
-                    }
-                    val stale = Api.stale.value?.let { ms ->
-                        val now = System.currentTimeMillis()
-                        val ago = if (now - ms < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS)
-                        "Showing data from $ago · server unreachable"
-                    } ?: "Server unreachable".takeIf { Api.unreachable.value }
-                    stale?.let {
-                        Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.xs, top = AppSpace.xs))
-                        Hairline(Modifier.padding(top = AppSpace.s))
-                    }
-                }
+            val stale = Api.stale.value?.let { ms ->
+                val now = System.currentTimeMillis()
+                val ago = if (now - ms < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS)
+                "Showing data from $ago · server unreachable"
+            } ?: "Server unreachable".takeIf { Api.unreachable.value }
+            stale?.let {
+                item { Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.xs)) }
             }
             content()
         }
     }
-    Box(Modifier.fillMaxSize().background(c.background)) {
+    Column(Modifier.fillMaxSize().background(c.background)) {
+        LargeFlexibleTopAppBar(
+            title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            subtitle = subtitle?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            navigationIcon = { back?.let { IconButton(it) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } } },
+            actions = {
+                action?.invoke()
+                open?.let { o ->
+                    FilledTonalIconButton({ haptic.tick(); o() }, IconButtonDefaults.shapes(), Modifier.padding(end = AppSpace.s)) { Icon(Icons.Rounded.SettingsIcon, "Settings") }
+                }
+            },
+            // The scrolled default is the cards' tone, so a card would run into the bar.
+            colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = c.background),
+            scrollBehavior = scroll,
+        )
         if (onRefresh == null) list() else {
             val pull = rememberPullToRefreshState()
             PullToRefreshBox(
                 refreshing, onRefresh, Modifier.fillMaxSize(), state = pull,
-                indicator = {
-                    PullToRefreshDefaults.Indicator(
-                        pull, refreshing, Modifier.align(Alignment.TopCenter).padding(top = statusTop), containerColor = c.card, color = c.tint,
-                    )
-                },
+                indicator = { PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter), containerColor = c.card, color = c.tint) },
             ) { list() }
-        }
-        Box(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .graphicsLayer { alpha = barAlpha }.hazeChild(haze, AppTheme.bar).statusBarsPadding().height(44.dp),
-        ) {
-            Text(title, style = AppType.headline, modifier = Modifier.align(Alignment.Center), textAlign = TextAlign.Center)
-            back?.let { Box(Modifier.align(Alignment.CenterStart).padding(start = AppSpace.l)) { it() } }
-            action?.let { Box(Modifier.align(Alignment.CenterEnd).padding(end = AppSpace.l)) { it() } }
-            Hairline(Modifier.align(Alignment.BottomCenter))
         }
     }
 }
 
-/** No-data content for a card: 56 dp rounded icon tile on secondaryLabel 12 %, a title and one line, centred. */
+/** No-data content for a card: an icon in a 56 dp circle, a title and one line, centred. */
 @Composable
 fun EmptyState(icon: ImageVector, title: String, line: String) {
     val c = AppTheme.colors
@@ -451,9 +421,7 @@ fun EmptyState(icon: ImageVector, title: String, line: String) {
         Modifier.fillMaxWidth().padding(horizontal = AppSpace.xl, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(56.dp).background(c.secondaryLabel.copy(alpha = 0.12f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = c.secondaryLabel, modifier = Modifier.size(28.dp))
-        }
+        LeadIcon(icon, 56.dp)
         Text(title, style = AppType.headline, textAlign = TextAlign.Center, modifier = Modifier.padding(top = AppSpace.m))
         Text(line, style = AppType.subhead, color = c.secondaryLabel, textAlign = TextAlign.Center, modifier = Modifier.padding(top = AppSpace.xs))
     }
@@ -482,10 +450,7 @@ fun DayPicker(date: LocalDate, onChange: (LocalDate) -> Unit) {
     val today = LocalDate.now()
     @Composable
     fun Chevron(icon: ImageVector, name: String, to: LocalDate, enabled: Boolean) =
-        Box(
-            Modifier.size(44.dp).clip(AppShape.small).clickable(enabled = enabled) { haptic.tick(); onChange(to) },
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, name, tint = if (enabled) c.tint else c.secondaryLabel) }
+        IconButton({ haptic.tick(); onChange(to) }, enabled = enabled) { Icon(icon, name, tint = if (enabled) c.tint else LocalContentColor.current) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Chevron(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous day", date.minusDays(1), date.isAfter(today.minusDays(90)))
         Text(dayLabel(date), style = AppType.headline, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
@@ -493,11 +458,23 @@ fun DayPicker(date: LocalDate, onChange: (LocalDate) -> Unit) {
     }
 }
 
-/** Card with a title above it (Heart, Activity). */
+/** A group's title, in primary above it, with an optional small [note] on the right. */
 @Composable
-internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SectionTitle(title: String, note: String? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs), horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+        Text(
+            title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = AppTheme.colors.tint,
+            modifier = Modifier.weight(1f).alignByBaseline().semantics { heading() },
+        )
+        if (note != null) Text(note, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.alignByBaseline())
+    }
+}
+
+/** Card with a title above it. */
+@Composable
+internal fun Section(title: String, note: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        Text(title, style = AppType.title, modifier = Modifier.padding(start = AppSpace.xs))
+        SectionTitle(title, note)
         InsetCard(content = content)
     }
 }
@@ -513,22 +490,21 @@ internal fun Value(v: Double, unit: String, color: Color) {
     )
 }
 
-/** iOS tinted button: tint text on a faint tint fill. */
+/** Full-width tonal button; [main] fills it, for the one main action of a screen. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun TintButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val c = AppTheme.colors
-    Text(
-        text, style = AppType.headline, color = c.tint, textAlign = TextAlign.Center,
-        modifier = modifier.fillMaxWidth().clip(AppShape.small).background(c.tint.copy(alpha = 0.12f)).clickable(onClick = onClick).padding(vertical = AppSpace.m),
-    )
+internal fun TintButton(text: String, modifier: Modifier = Modifier, main: Boolean = false, onClick: () -> Unit) {
+    val size = modifier.fillMaxWidth().heightIn(min = 48.dp)
+    val label = @Composable { Text(text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+    if (main) Button(onClick, ButtonDefaults.shapes(), size) { label() } else FilledTonalButton(onClick, ButtonDefaults.shapes(), size) { label() }
 }
 
-/** Small chevron at the end of a row that expands: points right, turns down while [open]. */
+/** Small chevron at the end of a row that expands: points down, turns up while [open]. */
 @Composable
 internal fun ExpandChevron(open: Boolean, modifier: Modifier = Modifier) {
-    val turn by animateFloatAsState(if (open) 90f else 0f, if (LocalReduceMotion.current) snap() else spring(), label = "chevron")
+    val turn by animateFloatAsState(if (open) 180f else 0f, if (LocalReduceMotion.current) snap() else spring(), label = "chevron")
     Icon(
-        Icons.AutoMirrored.Rounded.KeyboardArrowRight, if (open) "Collapse" else "Expand", tint = AppTheme.colors.secondaryLabel,
+        Icons.Rounded.KeyboardArrowDown, if (open) "Collapse" else "Expand", tint = AppTheme.colors.secondaryLabel,
         modifier = modifier.size(20.dp).graphicsLayer { rotationZ = turn },
     )
 }

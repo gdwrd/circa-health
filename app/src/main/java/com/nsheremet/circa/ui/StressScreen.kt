@@ -279,7 +279,7 @@ private fun ResilienceDetail(onBack: () -> Unit) {
     val c = AppTheme.colors
     LargeTitleScaffold(
         "Resilience",
-        back = { Text("‹ Body", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(onClick = onBack).padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        back = onBack,
     ) {
         val l = load ?: return@LargeTitleScaffold
         val lv = l.mapNotNull { it.second }

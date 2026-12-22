@@ -170,7 +170,7 @@ fun BreatheScreen(onBack: () -> Unit) {
 
     LargeTitleScaffold(
         "Breathe",
-        back = { Text("‹ Today", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(onClick = onBack).padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        back = onBack,
     ) {
         when (state) {
             START -> {

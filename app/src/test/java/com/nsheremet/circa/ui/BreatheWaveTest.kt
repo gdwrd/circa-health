@@ -3,7 +3,6 @@ package com.nsheremet.circa.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
-import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,7 +38,7 @@ class BreatheWaveTest {
         rule.setContent {
             view = LocalView.current
             AppTheme(dark) {
-                LargeTitleScaffold("Breathe", back = { Text("‹ Today") }) {
+                LargeTitleScaffold("Breathe", back = {}) {
                     item { BreatheRunning("Hold", 5, 1f, 0.3f, 2, 5, listOf(0L to 64, 60_000L to 61), null, light) }
                 }
             }

@@ -160,12 +160,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchColors
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.DisposableEffect
@@ -1270,13 +1266,9 @@ private fun ToggleRow(q: String, why: String?, checked: Boolean, onChange: (Bool
     var on by remember(checked) { mutableStateOf(checked) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.xs), verticalAlignment = Alignment.CenterVertically) {
         InfoLabel(q, why, Modifier.weight(1f))
-        Switch(on, { on = it; onChange(it) }, colors = iosSwitchColors())
+        AppSwitch(on, { on = it; onChange(it) })
     }
 }
-
-/** The stock Material switch. */
-@Composable
-internal fun iosSwitchColors(): SwitchColors = SwitchDefaults.colors()
 
 // Same words as backend notify.LOGGED, so the card and the notification read alike.
 private val BECAUSE_WORDS = mapOf(
@@ -1387,30 +1379,18 @@ private fun WhatIfRing(name: String, b: JsonObject, modifier: Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TimePickDialog(initial: String, onDismiss: () -> Unit, onTurnOff: (() -> Unit)? = null, onPick: (String) -> Unit) {
-    val c = AppTheme.colors
     val t = runCatching { LocalTime.parse(initial) }.getOrDefault(LocalTime.of(8, 0))
     val state = rememberTimePickerState(t.hour, t.minute, is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current))
-    val faint = c.secondaryLabel.copy(alpha = 0.16f)
     AlertDialog(
-        onDismissRequest = onDismiss, containerColor = c.card,
-        confirmButton = { TextButton({ onPick("%02d:%02d".format(Locale.ROOT, state.hour, state.minute)) }) { Text("Done", color = c.tint) } },
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton({ onPick("%02d:%02d".format(Locale.ROOT, state.hour, state.minute)) }) { Text("Done") } },
         dismissButton = {
             Row {
-                if (onTurnOff != null) TextButton(onTurnOff) { Text("Turn off", color = c.tint) }
-                TextButton(onDismiss) { Text("Cancel", color = c.tint) }
+                if (onTurnOff != null) TextButton(onTurnOff) { Text("Turn off") }
+                TextButton(onDismiss) { Text("Cancel") }
             }
         },
-        text = {
-            TimePicker(
-                state,
-                colors = TimePickerDefaults.colors(
-                    clockDialColor = faint, clockDialSelectedContentColor = c.onTint, clockDialContentColor = c.label,
-                    selectorColor = c.tint, containerColor = c.card,
-                    timeSelectorSelectedContainerColor = c.tint.copy(alpha = 0.16f), timeSelectorContainerColor = faint,
-                    timeSelectorSelectedContentColor = c.tint, timeSelectorContentColor = c.label,
-                ),
-            )
-        },
+        text = { TimePicker(state) },
     )
 }
 

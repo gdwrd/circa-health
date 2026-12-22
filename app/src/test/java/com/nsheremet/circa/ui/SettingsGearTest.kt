@@ -1,11 +1,8 @@
 package com.nsheremet.circa.ui
 
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -30,9 +27,8 @@ class SettingsGearTest {
     // backend = false: each tab renders its no-backend state, no network.
     private fun assertGearOpensSettings(screen: @Composable () -> Unit) {
         show(screen)
-        // The gear sits in the large title and in the collapsed bar; tap the first.
-        rule.onAllNodesWithContentDescription("Settings").assertCountEquals(2)
-        rule.onAllNodesWithContentDescription("Settings")[0].performClick()
+        // One bar that collapses, so one gear; onNode fails on two.
+        rule.onNodeWithContentDescription("Settings").performClick()
         assertEquals(1, opened)
     }
 
@@ -43,8 +39,11 @@ class SettingsGearTest {
     @Test fun trends() = assertGearOpensSettings { TrendsScreen(false, false) {} }
 
     @Test fun noGearWithBackLink() {
-        show { LargeTitleScaffold("Settings", back = { Text("‹ Today") }) {} }
+        var back = 0
+        show { LargeTitleScaffold("Settings", back = { back++ }) {} }
         rule.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, back)
     }
 
     @Test fun noGearWithoutProvider() {

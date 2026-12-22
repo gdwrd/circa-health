@@ -436,24 +436,6 @@ private fun MonthPicker(ym: YearMonth, onChange: (YearMonth) -> Unit) {
     }
 }
 
-/** iOS segmented control: rounded gray track, raised thumb under the selected option. */
-@Composable
-internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val c = AppTheme.colors
-    Row(Modifier.fillMaxWidth().clip(AppShape.small).background(c.secondaryLabel.copy(alpha = 0.16f)).padding(2.dp)) {
-        options.forEachIndexed { i, o ->
-            val sel = i == selected
-            Box(
-                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
-                    .then(if (sel) Modifier.background(c.tint) else Modifier).clickable { onSelect(i) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(o, style = AppType.footnote.copy(fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium), color = if (sel) c.onTint else c.secondaryLabel)
-            }
-        }
-    }
-}
-
 /** Line (scores, rhr, hrv) or columns (steps, time asleep) in [color] with the [usual] band standing at the end; the average is a dashed line until there is a band. */
 @Composable
 private fun TrendChart(p: Pts, m: Metric, color: Color, avg: Double, usual: ClosedFloatingPointRange<Double>?) {

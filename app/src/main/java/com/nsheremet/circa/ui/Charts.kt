@@ -95,7 +95,6 @@ fun rememberScrubMarker(color: Color, format: (Double) -> CharSequence): Cartesi
         padding = insets(8.dp, 4.dp), margins = insets(4.dp),
         background = rememberShapeComponent(
             fill(c.card), markerCorneredShape(CorneredShape.rounded(8.dp)),
-            strokeFill = fill(c.cardStroke), strokeThickness = 1.dp,
             shadow = shadow(radius = 6.dp, y = 1.dp, color = c.secondaryLabel.copy(alpha = 0.3f)),
         ),
     )

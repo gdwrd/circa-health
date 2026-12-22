@@ -52,7 +52,6 @@ import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SelectableDates
-import androidx.compose.material3.Switch
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,7 +65,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Notifications
@@ -364,10 +362,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     ) { p ->
     LargeTitleScaffold(
         p ?: "Settings",
-        back = {
-            if (p == null) Text("‹ $backTo", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(onClick = onBack).padding(start = AppSpace.xs, bottom = AppSpace.xs))
-            else Text("‹ " + (up(p) ?: "Settings"), style = AppType.headline, color = c.tint, modifier = Modifier.clickable { page = up(p) }.padding(start = AppSpace.xs, bottom = AppSpace.xs))
-        },
+        back = { if (p == null) onBack() else page = up(p) },
     ) {
         when (p) {
         null -> {
@@ -406,35 +401,30 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
         }
         item {
-            InsetCard {
-                GroupRow(Icons.Rounded.RadioButtonUnchecked, c.sleep, "Ring", if (interval <= 0) "Sync off" else "Every ${intervalLabel(interval)}") { open("Ring") }
-                GroupHairline()
-                GroupRow(Icons.Rounded.Person, c.tint, "You", steps.toIntOrNull()?.let { "%,d steps".format(it) }.orEmpty()) { open("You") }
+            Group {
+                GroupRow("Ring", if (interval <= 0) "Sync off" else "Every ${intervalLabel(interval)}", Icons.Rounded.RadioButtonUnchecked) { open("Ring") }
+                GroupRow("You", steps.toIntOrNull()?.let { "%,d steps".format(it) }.orEmpty(), Icons.Rounded.Person) { open("You") }
             }
         }
         med?.let { s ->
             item {
-                InsetCard {
+                Group {
                     val started = (s["medication_started"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    GroupRow(Icons.Rounded.Medication, c.pill, "Medication", if (started.isEmpty()) "Off" else clock((s["medication_time"] as? JsonPrimitive)?.contentOrNull.orEmpty())) { open("Medication") }
-                    GroupHairline()
+                    GroupRow("Medication", if (started.isEmpty()) "Off" else clock((s["medication_time"] as? JsonPrimitive)?.contentOrNull.orEmpty()), Icons.Rounded.Medication) { open("Medication") }
                     val n = things.count(String::isNotBlank)
-                    GroupRow(Icons.Rounded.Psychology, c.mind, "Mind", when (n) { 0 -> "None"; 1 -> "1 thing"; else -> "$n things" }) { open("Mind") }
+                    GroupRow("Mind", when (n) { 0 -> "None"; 1 -> "1 thing"; else -> "$n things" }, Icons.Rounded.Psychology) { open("Mind") }
                 }
             }
         }
         item {
-            InsetCard {
+            Group {
                 val muted = (med?.get("muted") as? JsonPrimitive)?.contentOrNull.orEmpty().split(',')
                 val on = (if (med == null) 0 else NOTIFY_GROUPS.sumOf { g -> g.second.count { it.first !in muted } }) + (if (ctx.batteryAlerts) 1 else 0)
-                GroupRow(Icons.Rounded.Notifications, c.heart, "Notifications", if (!notifyGranted || on == 0) "Off" else "$on on") { open("Notifications") }
-                GroupHairline()
+                GroupRow("Notifications", if (!notifyGranted || on == 0) "Off" else "$on on", Icons.Rounded.Notifications) { open("Notifications") }
                 val phone = listOf(phoneOn, holdOn, movesOn).count { it }
-                GroupRow(Icons.Rounded.PhoneAndroid, c.readiness, "Phone", if (phone == 0) "Off" else "$phone on") { open("Phone") }
-                GroupHairline()
-                GroupRow(Icons.AutoMirrored.Rounded.Article, c.stageAwake, "Reports", if (writerOn) "On" else "Off") { open("Reports") }
-                GroupHairline()
-                GroupRow(Icons.Rounded.IosShare, c.secondaryLabel, "Data", if (med == null) "Needs the server" else "", enabled = med != null) { open("Data") }
+                GroupRow("Phone", if (phone == 0) "Off" else "$phone on", Icons.Rounded.PhoneAndroid) { open("Phone") }
+                GroupRow("Reports", if (writerOn) "On" else "Off", Icons.AutoMirrored.Rounded.Article) { open("Reports") }
+                GroupRow("Data", if (med == null) "Needs the server" else "", Icons.Rounded.IosShare, enabled = med != null) { open("Data") }
             }
         }
         item {
@@ -630,7 +620,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 SettingsGroup("Dose steps", "A day counts under the latest step on or before it. Body › Mind shows each step side by side.") {
                     val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
                     steps.forEach { st ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 Api.mgLabel(st.mg), style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.pill, maxLines = 1,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(c.pill.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 3.dp),
@@ -753,7 +743,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 }
                 Hairline(Modifier.padding(start = AppSpace.l))
                 val facts = remember(driveNow) { driveFacts(ctx, driveNow) }
-                Column(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s), verticalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s), verticalArrangement = Arrangement.Center) {
                     Text("Right now", style = AppType.body)
                     Text(facts?.let { "Last 24 h: ${it.asleep} asleep · awake ${it.awake}" } ?: "No fresh ring data", style = AppType.subhead, color = c.secondaryLabel)
                     facts?.let(::driveWarning)?.let { Text(it.first, style = AppType.subhead, color = c.signalHigh) }
@@ -1282,27 +1272,6 @@ private val NOTIFY_GROUPS = listOf(
     "Evening" to listOf("bedtime" to "Wind down", "stillup" to "Still up", "ringoff" to "Ring still off at bedtime"),
 )
 
-/** Root row of a Settings group: tinted icon tile, name, short current value, chevron. */
-@Composable
-private fun GroupRow(icon: ImageVector, tint: Color, title: String, value: String, enabled: Boolean = true, onClick: () -> Unit) {
-    val c = AppTheme.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(start = AppSpace.l, end = AppSpace.s),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(30.dp).background(tint.copy(alpha = 0.16f), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
-        }
-        Text(title, style = AppType.body, color = if (enabled) c.label else c.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = AppSpace.m))
-        Text(value, style = AppType.body, color = c.secondaryLabel, maxLines = 1, modifier = Modifier.padding(start = AppSpace.s))
-        if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
-    }
-}
-
-/** Separator under a [GroupRow], inset to the text like iOS (16 + 30 tile + 12). */
-@Composable
-private fun GroupHairline() = Hairline(Modifier.padding(start = 58.dp))
-
 /** Temporary debug view of [SyncLog]: ring reads and server pushes, newest first. */
 @Composable
 private fun SyncLogScreen(onBack: () -> Unit) {
@@ -1312,7 +1281,7 @@ private fun SyncLogScreen(onBack: () -> Unit) {
     var lines by remember { mutableStateOf(SyncLog.read(ctx)) }
     LargeTitleScaffold(
         "Sync log",
-        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(onClick = onBack).padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        back = onBack,
     ) {
         item {
             InsetCard {
@@ -1345,21 +1314,19 @@ private fun SyncLogScreen(onBack: () -> Unit) {
     }
 }
 
-// ── iOS grouped-list pieces ────────────────────────────────────────────────
+// ── Grouped-list pieces ────────────────────────────────────────────────────
 
+/** A [Group] with an optional title above and an explanation under it. */
 @Composable
-internal fun SettingsGroup(header: String?, footer: String? = null, rows: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column {
+internal fun SettingsGroup(header: String?, footer: String? = null, rows: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         // null: the page's large title already names it.
-        if (header != null) Text(
-            header, style = AppType.title,
-            modifier = Modifier.padding(start = AppSpace.xs, bottom = AppSpace.s),
-        )
-        InsetCard(content = rows)
+        if (header != null) SectionTitle(header)
+        Group(content = rows)
         if (footer != null) {
             Text(
                 footer, style = AppType.footnote, color = AppTheme.colors.secondaryLabel,
-                modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s - AppSpace.xs),
+                modifier = Modifier.padding(horizontal = AppSpace.l),
             )
         }
     }
@@ -1367,7 +1334,7 @@ internal fun SettingsGroup(header: String?, footer: String? = null, rows: @Compo
 
 @Composable
 internal fun ValueRow(title: String, value: String) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = AppType.body, modifier = Modifier.width(120.dp))
         Text(value, style = AppType.body, color = AppTheme.colors.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
     }
@@ -1385,7 +1352,7 @@ internal fun FieldRow(
 ) {
     val c = AppTheme.colors
     Column {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = AppType.body, modifier = Modifier.width(120.dp))
         BasicTextField(
             value, onChange,
@@ -1420,30 +1387,15 @@ private fun ringCaption(fw: String?) = when {
     else -> fw
 }
 
+/** Row that opens something: [value] under the title, or at the end when a [caption] is there already. */
 @Composable
-private fun ChevronRow(title: String, value: String, caption: String? = null, onClick: () -> Unit) {
-    val c = AppTheme.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick).padding(horizontal = AppSpace.l),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (caption == null) Text(title, style = AppType.body, modifier = Modifier.weight(1f))
-        else Column(Modifier.weight(1f).padding(vertical = AppSpace.s)) {
-            Text(title, style = AppType.body)
-            Text(caption, style = AppType.footnote, color = c.secondaryLabel, maxLines = 1)
-        }
-        Text(value, style = AppType.body, color = c.secondaryLabel)
-        Text("  ›", style = AppType.body, color = c.secondaryLabel)
-    }
-}
+private fun ChevronRow(title: String, value: String, caption: String? = null, onClick: () -> Unit) =
+    GroupRow(title, caption ?: value.ifEmpty { null }, value = value.takeIf { caption != null && it.isNotEmpty() }, onClick = onClick)
 
 @Composable
 private fun SwitchRow(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     var on by remember(checked) { mutableStateOf(checked) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = AppType.body, color = if (enabled) AppTheme.colors.label else AppTheme.colors.secondaryLabel, modifier = Modifier.weight(1f))
-        Switch(on, { on = it; onChange(it) }, enabled = enabled, colors = iosSwitchColors())
-    }
+    GroupRow(title, enabled = enabled, trailing = { AppSwitch(on, { on = it; onChange(it) }, enabled) })
 }
 
 /** Date picker limited to today and earlier; [onPick] gets an ISO date. */
@@ -1478,7 +1430,7 @@ private fun StartDateDialog(initial: String, onDismiss: () -> Unit, onPick: (Str
 @Composable
 internal fun ButtonRow(title: String, enabled: Boolean = true, color: Color = AppTheme.colors.tint, onClick: () -> Unit) {
     val c = AppTheme.colors
-    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = enabled, onClick = onClick).padding(horizontal = AppSpace.l), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled, onClick = onClick).padding(horizontal = AppSpace.l), contentAlignment = Alignment.CenterStart) {
         Text(title, style = AppType.body, color = if (enabled) color else c.secondaryLabel)
     }
 }

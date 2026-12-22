@@ -102,7 +102,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         BackHandler { onBack() }
         return LargeTitleScaffold(
             "Ring lab",
-            back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+            back = { onBack() },
         ) {
             item {
                 Text(
@@ -332,7 +332,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
 
     LargeTitleScaffold(
         "Ring lab",
-        back = { Text("‹ Settings", style = AppType.headline, color = c.tint, modifier = Modifier.clickable(enabled = !flashing && !anyRecording && dumpJob == null) { onBack() }.padding(start = AppSpace.xs, bottom = AppSpace.xs)) },
+        back = { if (!flashing && !anyRecording && dumpJob == null) onBack() },
     ) {
         if (ry02 || r09Shown >= 2) item {
             SettingsGroup(
