@@ -23,7 +23,7 @@ Every peripheral register access is logged.  Sensors, the phone and interrupts a
 An R09 image starts from firmware/flash_r09.bin by itself when that file is there (Emu.flash_load).
 Add --quiet-mem to hide raw register lines, --trace trace.js to record the run for viewer.html.
 """
-import argparse, bisect, collections, csv, hashlib, json, math, os, random, re, struct, sys
+import argparse, bisect, collections, csv, hashlib, itertools, json, math, os, random, re, struct, sys
 from pathlib import Path
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_HOOK_INTR, \
     UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE, UC_PROT_READ, UC_PROT_EXEC
@@ -94,7 +94,12 @@ ROM_HCI = {0x1001: bytes.fromhex("0a0c000a5d006287"), 0x1003: bytes.fromhex("fff
            0x1005: bytes.fromhex("fd030000000000"), 0x2002: struct.pack("<HB", LE_ACL_LEN, LE_ACL_BUFS),
            0x2003: bytes.fromhex("fd7ffe030e000000"), 0x201C: bytes.fromhex("ffffffffff030000"), 0x200F: b"\x08",
            0x202A: b"\x08", 0x204B: bytes.fromhex("a600")}
-CONN_MS = 49                        # connection interval: the phone's 48.75 ms, in whole ms
+CONN_MS = 49                        # how long the controller takes over a request that needs the phone
+# A link: interval (1.25 ms units), events the ring may skip (slave latency), supervision timeout (10 ms units).  LINK: what Android starts with.
+# LINK_RT09: what the R09's stack kept of the link the dump was read over (link control block in the dump's RAM), so the phone's answer to what
+# stock asks for at a reconnection, (20..40, 4, 500): 45 ms, and with nothing to say an event every 225 ms.
+LINK, LINK_RT09 = (39, 0, 2000), (36, 4, 500)
+EVENT_PDUS = 6                      # packets a phone takes in one connection event each way, assumed
 ROM_DATA = (0x42E6C, 0x2000E8, 0x10E0)      # the reset handler's .data copy (0x8D52): ROM source, RAM, length
 ROM_BSS = (0x2011C8, 0x1F8C)                # and its .bss clear; it stops at the reset-reason word 0x203154
 SCS = 0xE000E000                            # Cortex-M system control space: SysTick, NVIC, SCB
@@ -169,11 +174,20 @@ PPG, PPG_DC, PULSE_BPM = 0x44, 200_000, 75  # optical heart-rate sensor: fake li
 # The sensor's real queue format is not known, so this is a calibration, not a fact about the chip.
 # (The format is known now: load_light.  The fake is left as it was; a replay uses the real one.)
 PPG_STEP_MS = 17.24
-# The R09's optical chip (Vcare VC30Fx, R09-optical.md): a 16-byte frame every 200 ms, interrupt on GPIO 29.  Its
+# The R09's optical chip (Vcare VC30Fx, R09-optical.md; registers: NF2 2.2), interrupt on GPIO 29.  Its
 # proximity byte is made up to fit the made-up factory span in Emu.__init__: 24 on a finger, 4 in the air.
 VC30, VC30_PIN, VC30_PROX = 0x33, 29, {True: 0x1800, False: 0x0400}
+VC30_REGS = [range(0x1A), range(0x40, 0x58)]        # what can be read beside the queue; the second also written.  No register map is public
+LIGHT_DC = 26000                            # made up: light sample on a finger at stock's start setting (LED code 40, gain 9), inside its window
 ACCEL, ACCEL_HZ, ACCEL_PIN = 0x19, 25, 22   # accelerometer: LIS2DW12 on the R09 (Lis2dw12), LIS3DH-style on the RY02 (accel_read; no dump
                                             # proves its part); the rate of a recording and of the RY02's fake; its INT1 on GPIO 22
+# The I2C block is Synopsys' DW_apb_i2c (the SDK's rtl876x_i2c.h names it; registers rtl876x.h I2C_TypeDef).  Queue depths: that header's limits
+# for the two thresholds.  I2C_EXTRA: clocks a bit takes beside the two SCL counts, so that stock's 0x34 + 0x45 at 40 MHz give the 300 kHz it asks for.
+I2C_TX, I2C_RX, I2C_EXTRA = 24, 16, 12
+I2C_BASE = {"I2C0": 0x40015000, "I2C1": 0x40015400}
+I2C_PADS = ((0x14, 5), (0x15, 6))           # R09: P2_4 SCL, P2_5 SDA and their pin functions
+RX_UNDER, RX_OVER, RX_FULL, TX_OVER, TX_EMPTY, TX_ABRT, STOP_DET, START_DET = (1 << b for b in (0, 1, 2, 3, 4, 6, 9, 10))     # IC_RAW_INTR_STAT
+I2C_CLR = {0x40: ~0, 0x44: ~RX_UNDER, 0x48: ~RX_OVER, 0x4C: ~TX_OVER, 0x54: ~TX_ABRT, 0x60: ~STOP_DET, 0x64: ~START_DET}     # reading one clears it
 GPIO_GROUP_VEC = {0: 46, 1: 45, 2: 43, 3: 42}                         # pin % 4 -> GPIO_GroupN slot
 ADC_RAW = 0xA00     # arbitrary mid-scale reading; the battery voltage this maps to is not calibrated
 ADC_RAW_RT09 = 0xC9E   # = BATTERY_MV through Emu.adc: the RT09 image answers 03 with 41 %, as the real ring did (testdata/r09/capture1.txt)
@@ -588,6 +602,11 @@ class Emu:
             struct.pack_into("<B61x3H4x3I", rec, 0, 4, 0, 50, 50, 4, 24, 20)
             self.ftl.update(enumerate(rec))
         self.skin_c, self.on_finger, self.vc30_k, self.vc30_fifo = 33.0, True, 0, bytearray(0x80)   # the R09 chip's inputs and queue
+        self.vc30_w = self.vc30_t0 = 0      # its write index; start of the measurement (us)
+        # R09, what the light carries, as shares of the steady light (perfusion: the pulse; artefact: 1 g of motion) or of the pulse (breath);
+        # ambient: counts added to every sample.  The defaults are a clean signal at rest.
+        self.perfusion, self.rmssd_ms, self.breath, self.breath_rpm, self.artefact, self.ambient, self.spo2 = 0.03, 0, 0, 15, 0, 0, 97
+        self.beats, self.beat_rng = [], random.Random(1)
         self.hw = {}                # hardware event sources: name -> {at, interval or None, fire}
         self.dlps, self.wakes = False, collections.Counter()    # in deep sleep; wake-ups by cause
         self.skipped, self.on_us = {"idle": 0, "dlps": 0}, collections.Counter()    # time_account, in us
@@ -596,6 +615,14 @@ class Emu:
         self.still = False          # True: the fake accelerometer lies flat and motionless
         self.lie, self.turning = (0, 0, 1000), 0    # mg while still: where gravity points; turn() changes it and moves until then (ms)
         self.link_at = 0            # real kernel, stand-in Bluetooth stack: writes wait until then (ble_write)
+        self.phone_link = LINK      # what the phone connects with
+        self.phone_params = None    # what the phone says when the ring asks for other link parameters: None yes (its longest interval), False no, or its own three
+        self.param_wishes = []      # what the ring asked for: (shortest, longest interval, latency, timeout)
+        self.phone_len = 251        # longest link-layer packet the phone takes; 27: one without the data length extension, long packets come in pieces
+        self.lose, self.lost = 0, []    # notifications to lose between the phone's radio and its app; those lost
+        self.leave_after = None     # the phone is gone after so many more packets to the ring, a long write's pieces counted
+        self.nth = itertools.count()
+        self.phone_wait = None      # the phone wants a link and the ring does not advertise yet: (discover, [(uuid, data)])
         self.mtu = 23               # the phone's ATT MTU; above 23 the phone asks for it after connecting (the R09's dump was read at 247)
         self.charging = False       # R09 image: True: the charger chip reports power and a charging battery
         self.charged = False        # R09 image, on the charger: True: the chip reports "charge done" (the image then goes 99 -> 100 %)
@@ -616,7 +643,11 @@ class Emu:
         self.pm_next, self.pm_line = [None, None], False    # power manager's RTC: when its comparators match (LOW_HZ ticks); its NMI
         self.tim_ms = {}            # the periods of the running timers, as last printed
         self.tim_int = set()        # timers with an interrupt waiting (status register 0x10)
-        self.bus, self.pending = {}, None    # fake I2C/SPI buses and the one with an unprinted transfer
+        self.bus, self.pending = {}, None    # fake I2C/SPI buses and the SPI one with an unprinted transfer
+        self.absent, self.i2c_faults, self.i2c_stretch = set(), [], {}      # chips that do not answer; i2c_nack(); address -> us it holds SCL low after it
+        self.sda_low = 0            # > 0: a chip holds SDA low, for that many more SCL pulses by hand on the pad (aon_write)
+        self.i2c_cuts = []          # transfers the firmware cut off: (ms, address, bytes the chip took, bytes read, what was on the wire)
+        self.i2c_polls = 0          # the longest wait for the bus, in polls the firmware would have made on the chip (i2c_skip)
         self.app_ram, self.seen_rom_ram = set(), set()
         self.last, self.repeat = None, 0
         self.sched_started = False
@@ -752,6 +783,7 @@ class Emu:
         self.resets += 1
         self.ev(f"CHIP RESET #{self.resets}" + (f" (watchdog mode {mode})" if mode is not None else ""), "reset")
         magic = bytes(self.uc.mem_read(0x203154, 4))
+        self.i2c_off("chip reset")
         self.clocks()
         for n in range(5): self.hw.pop(f"rtc{n}", None)
         self.tim_ms.clear()
@@ -804,6 +836,7 @@ class Emu:
     def rom_refuses(self, a, image_id):
         """Why the ROM would not copy or start the image at a, or None: its own code (0x4BD4: header, and the integrity
         check when ctrl_flag bit 9 asks for it) or, without the dump, the stand-ins; then the size in the image table."""
+        if not 0x278D <= image_id < 0x279B: return REFUSED[0x14]       # the ROM keeps a code for these ids only (0x4C7A)
         code = 0x200000 + image_id - 0x2730
         self.uc.mem_write(code, b"\0")
         if self.rom: ok = self.quiet_call(0x4BD4, a, image_id)
@@ -1187,6 +1220,7 @@ class Emu:
         """The wfi at the end of the power manager's way into deep sleep: what is not always on loses its state (DLPS_LOST; the block
         registers then read 0, the clock block its reset values), the CPU too.  The watchdog stops with its block."""
         if not self.aon.get(0, 0) & 2: raise NotModelled("PLATFORM_POWERDOWN: power off without the deep-sleep bit")
+        self.i2c_off("deep sleep")
         self.flush()
         up, was = self.account() - self.woke if self.woke else None, self.nap_last
         if up and was and all(abs(up[k] - was[k]) < 100 for k in ("_up", "_idle")): self.nap_us, self.nap_until = up, self.now + 600_000
@@ -1197,9 +1231,6 @@ class Emu:
         self.wdg = self.gpio_int = 0
         self.tim_int.clear()
         for name in TIMER_VEC: self.hw.pop(name, None)
-        for st in self.bus.values():
-            st["tar"] = 0
-            st["rx"].clear()
         self.cpu_reset()
         self.dlps, self.dlps_at, self.pm_line, self.wake_pads, self.pads_hit = True, self.now, False, {}, set()
         for pad, reg in enumerate(PAD_REG):
@@ -1251,7 +1282,8 @@ class Emu:
         tick count) is left out; Emu.naps = False runs them all, ten times slower."""
         due = [self.hw[n] for n in ("adv", "conn") if n in self.hw]
         if not self.nap_us or self.r32(0x200788) >> 16 != 3 or not due or self.exc_pend or self.r32(0x40000108) & 0xF02: return False
-        if "conn_event" in vars(self): return False         # a test does something at the connection events: the chip is up for them
+        c = self.upper and self.hci["conn"]
+        if "conn_event" in vars(self) or c and (c["down"] or c["up"]): return False     # a test does something at the connection events, or there is traffic: the chip is up for them
         event = min(due, key=lambda h: h["at"])
         if not self.now <= event["at"] < self.now + 10: return False
         on = (min([event["at"] + event["interval"]] + [h["at"] for h in due if h is not event]) - event["at"]) * LOW_HZ // 1000
@@ -1292,60 +1324,246 @@ class Emu:
 
     # ---- fake buses: DesignWare I2C and SPI blocks, each device a plain register file (reads give 0 until set)
     def busstate(self, name):
-        return self.bus.setdefault(name, {"tar": 0, "tx": [], "got": [], "rx": collections.deque(), "ptr": 0, "rd": 0, "devs": {}})
+        """tar: address; tx, got: bytes of the open transfer the chip took and gave; rx: receive queue; ptr, rd: SPI register and direction.
+        I2C: q: transmit queue; reg: the chips' register pointer; line: (end in cycles, "address" / "data" / "stop", value) on the bus now;
+        t: when the last thing on the wire ended; dir: None no open transfer, 0 writing, 1 reading; stop: a stop is due; stuck: a start waits for the bus; abort, raw:
+        IC_TX_ABRT_SOURCE, IC_RAW_INTR_STAT; seen: register -> (value, cycle) of the last poll."""
+        return self.bus.setdefault(name, {"tar": 0, "tx": [], "got": [], "rx": collections.deque(), "ptr": 0, "rd": 0, "devs": {}, "q": collections.deque(), "reg": 0,
+                                          "line": None, "t": 0, "bit": 0, "dir": None, "stop": False, "stuck": False, "abort": 0, "raw": 0, "seen": {}, "polls": 0})
 
     def flush(self):
         for name, st in self.bus.items():
-            if st["tx"] or st["got"]:
+            if (st["tx"] or st["got"]) and st["dir"] is None:
                 dev = f" dev {st['tar']:#04x}" if name[:3] == "I2C" else ""
                 self.ev(f"{name}{dev}: wrote [{bytes(st['tx']).hex(' ')}] read [{bytes(st['got']).hex(' ')}]",
                         "bus", bus=name, dev=st["tar"], tx=bytes(st["tx"]).hex(), rx=bytes(st["got"]).hex())
                 st["tx"], st["got"] = [], []
         self.pending = None
 
+    # The I2C controller as a master.  Real kernel: every bit takes bus time; what is due is done at the next look at the block, or by an event
+    # in self.hw.  Modelled kernel: code takes no time and a transfer none.
     def i2c(self, name, off, w, value):
         st = self.busstate(name)
-        if self.rt09 and st["tar"] not in I2C_RT09:     # nothing at this address: the byte is not acknowledged
-            if w and off == 0x04: st["tar"] = value & 0x3FF; return 0
-            if w and off == 0x10:
-                if not st.get("abort"): self.ev(f"{name} dev {st['tar']:#04x}: no acknowledge", "bus", bus=name, dev=st["tar"])
-                st["abort"] = 1                         # IC_TX_ABRT_SOURCE bit 0, 7-bit address not acknowledged
-                return 0
-            if off == 0x80: return st.get("abort", 0)   # the image's read (0x83941E) returns 6 on it
-            if off == 0x54: st["abort"] = 0; return 0   # IC_CLR_TX_ABRT
-            regs = {}
-        else: regs = st["devs"].setdefault(st["tar"], {})
-        if self.rt09 and st["tar"] == MP2662 and not regs: regs.update(enumerate(MP2662_REGS))
+        self.i2c_sync(name)
         if w:
-            if off == 0x04: st["tar"] = value & 0x3FF; return 0
-            if off != 0x10: return None
-            self.pending = name
-            if value & 0x100:                           # read command
-                v = regs.get(st["ptr"], 0) | ID_BITS.get((st["tar"], st["ptr"]), 0)
-                # R09 image, MP2662 status: revision; on the charger power good (the image: 0x8291B8) and charging or done (0x829270, 0x8294A4)
-                if (st["tar"], st["ptr"]) == (MP2662, 0x08) and self.rt09:
-                    v = 0x40 | (0x02 | (0x18 if self.charged else 0x10) if self.charging else 0)
-                if st["tar"] == ACCEL: v = self.lis.read() if self.lis else self.accel_read(st, v)
-                if st["tar"] == PPG: v = self.ppg_read(st, v)
-                if st["tar"] == VC30 and self.rt09: v = self.vc30_read(st, v)
-                st["rx"].append(v); st["got"].append(v); st["ptr"] += 1
-            else:
-                b, lis = value & 0xFF, self.lis if st["tar"] == ACCEL else None
-                if lis: lis.write(b) if st["tx"] else lis.select(b)
-                elif st["tx"]:
-                    if st["tar"] == VC30 and st["ptr"] == 0x7B and self.rt09: self.vc30_work(regs, b)
-                    if st["tar"] == MP2662 and self.rt09: self.mp2662_write(regs, st["ptr"], b)
-                    else: regs[st["ptr"]] = b
-                    st["ptr"] += 1
-                else: st["ptr"] = b                     # first byte of a transfer selects the register
-                st["tx"].append(b)
-            if value & 0x200: self.flush()              # stop condition
+            st["seen"].clear()
+            if off == 0x04:
+                if st["line"] or st["q"] or st["dir"] is not None: raise NotModelled(f"{name}: another address (IC_TAR) while a transfer is open")
+                st["tar"] = value & 0x3FF
+                return 0
+            if off == 0x10: return self.i2c_push(name, st, value)
+            if off == 0x6C:
+                if value & ~1: raise NotModelled(f"{name}: IC_ENABLE = {value:#x}")
+                if not value: self.i2c_cut(name, "controller turned off")
+            if off in (0x30, 0x88) and value: raise NotModelled(f"{name}: I2C {'interrupts' if off == 0x30 else 'DMA'} (register +{off:#x} = {value:#x})")
+            if off in (0x00, 0x14, 0x18, 0x1C, 0x20) and self.i2c_on(name): raise NotModelled(f"{name}: register +{off:#x} is set while the controller is on: the block ignores it")
+            return None
+        if off == 0x10:
+            st["seen"].clear()
+            if st["rx"]: return st["rx"].popleft()
+            st["raw"] |= RX_UNDER
             return 0
-        if off == 0x10: return st["rx"].popleft() if st["rx"] else 0
-        if off == 0x70: return 0x6 | (0x8 if st["rx"] else 0)       # tx fifo empty, rx not empty
-        if off == 0x34: return 0x10 | (0x4 if st["rx"] else 0)
-        if off == 0x78: return len(st["rx"])
-        return {0x74: 0, 0x80: 0}.get(off)
+        if off in I2C_CLR:
+            st["seen"].clear()
+            if off in (0x40, 0x54): st["abort"] = 0
+            st["raw"] &= I2C_CLR[off] if off != 0x40 else 0
+            return 0
+        v = self.i2c_look(name, st, off)
+        if v is not None and self.real:
+            was, st["seen"][off] = st["seen"].get(off), (v, self.cyc)
+            if was and was[0] == v and st["line"]: v = self.i2c_skip(name, st, off, v, self.cyc - was[1])
+        return v
+
+    def i2c_on(self, name): return self.r32(I2C_BASE[name] + 0x6C) & 1
+
+    def i2c_look(self, name, st, off):
+        if off == 0x70:         # IC_STATUS: activity (5: as master), receive queue full, not empty, transmit queue empty, not full
+            busy = st["line"] or st["q"] or st["dir"] is not None
+            return (0x21 if busy else 0) | (len(st["q"]) < I2C_TX) << 1 | (not st["q"]) << 2 | bool(st["rx"]) << 3 | (len(st["rx"]) >= I2C_RX) << 4
+        if off in (0x2C, 0x34):     # IC_INTR_STAT, IC_RAW_INTR_STAT
+            if off == 0x2C: return 0        # no interrupt is let through (IC_INTR_MASK)
+            rx, tx = (self.r32(I2C_BASE[name] + r) for r in (0x38, 0x3C))
+            return st["raw"] | (len(st["rx"]) > rx) * RX_FULL | (len(st["q"]) <= tx) * TX_EMPTY
+        return {0x74: len(st["q"]), 0x78: len(st["rx"]), 0x80: st["abort"]}.get(off, self.i2c_on(name) if off == 0x9C else None)
+
+    skips = True        # False: every poll of a wait for the bus runs, for comparing
+    def i2c_skip(self, name, st, off, v, period):
+        """A register read again with the same answer and nothing done in between: a wait loop.  Time goes on to the end of what is on the wire
+        (or to the next event) instead of running the polls; i2c_polls keeps how many there would have been: a bounded wait of fewer gives up
+        on the chip and not here."""
+        to = st["line"][0] if self.in_call else min(st["line"][0], self.stop_cyc)
+        if not self.skips or to <= self.cyc: return v
+        st["polls"] += (to - self.cyc) // max(period, 1)
+        self.i2c_polls = max(self.i2c_polls, st["polls"])
+        self.cyc = to
+        self.i2c_sync(name)
+        v = self.i2c_look(name, st, off)
+        st["seen"][off] = v, self.cyc - period
+        return v
+
+    def i2c_push(self, name, st, value):
+        """IC_DATA_CMD: a byte or (bit 8) a read, bit 9: a stop after it."""
+        if not self.i2c_on(name): raise NotModelled(f"{name}: a byte for a controller that is off (IC_ENABLE), pc={self.r(UC_ARM_REG_PC):#x} lr={self.r(UC_ARM_REG_LR):#x}")
+        if value >> 10: raise NotModelled(f"{name}: IC_DATA_CMD = {value:#x}")
+        st["polls"] = 0
+        if st["abort"]: return 0        # after an abort the queue takes nothing until IC_CLR_TX_ABRT is read
+        if len(st["q"]) >= I2C_TX:
+            st["raw"] |= TX_OVER
+            self.ev(f"{name}: transmit queue full, byte lost")
+            return 0
+        if not st["line"] and not st["q"]: st["t"] = self.cyc if self.real else 0
+        st["q"].append(value)
+        self.i2c_sync(name)
+        return 0
+
+    def i2c_sync(self, name):
+        """What the bus has done by now."""
+        st, now = self.bus[name], self.cyc if self.real else math.inf
+        if not st["line"] and not st["q"]: return
+        while True:
+            if st["line"]:
+                if st["line"][0] > now: break
+                (st["t"], what, v), st["line"] = st["line"], None
+                self.i2c_done(name, st, what, v)
+            elif st["stop"]: st["line"] = st["t"] + st["bit"], "stop", 0
+            elif not st["q"]: break             # an open transfer waits for more with SCL low
+            elif st["dir"] != st["q"][0] >> 8 & 1:  # start or repeated start, the address, its acknowledge
+                if st["dir"] is None:
+                    if self.sda_low or st["stuck"] and not self.i2c_pads():     # no start condition: the bus is not free, or the pads are still
+                        st["stuck"], st["t"] = True, self.cyc                   # in the firmware's hands.  Assumed: the block waits, active, without an error
+                        break
+                    st["stuck"] = False
+                    self.i2c_ready(name, st)
+                st["line"] = st["t"] + 10 * st["bit"] + self.i2c_stretch.get(st["tar"], 0) * CPU_HZ // 1_000_000, "address", st["q"][0] >> 8 & 1
+            else: st["line"] = st["t"] + 9 * st["bit"], "data", st["q"].popleft()      # the queue is empty with its last byte still on the wire
+        if st["line"]:      # nobody may look: done by then at the latest
+            at = st["line"][0] + (10 * len(st["q"]) + 2) * st["bit"]
+            self.hw[name] = {"at": -(-at * 1000 // CPU_HZ), "interval": None, "fire": lambda: self.i2c_sync(name)}
+        else: self.hw.pop(name, None)
+
+    def i2c_ready(self, name, st):
+        """Before a start: the bus speed from the registers, and the pads."""
+        base = I2C_BASE[name]
+        speed = self.r32(base) >> 1 & 3
+        st["raw"] |= START_DET
+        if not self.real: return
+        high, low = (self.r32(base + r) for r in ((0x14, 0x18) if speed == 1 else (0x1C, 0x20)))
+        if speed not in (1, 2) or not high or not low or self.r32(0x4000035C) >> 15 & 3: raise NotModelled(f"{name}: speed {speed}, SCL counts {high:#x} {low:#x}, or its clock divided")
+        st["bit"] = (high + low + I2C_EXTRA) * CPU_HZ // 40_000_000
+        if not self.i2c_pads(): raise NotModelled(f"{name} starts a transfer, but a pad of {I2C_PADS} is not its (Pinmux_Config; Pad_Config: PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_UP)")
+
+    def i2c_pads(self):
+        """Both pads lead to the controller, powered and with their pull-ups (R09; not looked at in the modelled kernel)."""
+        return not self.real or not self.rt09 or all(self.uc.mem_read(0x40000280 + pad, 1)[0] == fn and
+            self.aon.get(PAD_REG[pad], 0) & (PAD_POWER | PAD_PINMUX | PAD_PULL | PAD_PULL_DOWN) == PAD_POWER | PAD_PINMUX | PAD_PULL for pad, fn in I2C_PADS)
+
+    def i2c_done(self, name, st, what, v):
+        """The end of an address, a byte or a stop on the wire."""
+        if what == "address":
+            if self.i2c_refused(st, 0): return self.i2c_abort(name, st, 1)      # ABRT_7B_ADDR_NOACK
+            st["dir"] = v
+        elif what == "stop":
+            st["dir"], st["stop"] = None, False
+            st["raw"] |= STOP_DET
+            self.flush()
+        elif v & 0x100:
+            b = self.i2c_give(name, st)
+            st["got"].append(b)
+            if len(st["rx"]) < I2C_RX: st["rx"].append(b)
+            else:
+                st["raw"] |= RX_OVER
+                self.ev(f"{name}: receive queue full, byte lost")
+        else:
+            if self.i2c_refused(st, len(st["tx"]) + 1, v & 0xFF): return self.i2c_abort(name, st, 8)      # ABRT_TXDATA_NOACK
+            self.i2c_take(name, st, v & 0xFF)
+            st["tx"].append(v & 0xFF)
+        if what == "data" and v & 0x200: st["stop"] = True
+
+    def i2c_abort(self, name, st, source):
+        """No acknowledge: the block empties its queue, makes the stop by itself and takes nothing more until the abort is cleared."""
+        if st["dir"] is None: st["dir"] = 0
+        st["abort"], st["stop"] = source, True
+        st["raw"] |= TX_ABRT
+        st["q"].clear()
+        self.ev(f"{name} dev {st['tar']:#04x}: no acknowledge", "nack", bus=name, dev=st["tar"], tx=bytes(st["tx"]).hex(), rx=bytes(st["got"]).hex())
+
+    def i2c_nack(self, addr, times=1, reg=None, byte=None):
+        """Fault: the chip at addr refuses a byte of its next transfers.  byte: 0 the address, 1 the register number, 2.. the data; reg: only of
+        transfers that start with this register number (byte then 1 if not given)."""
+        self.i2c_faults.append([addr, times, reg, byte if byte is not None else int(reg is not None)])
+
+    def i2c_refused(self, st, n, b=None):
+        if not n and (st["tar"] in self.absent or self.rt09 and st["tar"] not in I2C_RT09): return True
+        for f in self.i2c_faults:
+            if f[0] == st["tar"] and f[3] == n and f[2] in (None, (st["tx"] + [b])[0]):
+                f[1] -= 1
+                if not f[1]: self.i2c_faults.remove(f)
+                return True
+        return False
+
+    def i2c_cut(self, name, why):
+        """The controller stops in the middle of whatever it does: both queues are lost, and the byte on the wire.  What the block does with that
+        byte is not known: the SDK says nothing; the block's own manual, as far as remembered, lets it finish but forbids a new address and a
+        restart until IC_ENABLE_STATUS says off, which no firmware here waits for.  Taken: the worst case."""
+        st = self.busstate(name)
+        self.i2c_sync(name)
+        if st["line"] or st["q"] or st["dir"] is not None:
+            what = st["line"][1] if st["line"] else "nothing"
+            self.i2c_cuts.append((self.us() // 1000, st["tar"], bytes(st["tx"]), bytes(st["got"]), what))
+            self.ev(f"{name} dev {st['tar']:#04x}: transfer CUT OFF ({why}) with {what} on the wire and {len(st['q'])} bytes waiting", "cut")
+            st["dir"] = None
+            self.flush()
+        st["line"], st["dir"], st["stop"], st["stuck"] = None, None, False, False
+        st["q"].clear(); st["rx"].clear(); st["seen"].clear()
+        self.hw.pop(name, None)
+
+    def i2c_off(self, why):
+        """The controllers lose their state (reset, deep sleep).  SCL stops at once: a chip in the middle of a 0 bit, or of an acknowledge, goes on
+        holding SDA low until it is clocked on (I2C specification 3.1.16)."""
+        for name, st in self.bus.items():
+            if name[:3] == "I2C":
+                self.i2c_sync(name)
+                if st["line"] and st["line"][1] != "stop":
+                    end, what, v = st["line"]
+                    left = min(8, (end - self.cyc - 1) // st["bit"])        # whole bits still to come; 0: the acknowledge
+                    if what == "data" and v & 0x100:
+                        ones = self.i2c_give(name, st) << 1 | 1             # the byte, then SDA free for our acknowledge
+                        while left and not ones >> left & 1: self.sda_low, left = self.sda_low + 1, left - 1
+                    elif not left: self.sda_low = 1
+                self.i2c_cut(name, why)
+                st["abort"] = st["raw"] = 0
+            st["tar"] = 0
+            st["rx"].clear()
+
+    def i2c_regs(self, st):
+        regs = st["devs"].setdefault(st["tar"], {})
+        if self.rt09 and st["tar"] == MP2662 and not regs: regs.update(enumerate(MP2662_REGS))
+        return regs
+
+    def i2c_give(self, name, st):
+        """The chip's next byte."""
+        regs, at = self.i2c_regs(st), (st["tar"], st["reg"])
+        v = regs.get(st["reg"], 0) | ID_BITS.get(at, 0)
+        # R09 image, MP2662 status: revision; on the charger power good (the image: 0x8291B8) and charging or done (0x829270, 0x8294A4),
+        # neither with charging disabled (register 01 bit 3)
+        if at == (MP2662, 0x08) and self.rt09:
+            v = 0x40 | (0x02 | (0 if regs[1] & 8 else 0x18 if self.charged else 0x10) if self.charging else 0)
+        if st["tar"] == ACCEL: v = self.lis.read() if self.lis else self.accel_read(st, v)
+        if st["tar"] == PPG: v = self.ppg_read(st, v)
+        if st["tar"] == VC30 and self.rt09: v = self.vc30_read(st, v)
+        st["reg"] += 1
+        return v
+
+    def i2c_take(self, name, st, b):
+        """The chip takes a byte: the first of a transfer selects the register."""
+        regs, lis = self.i2c_regs(st), self.lis if st["tar"] == ACCEL else None
+        if lis: lis.write(b) if st["tx"] else lis.select(b)
+        elif st["tx"]:
+            if st["tar"] == VC30 and self.rt09: self.vc30_write(regs, st["reg"], b)
+            elif st["tar"] == MP2662 and self.rt09: self.mp2662_write(regs, st["reg"], b)
+            else: regs[st["reg"]] = b
+            st["reg"] += 1
+        else: st["reg"] = b
 
     def mp2662_write(self, regs, reg, b):
         """Register write as the datasheet has it: 08 and the fault bits of 09 are read-only, 02 bit 7 puts every register
@@ -1360,7 +1578,7 @@ class Emu:
 
     def accel_read(self, st, v):
         """RY02.  Fake motion: 1 g of gravity turning around the ring's axis, as if the ring spins on a finger (or lying still)."""
-        reg = st["ptr"] & 0x7F
+        reg = st["reg"] & 0x7F
         if reg == 0x39:                                 # CLICK_SRC, cleared by reading it
             v, self.click_src = self.click_src, 0
             return v
@@ -1452,7 +1670,7 @@ class Emu:
     def ppg_read(self, st, v):
         """Fake pulse: every 24-bit light reading is a steady level with a 1% ripple at PULSE_BPM."""
         wave = lambda ms: int(PPG_DC * (1 + 0.01 * math.sin(2 * math.pi * PULSE_BPM / 60 * ms / 1000)))
-        reg = st["ptr"]
+        reg = st["reg"]
         if reg == 0x40 and self.light:
             # Replay: the queue as the ring's (recordings: 50 entries a second, each read entry leaves it; the drain
             # 0x8302C0 keeps one pair back).  shortcut: 32 deep as the fake, the chip holds 64 (the drain's overflow branch).
@@ -1472,31 +1690,90 @@ class Emu:
         return v
 
     def vc30_read(self, st, v):
-        reg = st["ptr"]
+        reg, regs = st["reg"], st["devs"][VC30]
         if reg < 2: return (0x25, 0x10)[reg]            # the IDs of the variant whose result block has the NTC fields
-        if reg >= 0xFF: return self.vc30_fifo[(st["devs"][VC30].get(0xFE, 0) + reg - 0xFF) % 0x80]    # from the read index
-        return v
+        if reg >= 0xFF: return self.vc30_fifo[(regs.get(0xFE, 0) + reg - 0xFF) % 0x80]    # from the read index
+        if not any(reg in r for r in VC30_REGS): raise NotModelled(f"optical chip: read of register {reg:#x}")
+        if reg == 5:            # two counters of its oscillator, which the driver measures against an RTC it takes as 32000 Hz and wants at 19901..19999 Hz
+            osc = int(self.us() * 0.01995 * LOW_HZ / 32000) & 0xFFFF
+            regs.update(enumerate(struct.pack(">2H", osc, osc), 5))
+        return regs.get(reg, 0)
+
+    def vc30_write(self, regs, reg, b):
+        if reg == 0x7B: self.vc30_work(regs, b)
+        elif reg != 0xFE and reg not in VC30_REGS[1]: raise NotModelled(f"optical chip: register {reg:#x} = {b:#x}")
+        regs[reg] = b
 
     def vc30_work(self, regs, b):
-        """Register 7B: a5 then 5a starts the measurement, a5 then 00 stops it and empties the queue."""
+        """Register 7B: a5 then 5a starts the measurement, a5 then 00 stops it, empties the queue and
+        puts the setting back to its reset values, taken as 0: stock's restart (0x83740C) reads 40..57, stops, and writes them all back, and it
+        leaves slot 1 on after a blood oxygen measurement, which without a reset would spoil every heart rate after it."""
+        if b not in (0xA5, 0x5A, 0x00): raise NotModelled(f"optical chip: register 0x7b = {b:#x}")
         if b == 0xA5: return
         self.hw.pop("vc30", None)
-        self.vc30_k = 0
-        if b == 0x5A: self.hw["vc30"] = {"at": self.now + 200, "interval": 200, "fire": lambda: self.vc30_frame(regs)}
+        self.vc30_k = self.vc30_w = 0
+        if not b:
+            for reg in VC30_REGS[1]: regs.pop(reg, None)
+        if b == 0x5A:
+            r = lambda i: regs.get(i, 0)
+            if r(0x55) not in (0, 0xBE) or r(0x48) & 0x80 and r(0x4A) != 0x0B:
+                raise NotModelled(f"optical chip: temperature gain {r(0x55):#x} or proximity LED {r(0x4a):#x}")
+            self.vc30_t0 = self.us()
+            self.vc30_arm(regs)
+
+    def vc30_arm(self, regs):
+        """The next frame: (4D:4E + 1) ticks of 20 kHz a sample, 4F + 1 samples a slot.  It runs on through a reset of the ring's chip."""
+        at = self.vc30_t0 + (self.vc30_k + 1) * (regs.get(0x4F, 0) + 1) * (regs.get(0x4D, 0) * 256 + regs.get(0x4E, 0) + 1) * 50
+        self.hw["vc30"] = {"at": -(-at // 1000), "interval": None, "fire": lambda: self.vc30_frame(regs)}
 
     def vc30_frame(self, regs):
-        """One frame into the queue: 5 light samples (25 Hz, a pulse at PULSE_BPM), two extra channels, proximity.  Then
-        the registers the driver reads on the interrupt: status 04, queue write index, the two oscillator counters
-        (20 kHz, which the driver measures against an RTC it takes as 32000 Hz and wants at 19901..19999) and the
-        17-byte result block: proximity byte at 6, the NTC's resistance over 10 kOhm (B = 3380) at 13..16."""
-        k, prox = self.vc30_k, VC30_PROX[self.on_finger]
-        light = [int(20000 + 600 * math.sin(2 * math.pi * PULSE_BPM / 60 * (5 * k + i) / 25)) for i in range(5)]
-        self.vc30_fifo[k % 8 * 16:k % 8 * 16 + 16] = struct.pack(">8H", *light, 1000, 1000, prox)
-        self.vc30_k = k + 1
-        osc = int(self.now * 19.95 * LOW_HZ / 32000) & 0xFFFF
-        ntc = round(10000 * math.exp(3380 * (1 / (self.skin_c + 273.2) - 1 / 298.15)))     # + 0.05: the firmware cuts to a tenth
-        regs.update(enumerate(struct.pack(">BxB2H6xB6x2H", 4, (k + 1) % 8 * 16, osc, osc, prox >> 8, ntc, 10000), 2))
-        self.raise_pin(VC30_PIN)
+        """One frame into the 128-byte circular queue: for each sample time one light sample of each slot that is on (40, 44, bit 7), then what
+        53 asks for: two extra channels, proximity.  Then the registers the driver reads on the interrupt: status, queue write
+        index and the 17-byte result block: light level of each slot at 4 and 5 (stock compares the top four bits with the window, 0x8374C6),
+        proximity byte at 6, the NTC's resistance over 10 kOhm (B = 3380) at 13..16.  Its other bytes stay 0 and the extra channels 1000: what they are is not known."""
+        r = lambda i: regs.get(i, 0)
+        n, step, slots = r(0x4F) + 1, (r(0x4D) * 256 + r(0x4E) + 1) * 50, [a for a in (0x40, 0x44) if r(a) & 0x80]
+        t = self.vc30_t0 + self.vc30_k * n * step
+        light = [self.vc30_light(regs, a, t + (i + 1) * step) for i in range(n) for a in slots]
+        prox = VC30_PROX[self.on_finger] if r(0x48) & 0x80 else 0
+        frame = light + [v for bit, v in ((0x80, 1000), (0x40, 1000), (0x20, prox)) if r(0x53) & bit]
+        for b in struct.pack(f">{len(frame)}H", *frame):
+            self.vc30_fifo[self.vc30_w] = b
+            self.vc30_w = (self.vc30_w + 1) % 0x80
+        self.vc30_k += 1
+        # 50 + 1 frames an interrupt; 52: which there are.  Bit 0: a slot's newest sample is outside the window in 51 (top four bits, high and
+        # low limit); the driver then steps LED current and gain.  Bits 1, 3, 4, 5 (ambient, overload, skip, extra data) never come here
+        last = light[len(light) - len(slots):] + [0, 0]
+        off = any(not r(0x51) & 15 <= v >> 12 <= r(0x51) >> 4 for v in last[:len(slots)])
+        status = (4 if self.vc30_k % (r(0x50) + 1) == 0 else 0) | off
+        ntc = round(10000 * math.exp(3380 * (1 / (self.skin_c + 273.2) - 1 / 298.15))) if r(0x55) else 0     # + 0.05: the firmware cuts to a tenth
+        regs.update(enumerate(struct.pack(">BxB", status & r(0x52), self.vc30_w), 2))
+        regs.update(enumerate(struct.pack(">4x3B6x2H", last[0] >> 8, last[1] >> 8, prox >> 8, ntc, 10000 if r(0x55) else 0), 9))
+        self.vc30_arm(regs)
+        if status & r(0x52) & 4 and (self.dlps or self.r32(0x40001030) >> VC30_PIN & 1): self.raise_pin(VC30_PIN)
+
+    def vc30_light(self, regs, slot, t):
+        """A light sample at t microseconds.  Assumed: proportional to the LED's current (code + 1) and to gain step and gain field; the shares of
+        pulse, breath, motion and ambient light are Emu's attributes."""
+        r = lambda i: regs.get(slot + i, 0)
+        scale = (r(2) + 1) / 65 * max((r(0) >> 4 & 7) * ((r(3) >> 4) + 1), 0.5) / 10
+        red = (110 - self.spo2) / 25 if r(1) >> 6 == 1 else 1       # the usual straight line: blood oxygen = 110 - 25 * (red's pulse / infrared's)
+        v = 0.03
+        if self.on_finger:
+            breath = self.breath * math.sin(2 * math.pi * self.breath_rpm * t / 60e6)
+            v = 1 + self.perfusion * red * self.pulse(t) * (1 + breath) + self.perfusion * breath
+        if self.artefact: v += self.artefact * sum(a * b for a, b in zip(self.accel_mg(t), (0.5, 0.3, 0.8))) / 1000
+        return max(0, min(0xFFFF, int(LIGHT_DC * scale * v + self.ambient)))
+
+    def pulse(self, t):
+        """The pulse wave at t microseconds, about -1..1.  self.beats: when each beat began, for comparing; the interval between two is 60 s /
+        PULSE_BPM with a random part that gives successive ones a root mean square difference of rmssd_ms."""
+        if not self.beats or t > self.beats[-1] + 10_000_000: self.beats.append(t)
+        while self.beats[-1] <= t: self.beats.append(self.beats[-1] + 60e6 / PULSE_BPM + self.beat_rng.gauss(0, self.rmssd_ms * 1000 / math.sqrt(2)))
+        i = bisect.bisect_right(self.beats, t)
+        if not i: return 0.0
+        x = 2 * math.pi * (t - self.beats[i - 1]) / (self.beats[i] - self.beats[i - 1])
+        return (math.sin(x) + 0.35 * math.sin(2 * x + 0.5)) / 1.15       # a quick rise, a slow fall with a second bump
 
     def spi(self, name, off, w, value):
         st = self.busstate(name)
@@ -1562,6 +1839,7 @@ class Emu:
     def gpio(self, name, off, w, value):
         if w:
             if off == 0x4C: self.gpio_int &= ~value     # end-of-interrupt
+            if off in (0x00, 0x04) and value & 3 << 20 and self.rt09: raise NotModelled("the I2C pads driven as GPIO 20 / 21: only by hand through the pads (Pad_Config, PAD_SW_MODE)")
             if off == 0x34 and self.lis and self.gpio_int & self.r32(0x40001034) & ~value & 1 << ACCEL_PIN: self.irq(f"GPIO{ACCEL_PIN}", GPIO_GROUP_VEC[ACCEL_PIN % 4])
             return None
         if off == 0x40: return self.gpio_int & self.r32(0x40001030) & ~self.r32(0x40001034)
@@ -1570,7 +1848,8 @@ class Emu:
             for pin in (CHARGER_PIN, ACCEL_PIN, VC30_PIN):
                 if self.rt09 and self.r32(0x40001030) >> pin & 1 and not self.pad_of(pin):
                     raise NotModelled(f"GPIO {pin} is read with its interrupt on, but no pad leads to it (Pad_Config: PAD_PINMUX_MODE, PAD_IS_PWRON; Pinmux_Config: DWGPIO)")
-        if off == 0x50 and self.lis: return self.r32(0x40001050) & ~(1 << ACCEL_PIN) | self.lis.int1 << ACCEL_PIN     # pin levels
+        if off == 0x50 and self.lis:        # pin levels; the charger's line rests high on its pull-up
+            return self.r32(0x40001050) & ~(1 << ACCEL_PIN) | self.lis.int1 << ACCEL_PIN | bool(self.pad_of(CHARGER_PIN)) << CHARGER_PIN
         return None
 
     def hwtimer(self, name, off, w, value):
@@ -2165,6 +2444,7 @@ class Emu:
         a = self.arg(0) & ~FLASH_ALIAS
         self.w32(a, self.r32(a) & self.arg(1))
         return 1
+    rom_flash_auto_write = rom_flash_auto_write_locked      # without the lock: before the OS runs
 
     def rom_flash_erase_locked(self):
         self.uc.mem_write(self.arg(1) & ~FLASH_ALIAS & ~0xFFF, b"\xff" * 0x1000)
@@ -2251,6 +2531,11 @@ class Emu:
         led = self.lis and self.lis.int1 and reg < 0x100 and reg in PAD_REG and not self.pad_of(ACCEL_PIN)
         self.aon[reg] = old & ~(mask & ~w1c) & ~(v & mask & w1c) | v & mask & ~w1c
         if led and self.pad_of(ACCEL_PIN): self.accel_line(True)
+        if self.rt09 and reg == PAD_REG[I2C_PADS[0][0]] and self.sda_low and not self.pad_high(old) and self.pad_high(self.aon[reg]):
+            self.sda_low -= 1       # an SCL pulse by hand
+            if not self.sda_low: self.ev("I2C: the chip lets SDA go")
+    @staticmethod
+    def pad_high(v): return bool(v & 1 if v & 2 and not v & PAD_PINMUX else v & PAD_PULL and not v & PAD_PULL_DOWN)     # Pad_Config (stock 0x8389C0): bit 1 output on, bit 0 its level
     def rom_btaon_fast_read_safe(self): return self.aon.get(self.arg(0) & ~1, 0)
     rom_btaon_fast_read = rom_btaon_fast_read_safe
     def rom_btaon_fast_write_safe(self): self.aon_write(self.arg(0) & ~1, self.arg(1) & 0xFFFF)
@@ -2288,14 +2573,14 @@ class Emu:
     # ---- stack="real": the ROM's hci_if API is the boundary.  Below it on the chip: low_stack_task (ROM 0x1460B, prio 6),
     # the link layer and the radio; here a Python controller and phone.  Calls into the stack's hci_if_callback
     # (evt 0 opened, 2 received, 3 sent) run in the stand-in task, which has low_stack_task's priority 6.
-    link_rate, link_stalls, sup_ms = None, (), 20000     # notifications/s the phone takes (None: 6 an event); no-traffic windows
+    link_rate, link_stalls = None, ()       # notifications/s the phone takes (None: EVENT_PDUS an event); windows without any traffic
 
     def lower(self, evt, buf=0, n=0, status=1):
         self.bt_out.append(("call", self.hci["cb"] | 1, (evt, status, buf, n), None))
 
     def later(self, fn, ms=CONN_MS):
         gen = self.resets
-        self.hw[f"hci{len(self.hw)}:{self.now}"] = {"at": self.now + ms, "interval": None, "fire": lambda: gen == self.resets and fn()}
+        self.hw[f"hci{next(self.nth)}"] = {"at": self.now + ms, "interval": None, "fire": lambda: gen == self.resets and fn()}
 
     def rom_hci_if_open(self):
         self.hci["cb"] = self.arg(0)
@@ -2322,7 +2607,11 @@ class Emu:
         not use Number Of Completed Packets.  Assumption: the lower stack holds the stack's buffer until then (zero copy)."""
         buf, n = self.arg(0), self.arg(1)
         pkt = bytes(self.uc.mem_read(buf, n))
-        if pkt[0] == 2 and self.hci["conn"]: self.hci["conn"]["down"].append((pkt[9:], buf, n))
+        if pkt[0] == 2 and self.hci["conn"]:
+            c = self.hci["conn"]
+            c["down"].append((pkt[9:], buf, n))
+            if len(c["down"]) > LE_ACL_BUFS: raise NotModelled(f"more than the controller's {LE_ACL_BUFS} buffers are given to it")
+            self.conn_next(min(0, math.floor((self.now - c["t0"]) / c["iv"]) + 1 - c["k"]))      # the next event is not skipped now
         else: self.lower(3, buf, n)
         if pkt[0] == 1: self.hci_command(struct.unpack_from("<H", pkt, 1)[0], pkt[4:])
         return 1
@@ -2333,7 +2622,7 @@ class Emu:
         if op == 0x200A: self.advertise(self.adv_ms if p[0] else 0)
         done = {0x2016: lambda: self.hci_event(0x3E, b"\x04\x00" + h + bytes(8)),                 # LE remote features
                 0x041D: lambda: self.hci_event(0x0C, b"\x00" + h + struct.pack("<BHH", 9, 0x5D, 0)),  # remote version
-                0x2013: lambda: self.hci_event(0x3E, b"\x03\x00" + h + struct.pack("<H", 39) + p[6:10]),  # conn update
+                0x2013: lambda: self.link_asked(*struct.unpack_from("<4H", p, 2)) or self.hci_event(0x3E, b"\x03\x3B" + h + p[4:10]),   # conn update; refused
                 0x2032: lambda: self.hci_event(0x3E, b"\x0C\x00" + h + b"\x01\x01"),             # PHY update
                 0x0406: lambda: self.link_down(0x16)}
         if op in done:      # Command Status now, the completion one connection event later
@@ -2344,22 +2633,74 @@ class Emu:
                0x2023: struct.pack("<2H", 27, 328), 0x2022: h, 0x1405: h + b"\xc4", 0x2015: h + b"\xff" * 5,
                0x201A: h, 0x201B: h, 0xFD82: p}.get(op, b"")
         self.hci_event(0x0E, struct.pack("<BHB", 1, op, 0) + ret)    # Command Complete, status 0, one command credit
+        if op == 0x2022: self.later(lambda: self.link_length(struct.unpack_from("<H", p, 2)[0]))
 
     def advertise(self, ms):
         """Advertising every ms, or not (0): here only a moment the chip has to be up for."""
         self.hw.pop("adv", None)
         if ms: self.hw["adv"] = {"at": self.now + ms, "interval": ms, "fire": lambda: None}
+        if ms and self.phone_wait: self.later(self.phone_in, 1)     # on the first packet: after the command's own answer, or the stack loses track
 
-    def link_up(self):
-        self.hw.pop("adv", None)
-        c = self.hci["conn"] = {"handle": 0x10, "down": collections.deque(), "up": collections.deque(), "tokens": 0.0,
-                                "last": self.now, "wait": False, "reqs": [], "pending": [], "sub": set(), "found": False}
+    def phone_in(self):
+        """The phone that waited for an advertisement connects."""
+        if not self.phone_wait or "adv" not in self.hw: return
+        (discover, writes), self.phone_wait = self.phone_wait, None
+        self.link_up(discover)
+        for w in writes: self.ble_write(*w)
+
+    def link_up(self, discover=True):
+        """A phone connects, at once if the ring advertises, else when it does.  discover False: and then says nothing at all."""
+        if "adv" not in self.hw:
+            self.phone_wait = self.phone_wait or (discover, [])
+            return
+        self.hw.pop("adv")
+        units, latency, timeout = self.phone_link
+        c = self.hci["conn"] = {"handle": 0x10, "down": collections.deque(), "up": collections.deque(), "tokens": 0.0, "left": 0, "len": 27, "part": b"",
+                                "last": self.now, "seen": self.now, "wait": False, "reqs": [], "pending": [], "sub": set(), "found": False}
         self.services, self.connected = [], True
         self.ev("BLE phone connected", "ble_conn")
-        self.hci_event(0x3E, struct.pack("<BBHBB6sHHHB", 1, 0, c["handle"], 1, 0, bytes(6), 39, 0, self.sup_ms // 10, 0))
-        self.hw["conn"] = {"at": self.now + CONN_MS, "interval": CONN_MS, "fire": self.conn_event}
+        self.hci_event(0x3E, struct.pack("<BBHBB6sHHHB", 1, 0, c["handle"], 1, 0, bytes(6), units, latency, timeout, 0))
+        self.link_grid(*self.phone_link)
+        if not discover: return
+        if self.phone_len > 27: self.later(lambda: self.link_length(self.phone_len))
         if self.mtu > 23: self.att_req(struct.pack("<BH", 2, self.mtu))    # Exchange MTU
         self.att_req(struct.pack("<BHHH", 0x10, 1, 0xFFFF, 0x2800))     # discovery: primary services
+
+    # Connection events are at t0 + k * iv ms.  The ring is there at the first, at the next one after any traffic or while it has something to
+    # send, else at every (latency + 1)th; what the phone has for it waits until then.
+    def link_grid(self, units, latency, timeout):
+        self.hci["conn"].update(iv=units * 1.25, latency=latency, sup=timeout * 10, t0=self.now, k=0)
+        self.conn_next(1)
+
+    def conn_at(self, k): return round(self.hci["conn"]["t0"] + k * self.hci["conn"]["iv"])
+
+    def conn_next(self, n):
+        """The ring's next event is n events on from the one it had planned."""
+        c = self.hci["conn"]
+        at, c["k"] = self.conn_at(c["k"] + n), c["k"] + n
+        self.hw["conn"] = {"at": at, "interval": self.conn_at(c["k"] + c["latency"] + 1) - at, "fire": self.conn_event}
+
+    def link_change(self, units, latency, timeout):
+        """The phone changes the link's parameters: they hold from an event at least six on, and the ring's stack is told."""
+        c = self.hci["conn"]
+        def now():
+            if self.hci["conn"] is not c: return
+            self.link_grid(units, latency, timeout)
+            self.hci_event(0x3E, struct.pack("<BBHHHH", 3, 0, c["handle"], units, latency, timeout))
+        self.later(now, round(6 * c["iv"] * (c["latency"] + 1)))
+
+    def link_asked(self, low, high, latency, timeout):
+        """The ring asks for other parameters; returns the phone's answer."""
+        self.param_wishes.append((low, high, latency, timeout))
+        if self.phone_params is not False: self.link_change(*(self.phone_params or (high, latency, timeout)))
+        return self.phone_params is not False
+
+    def link_length(self, octets):
+        """The data length update: the shorter of what both take holds, and the stack is told if that changes something."""
+        c, n = self.hci["conn"], min(octets, self.phone_len)
+        if not c or n == c["len"]: return
+        c["len"] = n
+        self.hci_event(0x3E, struct.pack("<BHHHHH", 7, c["handle"], n, 8 * n + 112, n, 8 * n + 112))
 
     def link_down(self, reason):
         c, self.hci["conn"] = self.hci["conn"], None
@@ -2374,19 +2715,40 @@ class Emu:
         """One connection event: unless the link stalls, the ring sends what the phone takes (each packet's buffer and
         credit back to the stack), then the phone's packets come in."""
         c = self.hci["conn"]
+        c["k"] = max(c["k"], math.floor((self.now - c["t0"]) / c["iv"]))      # those missed while something held the chip up
         if any(a <= self.now < b for a, b in self.link_stalls):
-            if self.now - c["last"] >= self.sup_ms: self.link_down(0x08)      # supervision timeout
+            if self.now - c["last"] >= c["sup"]: self.link_down(0x08)      # supervision timeout
+            else: self.conn_next(1)             # nothing heard: no event is skipped
             return
-        c["last"] = self.now
-        c["tokens"] = min(c["tokens"] + (self.link_rate or 1000) * CONN_MS / 1000, 6)
-        while c["down"] and c["tokens"] >= 1:
+        c["tokens"] = min(c["tokens"] + (self.link_rate or 1000) * (self.now - c["seen"]) / 1000, EVENT_PDUS)
+        c["last"] = c["seen"] = self.now
+        room = EVENT_PDUS
+        while c["down"] and c["tokens"] >= 1 and room:
+            acl, buf, n = c["down"][0]
+            left = c["left"] or -(-(len(acl) - 4) // c["len"])         # link-layer packets of this one still to go
+            room, c["left"] = max(room - left, 0), max(left - room, 0)
+            if c["left"]: break
             c["tokens"] -= 1
-            acl, buf, n = c["down"].popleft()
+            c["down"].popleft()
             self.lower(3, buf, n)
             self.phone_rx(acl)
-        while c["up"]:
-            att = c["up"].popleft()
-            self.hci_rx(2, struct.pack("<HHHH", c["handle"] | 0x2000, len(att) + 4, len(att), 4) + att)
+            if self.hci["conn"] is not c: return
+        for _ in range(EVENT_PDUS):
+            if not c["up"]: break
+            pdu = c["up"].popleft()
+            if type(pdu) is not list:           # ATT, or (channel, data); a list: the rest of one in pieces, each as the link carried it
+                cid, data = pdu if type(pdu) is tuple else (4, pdu)
+                pdu = [0x2000, struct.pack("<HH", len(data), cid) + data]
+            flag, data = pdu
+            if len(data) > c["len"]: c["up"].appendleft([0x1000, data[c["len"]:]])
+            data = data[:c["len"]]
+            self.hci_rx(2, struct.pack("<HH", c["handle"] | flag, len(data)) + data)
+            if self.leave_after is not None:
+                self.leave_after -= 1
+                if self.leave_after <= 0:
+                    self.leave_after = None
+                    return self.link_down(0x13)
+        self.conn_next(1 if c["down"] or c["up"] else c["latency"] + 1)
 
     def att_req(self, pdu):
         """Phone -> ring ATT; requests one at a time, as ATT allows."""
@@ -2401,12 +2763,20 @@ class Emu:
             c["up"].append(pdu)
 
     def phone_rx(self, acl):
-        """Ring -> phone: one ACL packet (no fragments: notifications fit the 27-byte buffers)."""
-        _, _, _, cid = struct.unpack_from("<HHHH", acl)
-        att, c = acl[8:], self.hci["conn"]
+        """Ring -> phone: one ACL packet, whole or a piece (packet boundary flag 1: not the first)."""
+        c = self.hci["conn"]
+        c["part"] = (c["part"] if acl[1] >> 4 & 3 == 1 else b"") + acl[4:]
+        if len(c["part"]) < 4 or len(c["part"]) < 4 + struct.unpack_from("<H", c["part"])[0]: return
+        (_, cid), att, c["part"] = struct.unpack_from("<HH", c["part"]), c["part"][4:], b""
+        if cid == 5 and att[0] == 0x12:                     # L2CAP: Connection Parameter Update Request
+            yes = self.link_asked(*struct.unpack_from("<4H", att, 4))
+            c["up"].append((5, struct.pack("<BBHH", 0x13, att[1], 2, not yes)))
         if cid != 4 or not att: return
         if att[0] == 0x1B:                                  # notification
             handle, msg = struct.unpack_from("<H", att, 1)[0], att[3:]
+            if self.lose:
+                self.lose -= 1
+                return self.lost.append(msg)
             svc = next((s for s in self.services if s["start"] <= handle <= s["end"]), None)
             if svc and svc["uuid"].startswith(OTA_UUID): return self.ota_ack(msg)
             self.notified.append(msg)
@@ -2449,6 +2819,7 @@ class Emu:
         if self.upper:
             if uuid == "6e40fff0": self.ev(f"BLE command from phone: {data.hex(' ')}", "ble_rx", data=data.hex())
             if not self.hci["conn"]: self.link_up()
+            if not self.hci["conn"]: return self.phone_wait[1].append((data, uuid))
             self.hci["conn"]["pending"].append((uuid, data))
             if self.hci["conn"]["found"]: self.phone_flush()
             return self.att_next()
@@ -2458,6 +2829,10 @@ class Emu:
         if not self.connected:
             self.connected = True
             self.ev("BLE phone connected", "ble_conn")
+            if self.real and self.rt09:         # an idle link's wake-ups instead of advertising's
+                self.hw.pop("adv", None)
+                ms = round(LINK_RT09[0] * 1.25 * (LINK_RT09[1] + 1))
+                self.hw["conn"] = {"at": self.now + ms, "interval": ms, "fire": lambda: None}
             self.qsend(self.io_q, struct.pack("<HHBBH", 0, 2, 0, 2, 0))             # BT status: conn 0 is CONNECTED
             self.qsend(self.evt_q, bytes([2]))                                      # EVENT_IO_TO_APP
             if self.mtu > 23:
@@ -2484,6 +2859,7 @@ class Emu:
         """The phone's link drops (walked out of range): conn 0 goes DISCONNECTED, cause remote user terminated."""
         if self.upper: return self.link_down(0x13)
         self.connected, self.subscribed = False, set()
+        if self.hw.pop("conn", None): self.advertise(1005)
         self.ev("BLE phone disconnected", "ble_conn")
         self.qsend(self.io_q, struct.pack("<HHBBH", 0, 2, 0, 0, 0x113))
         self.qsend(self.evt_q, bytes([2]))

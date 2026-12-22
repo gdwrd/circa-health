@@ -817,31 +817,9 @@ def ca4():
     return out
 
 
-def framed_chip(e):
-    """ringemu's chip model queues its 16-byte heart-rate frame whatever the driver set up.  This one queues the frame
-    the driver's own read expects (0x8377AC): 5 samples of each enabled light slot (registers 40 and 44, bit 7), then
-    the model's three extra words (1000, 1000, proximity).  Heart rate: the model's bytes; blood oxygen and raw: 26
-    bytes; the driver's not-worn set-up (both light slots off): 6.  Without it a ring found not worn never reads its
-    proximity word again.  A model of the chip as the driver reads it, not of a measured chip."""
-    stock, st = e.vc30_frame, {"w": 0, "fifo": bytearray(0x80)}
-    def frame(regs):
-        k, slots = e.vc30_k, [r for r in (0x40, 0x44) if regs.get(r, 0) & 0x80]
-        if k == 0: st["w"] = 0
-        light = [int(20000 + 600 * math.sin(2 * math.pi * ringemu.PULSE_BPM / 60 * (5 * k + i) / 25)) + 256 * s
-                 for i in range(5) for s in range(len(slots))]
-        for b in struct.pack(f">{len(light) + 3}H", *light, 1000, 1000, ringemu.VC30_PROX[e.on_finger]):
-            st["fifo"][st["w"]] = b
-            st["w"] = (st["w"] + 1) % 0x80
-        stock(regs)
-        e.vc30_fifo[:] = st["fifo"]
-        regs[4] = st["w"]
-    e.vc30_frame = frame
-
-
 def optical(image, cmds, ms, setup=lambda e: None, kernel="model"):
-    """A ring with the framed chip -> emu; e.reads: every read of the chip's queue as (ms, bytes); e.tx: a1 packets as (ms, packet)."""
+    """-> emu; e.reads: every read of the chip's queue as (ms, bytes); e.tx: a1 packets as (ms, packet)."""
     e = ringemu.Emu(quiet_mem=True, trace=True, image=image, kernel=kernel)
-    framed_chip(e)
     for t, c in cmds: e.command(t, c)
     setup(e)
     go(e, ms)
@@ -1075,7 +1053,7 @@ def pulse(image, bpm, force=None):
 
 @pytest.mark.parametrize("bpm, force, ours, stock_log, stock_live", [
     (60, 35, 35, range(40, 50), range(95, 99)),     # under 40: stock stores a random 40..49 and sends a random 95..98
-    (130, None, 130, range(95, 105), [130]),        # over 120 with a still hand: stock stores a random 95..104
+    (130, None, 131, range(95, 105), [131]),        # the pulse wave of 130 is read as 131; over 120 with a still hand: stock stores a random 95..104
     (60, 0, 0, range(40, 50), range(95, 99))])      # no value: ca0005 stores nothing and sends 0
 def test_pulse_is_stored_and_sent_as_measured(ca5, bpm, force, ours, stock_log, stock_live):
     log, live = pulse(STOCK, bpm, force)

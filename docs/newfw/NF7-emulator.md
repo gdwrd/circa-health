@@ -11,6 +11,15 @@ Marks: **[V]** verified here, by reading the line named or by a run of 2026-12-2
 - The ring's 8 wake-ups a second and 6.9 % awake were with our build being read over Bluetooth. Stock alone, still and not connected, wakes once a second here, for advertising only: 0.3 % awake.
 - 2.2 and ranks 3, 4, 6 of section 3: DLPS, the RTC's comparators, pads and clock gates are modelled now (`emu/README.md`).
 
+**Note of 2026-12-22 (NW10, I2C, optical chip and link built).** Against the text below and NF2:
+- 3.3, 3.4 and ranks 6, 7, 11 of section 3 and 9: I2C time, queues, faults and bus recovery, connection parameters, latency, pieces, link loss and a silent phone are modelled now (`emu/README.md`, "The parts around the CPU"). Pairing, `3E`, `22`, `3D` and the lower stack's buffers are not.
+- 3.3, "16-entry FIFO": 16 to receive, 24 to send (the SDK's header).
+- The ring's 8 wake-ups a second need no unknown cause. The link in the ring's RAM dump had 45 ms and latency 4: 4.4 a second idle, 7.4 while read without a pause. The 45 ms lie in the 25..50 ms, latency 4, 5 s that stock asks for when a phone comes back; 16 s later it asks for 100..125 ms. On the first link after a start it asks for nothing in the emulator (why was not traced).
+- NF2 1, "polls with 10 ms OS delays": no. Before each transfer stock polls the status with 10 **µs** busy waits, at most 5 ms (`0x83945E`..); it never turns the controller off between transfers, so it cuts none.
+- Stock's write returns when its bytes are queued, not sent. A refused short write is noticed only by the next transfer, which then fails in its place.
+- NF2 2.2, result bytes 4 and 5: the level of slot 0 and 1 that stock's LED loop compares with the window in `51` (`0x8374C6`). With them the loop settles from both sides.
+- Stock's blood oxygen stays 96..99 whether the light is fed 80 % or 97 %, and 99 without any pulse. The model's red and infrared slots are inferred, so this is a caution, not proof.
+
 ## 1. Findings
 
 1. **Deep sleep does not exist in the emulator.** All `platform_pm_*` and `btmac_pm_*` calls return 0 and do nothing; the idle task only skips time (`:1064`). A firmware that never sleeps, or never wakes, passes. **[V]**

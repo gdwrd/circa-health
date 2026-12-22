@@ -76,7 +76,7 @@ integrity check at all (the RY02 ring did exactly this with our builds up to `ca
 recomputed and the flag stays `0x0981`, as in the R09 builds). The app is
 entered at its header's `exe_base`, and the heap follows the RAM layout its start code sets.
 
-Its optical chip (Vcare VC30Fx at I2C `0x33`, `R09-optical.md`) is modelled for heart rate and skin temperature. What it
+Its optical chip (Vcare VC30Fx at I2C `0x33`, `R09-optical.md`) is modelled register by register (below, "The parts around the CPU"). What it
 sees: `--bpm N` the pulse (`ringemu.PULSE_BPM`), `--skin C` the temperature at its NTC (`Emu.skin_c`, default 33.0),
 `--off-finger` no finger at its proximity channel (`Emu.on_finger`). The image's own minute tick (the RTC comparator
 interrupt) starts the half-hour temperature measurement once the clock is set and `3A 03 02 01` was sent; the byte it
@@ -96,6 +96,7 @@ HRV `39`, stress `37`, SpO2 `BC 2A`, steps `43`, sleep `BC 27`, temperature `BC 
 - `--battery MV` (`Emu.battery_mv`, default 3771 = 41 %): the cell voltage at the battery ADC channel, 3000..4200.
   The percentage is the image's: table `0x844E98` (3150 mV 0 % .. 4080 mV 100 %). On the charger from boot it keeps
   the stored percentage (`0x8289FC`; 0 on blank storage) and counts up about 1.5 % a minute (`0x828A1A`).
+  Charging is off after a register reset (`01` bit 3); stock turns it on when power appears.
 - Only `0x07`, `0x19` and `0x33` answer on the R09 image's I2C bus; any other address is not acknowledged.
 - The accelerometer is an ST LIS2DW12 by its registers (`ringemu.Lis2dw12`; the image takes its `0x44` driver path): samples
   at the rate the firmware set, the 32-deep queue, wake-up and sleep, INT1 on GPIO 22 by itself. So a moving ring (the
@@ -215,14 +216,14 @@ in it, and the stack's messages go into the app's real queues. Of the ROM boot o
   reaches it through the real `SystemCall_Stack`. **The boundary is the ROM's `hci_if` API** (open `0x177A4`, write
   `0x17804`, rx release `0x178CC`/`0x178FA`, close `0x177CC`): below it, `low_stack_task` (ROM, priority 6), the link
   layer and the radio are a Python controller. It answers HCI commands (Command Complete / Status and the completion
-  events the stack waits for), keeps the stack's ACL packets until a connection event (49 ms, the phone's 48.75 ms)
+  events the stack waits for), keeps the stack's ACL packets until a connection event
   sends them (then their buffer and credit go back: event 3, as the stack expects), takes `link_rate` packets a second,
-  and moves nothing during `link_stalls` (supervision timeout `sup_ms`, 20 s). Its callbacks into the stack run in the
+  and moves nothing during `link_stalls` (link parameters, latency and timeout: "The parts around the CPU"). Its callbacks into the stack run in the
   stand-in task at priority 6, `low_stack_task`'s real priority. The phone is a GATT client over ATT: it connects,
   discovers the services (Read By Group Type), turns notifications on (service start + 5) and writes commands
   (start + 2). Its HCI command answers are the ROM lower stack's own (`ROM_HCI`, recorded and checked with
   `rombootprobe.py`; LE buffers 251 bytes x 10). Assumptions: the lower stack holds a packet's buffer until it is sent;
-  the radio, LL timing and retransmissions are not modelled.
+  retransmissions are not modelled.
 
 In both, the heap the closed code holds on a ring is taken before the app starts (`LOWER_HEAP`, with the stand-in stack
 also `UPPER_HEAP`), so free heap is near the ring's: 264 data-heap bytes on the R09 (the ring's RAM dump: 264), 616 on
@@ -255,8 +256,42 @@ uses everywhere on the ring: its clock divides by 32,768 only if the OTP flag `0
 
 **Only a ring can confirm**: the oscillator's true rate; which blocks lose their registers (taken from what is restored, not measured);
 that the accelerometer's level gives an edge when its pad is connected again; that stock's minute interrupt, which has no wake
-bit, waits for the next wake-up; what a wake-up costs (the 32 kHz settling and flash wake-up take no time here); the phone's
-connection has no slave latency here, so a connected ring wakes 20 times a second (the ring's dump: 8 on average).
+bit, waits for the next wake-up; what a wake-up costs (the 32 kHz settling and flash wake-up take no time here).
+
+### The parts around the CPU (NW10)
+
+**I2C** (`Emu.i2c`): the controller as a Synopsys DW_apb_i2c master (names and queue depths 24 / 16: the SDK's `rtl876x_i2c.h`). Real kernel: 9 clocks
+a byte, start, repeated start and stop at the speed the registers set; queue levels, status, raw interrupt and abort bits change when the bus gets
+there. The `model` kernel's transfers take no time; faults work in both. Waits for the bus are skipped, not run; `Emu.i2c_polls` is the longest,
+in polls the chip would have needed: compare it with the firmware's limit.
+- Controller turned off, chip reset or deep sleep in the middle: queue and the byte on the wire are lost, noted in `Emu.i2c_cuts` (empty = none).
+- Faults: `Emu.absent.add(0x33)`; `Emu.i2c_nack(address, times, reg, byte)`; `Emu.i2c_stretch[address] = us`; `Emu.sda_low = 9` (SDA held until so many
+  SCL pulses by hand on the pad, which stock's recovery gives). A read cut by a reset can leave SDA low by itself.
+- `NotModelled`: bytes for a controller that is off, another address or setting while it works, its interrupts and DMA, a pad that is not set up for it.
+
+**Optical chip** (`vc30_*`): sample period, samples a frame, frames an interrupt, slots, extras, LED code, gain, window and status as NF2 2.2
+decodes them. A stop clears the setting. Other registers and values raise. Light = steady level x LED current x gain, with: `PULSE_BPM`, `rmssd_ms` (beat times
+in `Emu.beats`), `breath` and `breath_rpm`, `perfusion`, `artefact` (share per g of the fake motion), `ambient`, `spo2`, `on_finger`; clipped at 0 and 65535. The
+defaults are a clean pulse; variability, breath and artefact are 0 until set.
+
+**Link** (`stack="real"`): `phone_link` (interval, latency, timeout; default 48.75 ms, 0, 20 s; `LINK_RT09`: the one in the ring's dump). The ring is at every
+(latency + 1)th event, and at the next one while it has something to send. Its wish for other parameters, L2CAP or HCI, is in `param_wishes`; `phone_params`
+answers: None yes, False no, or the phone's own three; `link_change()` is the phone's own change. `phone_len = 27`: no data length extension, long packets in
+pieces. `lose` / `lost`, `leave_after` (gone in the middle of a write), `link_up(discover=False)` (says nothing). A phone connects only while the ring advertises.
+With the stand-in stack a connected R09 only wakes at `LINK_RT09`'s idle rate.
+- Wake-ups: the dump's 8.1 a second fit its own link (45 ms, latency 4) while it was read: 4.4 a second idle, 7.4 with a request always waiting, which gives
+  3.7 requests a second as measured then. The 20 a second seen before came from latency 0.
+
+| Assumed | Why | What settles it |
+|---|---|---|
+| The byte on the wire is lost when the controller is turned off | the SDK does not say; from memory the block finishes it but forbids an early restart. The worse case | a build that turns it off early and reads the register back |
+| With SDA low the block waits without an error | nothing in the SDK | hold SDA, read `IC_STATUS` and the abort source |
+| Light in proportion to LED code + 1 and gain; steady level 26000; pulse 3 % | made up; only stock's window is known | raw stream at two LED codes on a finger |
+| Status bit 0 comes with the frame's interrupt; level bytes 4, 5 = top 8 bits of the last sample | stock compares them with the window (`0x8374C6`) | result block from the ring next to its samples |
+| A stop clears `40`..`57` | stock rewrites all of them after one (`0x83740C`), and otherwise its heart rate fails after each SpO2 | read `40` after `7B = 00` |
+| Up to 6 packets an event each way, the parameter change 6 events later | usual for phones; 6 is the standard's least | a sniffer |
+
+Not modelled: status bits for ambient light, overload and extra data; the oscillator's trim; what the extra channels carry; retransmissions, encryption, pairing.
 
 **The ROM patch image** (`0x803000`, v1.0.191, the same on both rings) runs under the real kernel when
 `firmware/dump_r09_20261221/` is there (`Emu.rom_patch`); without it the ROM runs unpatched. Its RAM part (13,584 bytes at

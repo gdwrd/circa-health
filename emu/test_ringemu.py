@@ -856,7 +856,7 @@ def on_and_off(image, reads, off_ms=605000, on_ms=750000):
         return 400
     stock_ppg = e.ppg_read
     def ppg(st, v):
-        reg = st["ptr"]
+        reg = st["reg"]
         if 0xBC <= reg <= 0xCA and not (st["tx"] and st["tx"][0] == 0x41):
             base = 0xBC + (reg - 0xBC) // 3 * 3
             return (chan(base) << 4) >> 8 * (reg - base) & (0x0F if reg - base == 2 else 0xFF)
@@ -2122,7 +2122,7 @@ def test_r09_charger_chip_registers():
     r09_i2c(e, 7, 8, write=0xFF); r09_i2c(e, 7, 9, write=0xFF); r09_i2c(e, 7, 0xA, write=0xE0)
     assert regs()[8:] == bytes([0x5A, 0xC0, 0xE0])                                  # 08 and the fault bits of 09 are read-only
     r09_i2c(e, 7, 2, write=0x80)
-    assert regs() == ringemu.MP2662_REGS[:8] + bytes([0x5A]) + ringemu.MP2662_REGS[9:]    # register reset: every default back
+    assert regs() == ringemu.MP2662_REGS[:8] + bytes([0x42]) + ringemu.MP2662_REGS[9:]    # register reset: every default back, so charging off (01 bit 3)
 
 
 def test_r09_battery_percent_follows_the_cell_voltage():
@@ -2215,3 +2215,350 @@ def test_r09_starts_from_a_saved_flash_dump(tmp_path):
     assert v2_days(v2, 0x25)[-1] == bytes([0, 30]) + bytes(27) + b"\xa6" + bytes(20)                   # the 13:30 temperature
     with pytest.raises(RuntimeError):                                                                  # a partial dump is refused
         (tmp_path / "short.bin").write_bytes(bytes(0x1000)); ringemu.Emu(quiet_mem=True, image=R09, flash=tmp_path / "short.bin")
+
+
+# ---- NW10: the I2C block, the optical chip and the link as the parts behave (emu/README.md)
+def i2c_block():
+    """The I2C controller and its bus by themselves, set up as stock does (300 kHz); nothing of the image runs, e.cyc is moved by hand."""
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=R09, kernel="real", stack="model")
+    e.w32(0x40015000, 0x65); e.w32(0x4001501C, 0x34); e.w32(0x40015020, 0x45); e.w32(0x4001506C, 1)
+    for pad, fn in ringemu.I2C_PADS:
+        e.uc.mem_write(0x40000280 + pad, bytes([fn]))
+        e.aon[ringemu.PAD_REG[pad]] = ringemu.PAD_POWER | ringemu.PAD_PINMUX | ringemu.PAD_PULL
+    e.stop_cyc = 1 << 60
+    e.skips = False
+    e.i2c("I2C0", 0x04, True, ringemu.VC30)
+    e.cyc = 0
+    return e, lambda off: e.i2c("I2C0", off, False, 0), lambda *b: [e.i2c("I2C0", 0x10, True, v) for v in b]
+
+
+BIT = 133                       # cycles a bit at stock's SCL counts
+regs_of = lambda e, dev=ringemu.VC30: e.bus["I2C0"]["devs"].get(dev, {})
+
+
+@needs_rom
+def test_an_i2c_transfer_takes_its_time_on_the_bus():
+    e, get, put = i2c_block()
+    put(0x40, 0x11, 0x222)                                              # register 40 = 11, 41 = 22, stop
+    assert get(0x74) == 3 and get(0x70) & 0x27 == 0x23 and regs_of(e) == {}      # queued: active, room in the queue, not empty
+    e.cyc = 10 * BIT                                                    # start, address, acknowledge: the first byte goes on the wire
+    assert get(0x74) == 2
+    e.cyc = 28 * BIT                                                    # the last byte has left the queue and not the wire
+    assert get(0x74) == 0 and get(0x70) & 5 == 5 and regs_of(e) == {0x40: 0x11} and not get(0x34) & 1 << 9
+    e.cyc = 37 * BIT
+    assert get(0x70) & 1 and regs_of(e) == {0x40: 0x11, 0x41: 0x22}
+    e.cyc = 38 * BIT                                                    # and the stop
+    assert get(0x70) & 0x27 == 6 and get(0x34) & 1 << 9 and get(0x60) == 0 and not get(0x34) & 1 << 9
+    put(0x40, 0x100, 0x300)                                             # a read: repeated start, two bytes
+    e.cyc += (10 + 9 + 10 + 9) * BIT
+    assert get(0x78) == 1 and get(0x70) & 8 and get(0x10) == 0x11
+    e.cyc += 10 * BIT
+    assert get(0x10) == 0x22 and get(0x70) & 0x2F == 6
+    e.i2c_stretch[ringemu.VC30] = 100                                   # it holds SCL low 100 us after its address
+    at = e.cyc
+    put(0x240)
+    e.cyc = at + 20 * BIT
+    assert get(0x70) & 1
+    e.cyc += 4000
+    assert not get(0x70) & 1
+    put(*range(25))                                                     # one too many for the queue's 24 (the first is not on the wire yet)
+    assert get(0x34) & 8 and any("queue full" in ev["text"] for ev in e.trace)
+
+
+@needs_rom
+@pytest.mark.parametrize("off", ["disabled", "deep sleep"])
+def test_a_controller_turned_off_cuts_the_transfer(off):
+    e, get, put = i2c_block()
+    put(0x40, 0x11, 0x222)
+    e.cyc = 30 * BIT                                                    # queue empty, the second byte on the wire: too early
+    if off == "disabled": e.i2c("I2C0", 0x6C, True, 0)
+    else: e.i2c_off(off)
+    assert regs_of(e) == {0x40: 0x11} and get(0x70) & 1 == 0
+    assert [c[1:] for c in e.i2c_cuts] == [(ringemu.VC30, b"\x40\x11", b"", "data")] and any(ev["kind"] == "cut" for ev in e.trace)
+    e.w32(0x4001506C, 0)
+    with pytest.raises(ringemu.NotModelled, match="controller that is off"): put(0x40)
+
+
+@needs_rom
+def test_no_acknowledge_aborts_until_it_is_cleared():
+    e, get, put = i2c_block()
+    def write(*b):
+        put(*b[:-1], b[-1] | 0x200)
+        e.cyc += 60 * BIT
+        return get(0x80)
+    e.absent.add(ringemu.VC30)
+    assert write(0x40, 1) == 1 and get(0x34) & 1 << 6                   # address, IC_TX_ABRT_SOURCE bit 0
+    e.absent.clear()
+    assert write(0x40, 1) == 1 and regs_of(e) == {}                     # the queue takes nothing before IC_CLR_TX_ABRT is read
+    get(0x54)
+    assert write(0x40, 1) == 0 and regs_of(e) == {0x40: 1}
+    e.i2c_nack(ringemu.VC30, 2, reg=0x41, byte=2)                       # the first data byte, twice, only behind register 41
+    assert write(0x42, 5) == 0 and write(0x41, 6) == 8 and get(0x54) == 0 and write(0x41, 6) == 8
+    get(0x54)
+    assert write(0x41, 7) == 0 and regs_of(e) == {0x40: 1, 0x42: 5, 0x41: 7}
+
+
+@needs_rom
+def test_sda_held_low_needs_nine_clocks_by_hand():
+    e, get, put = i2c_block()
+    e.sda_low = 9
+    put(0x40, 0x211)
+    e.cyc += 1000 * BIT
+    assert get(0x70) & 5 == 1 and get(0x80) == 0 and regs_of(e) == {}   # busy for ever, and no error
+    scl = ringemu.PAD_REG[ringemu.I2C_PADS[0][0]]
+    for n in range(9):
+        assert e.sda_low == 9 - n
+        e.aon_write(scl, 0x10A)                                         # Pad_Config as software: output on, low
+        e.aon_write(scl, 0x107)                                         # high
+    e.aon_write(scl, ringemu.PAD_POWER | ringemu.PAD_PINMUX | ringemu.PAD_PULL)
+    e.cyc += 40 * BIT
+    assert e.sda_low == 0 and get(0x70) & 5 == 4 and regs_of(e) == {0x40: 0x11}
+    put(0x140, 0x300)
+    e.cyc += 12 * BIT
+    e.i2c_off("chip reset")                                             # in the middle of a byte read: the chip may keep SDA
+    assert e.i2c_cuts[-1][4] == "data" and e.sda_low > 0
+
+
+def stock_real(ms, cmds, setup=lambda e: None, still=True, stack="model", mtu=23):
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=R09, kernel="real", stack=stack)
+    e.still, e.mtu = still, mtu
+    for t, c in cmds: e.command(t, bytes.fromhex(c))
+    setup(e)
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()): e.run(ms)
+    return e
+
+
+bus_after = lambda e, ms: sum(ev["kind"] == "bus" and ev["t"] >= ms for ev in e.trace)
+heart = lambda e: [n[3] for n in e.notified if n[:2] == b"\x69\x01"]
+
+
+@needs_rom
+def test_stocks_transfers_are_whole_and_well_inside_its_waits():
+    # A heart rate: stock leaves the controller on and waits for the bus before each transfer, up to 5 ms (0x83945E..): no transfer is cut.
+    e = stock_real(12000, [(3000, "6901")])
+    assert e.i2c_cuts == [] and bus_after(e, 3000) > 300 and 20 < e.i2c_polls < 500
+    slow = stock_real(6000, [(3000, "6901")], lambda e: setattr(e, "skips", False))        # every poll run: the same traffic
+    shape = lambda e: [(ev["tx"], len(ev["rx"])) for ev in e.trace if ev["kind"] == "bus" and ev["dev"] == ringemu.VC30 and ev["t"] < 5500]
+    assert shape(slow) == shape(e) and slow.i2c_polls == 0
+
+
+@needs_rom
+def test_stock_without_its_optical_chip_and_with_one_refused_write():
+    gone = stock_real(12000, [(3000, "6901")], lambda e: e.absent.add(ringemu.VC30))
+    assert not any(heart(gone)) and any(n[:3] == b"\x69\x01\x01" for n in gone.notified) and gone.resets == 0      # it says it failed
+    # Its write returns as soon as the bytes are queued: the refusal of 7b = a5 stops the transfer after it too
+    e = stock_real(6000, [(3000, "6901")], lambda e: later(e, 2900, lambda: e.i2c_nack(ringemu.VC30, reg=0x7B)))
+    after = [ev for ev in e.trace if ev["kind"] in ("nack", "bus") and ev["dev"] == ringemu.VC30 and ev["t"] >= 2900]
+    i = next(i for i, ev in enumerate(after) if ev["kind"] == "nack")
+    assert after[i - 1]["tx"] == "01" and after[i + 1]["tx"] not in ("7ba5", "4cc8"), [ev["tx"] for ev in after[i - 1:i + 3]]
+
+
+@needs_rom
+def test_stock_frees_a_stuck_bus_after_ten_failures():
+    e = stock_real(12000, [(3000, "6901")], lambda e: later(e, 6000, lambda: setattr(e, "sda_low", 9)))
+    free = next(ev["t"] for ev in e.trace if "lets SDA go" in ev["text"])
+    assert 6000 < free < 7000 and bus_after(e, free + 100) > 100
+    # nobody clocks it out: not one transfer more
+    e = stock_real(6800, [(3000, "6901")], lambda e: later(e, 6000, lambda: setattr(e, "sda_low", 10 ** 9)))
+    assert e.sda_low < 10 ** 9 and bus_after(e, 6010) == 0
+
+
+# ---- the optical chip
+def optical_e(setup, bpm=75, ms=30000, kernel="model", **k):
+    old, ringemu.PULSE_BPM = ringemu.PULSE_BPM, bpm
+    try:
+        e = ringemu.Emu(quiet_mem=True, trace=True, image=R09, kernel=kernel, stack="model")
+        e.still = True
+        for name, v in k.items(): setattr(e, name, v)
+        e.command(3000, bytes.fromhex(setup))
+        e.boot()
+        with contextlib.redirect_stdout(io.StringIO()): e.run(ms)
+    finally: ringemu.PULSE_BPM = old
+    return e
+
+
+@needs_rom
+@pytest.mark.parametrize("bpm", [55, 75, 110])
+def test_stock_reads_the_fed_pulse_at_rest(bpm):
+    # With breathing and 40 ms of beat-to-beat difference: within 3 beats a minute.
+    e = optical_e("6901", bpm, kernel="real", rmssd_ms=40, breath=0.2)
+    assert heart(e)[-1] and all(abs(v - bpm) <= 3 for v in heart(e) if v), heart(e)
+    d = [b - a for a, b in zip(e.beats, e.beats[1:])]
+    got = math.sqrt(sum((b - a) ** 2 for a, b in zip(d, d[1:])) / (len(d) - 1)) / 1000
+    assert 20 < got < 60
+
+
+@needs_rom
+def test_motion_in_the_light_spoils_stocks_pulse():
+    off = lambda **k: abs(heart(optical_e("6901", 55, kernel="real", **k))[-1] - 55)
+    assert off() <= 3 and off(artefact=0.3) <= 3 and off(artefact=0.3, still=False, walk_hz=1.8) > 20
+
+
+@pytest.mark.parametrize("dc, ambient", [(12000, 0), (60000, 0), (26000, 30000)])
+def test_stock_steps_the_led_until_the_level_is_in_its_window(monkeypatch, dc, ambient):
+    monkeypatch.setattr(ringemu, "LIGHT_DC", dc)
+    e = optical_e("6901", ambient=ambient)
+    status = [bytes.fromhex(ev["rx"])[0] for ev in e.trace if ev["kind"] == "bus" and ev["dev"] == ringemu.VC30 and ev["tx"] == "02"]
+    assert status[0] == 5 and status[-1] == 4                           # bit 0: outside the window
+    led = regs_of(e)[0x42]
+    assert led > 0x40 if dc == 12000 else led < 0x40
+    assert abs(heart(e)[-1] - 75) <= 3
+
+
+def test_the_optical_chips_light_saturates_at_both_ends_and_knows_a_finger():
+    e = ringemu.Emu(quiet_mem=True, image=R09)
+    regs = {0x40: 0x90, 0x41: 0x15, 0x42: 0x40, 0x43: 0x95}
+    level = lambda: [e.vc30_light(regs, 0x40, 40_000 * i) for i in range(50)]
+    clean = level()
+    assert max(abs(v / ringemu.LIGHT_DC - 1) for v in clean) < 0.035 and max(clean) - min(clean) > 0.04 * ringemu.LIGHT_DC
+    e.perfusion = 0.01
+    assert max(level()) - min(level()) < 0.025 * ringemu.LIGHT_DC
+    e.ambient = 60000
+    assert set(level()) == {0xFFFF}
+    e.ambient = -60000
+    assert set(level()) == {0}
+    e.ambient, e.on_finger = 0, False
+    assert max(level()) == min(level()) < 1000
+
+
+def test_the_optical_chips_frame_follows_its_registers():
+    # Sample period 4D:4E, samples 4F, frames an interrupt 50, extras 53; what has no model stops the run.
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=R09, kernel="model")
+    e.boot = lambda: None
+    regs, fired = {}, []
+    e.raise_pin = lambda pin: fired.append(e.now)
+    e.w32(0x40001030, 1 << ringemu.VC30_PIN)
+    e.hw["ms"] = {"at": 0, "interval": 1, "fire": lambda: None}
+    def on(**k):
+        fired.clear()
+        for r, v in {0x7B: 0xA5, 0x40: 0x90, 0x41: 0x15, 0x42: 0x40, 0x43: 0x95, 0x4D: 3, 0x4E: 0x1F, 0x4F: 4, 0x50: 0, 0x51: 0xA6, 0x52: 0x27, 0x53: 0xF2,
+                     **{int(n[1:], 16): v for n, v in k.items()}}.items(): e.vc30_write(regs, r, v)
+        e.vc30_write(regs, 0x7B, 0x5A)
+        e.run(e.now + 1201)
+        assert e.vc30_write(regs, 0x7B, 0) is None and 0x40 not in regs         # a stop forgets the setting
+        return [b - a for a, b in zip(fired, fired[1:])]
+    assert set(on()) == {200} and regs[4] == 6 * 16 % 128
+    assert set(on(r50=1)) == {400} and set(on(r4F=9)) == {400} and set(on(r4D=1, r4E=0x8F)) == {100}
+    on(r53=0x12)
+    assert regs[4] == 6 * 10
+    assert on(r52=0x20) == []
+    for reg, v in ((0x7B, 0x33), (0x60, 0)):
+        with pytest.raises(ringemu.NotModelled, match="optical chip"): e.vc30_write(regs, reg, v)
+    e.bus["I2C0"] = {**e.busstate("I2C0"), "reg": 0x30, "devs": {ringemu.VC30: regs}}
+    with pytest.raises(ringemu.NotModelled, match="optical chip"): e.vc30_read(e.bus["I2C0"], 0)
+
+
+def test_stocks_blood_oxygen_does_not_follow_the_light():
+    # Fed 97 and 85 (the red pulse 0.52 and 1.0 of the infrared one): it says 96..99 to both.  A caution: which slot is red is not certain.
+    for spo2 in (97, 85):
+        e = optical_e("6903", ms=40000, spo2=spo2)
+        frames = [struct.unpack(">26H", bytes.fromhex(ev["rx"])) for ev in e.trace if ev["kind"] == "bus" and ev["dev"] == ringemu.VC30 and ev["tx"] == "ff" and len(ev["rx"]) == 104]
+        slot = lambda i: [v for f in frames[-30:] for k in (0, 13) for v in f[k + i:k + 10:2]]
+        size = lambda v: (max(v) - min(v)) / sum(v) * len(v)
+        assert abs(size(slot(1)) / size(slot(0)) - (110 - spo2) / 25) < 0.05                # slot 0 infrared, slot 1 red
+        got = {n[3] for n in e.notified if n[:2] == b"\x69\x03" and n[3]}
+        assert got and got <= set(range(96, 100)), got
+
+
+# ---- the link
+def linked(ms, cmds=((3000, "03"),), setup=lambda e: None): return stock_real(ms, cmds, setup, stack="real", mtu=247)
+
+
+@needs_flash
+def test_stocks_wake_ups_on_the_link_of_the_dump():
+    # The dump: 45 ms, latency 4 (ringemu.LINK_RT09), 46,024 wake-ups in 5,690 s = 8.1/s while ringprobe read it, 3.6 to 3.7 requests a second.
+    # Idle, that link has an event every 225 ms; a request waits for one, its answer goes out at the next, 45 ms later: 270 ms, two wake-ups.
+    def rate(reading):
+        marks, asked = [], []
+        def reader(e):
+            if len(e.notified) > len(asked):
+                asked.append(e.now)
+                e.ble_write(bytes([0xA1, 0x10]).ljust(15, b"\0") + b"\xb1")
+            e.hw["reader"] = {"at": e.now + 5, "interval": None, "fire": lambda: reader(e)}
+        def setup(e):
+            e.phone_link = ringemu.LINK_RT09
+            for ms in (10000, 40000): later(e, ms, lambda: marks.append(e.time_account()["wakes"]))
+            if reading: later(e, 5000, lambda: reader(e))
+        e = linked(40100, setup=setup)
+        assert e.resets == 1
+        return sum(marks[1][k] - marks[0].get(k, 0) for k in marks[1]) / 30, sum(t >= 10000 for t in asked) / 30
+    idle, _ = rate(False)
+    busy, asked = rate(True)
+    assert 4.3 < idle < 5.0 and 7.2 < busy < 8.2 and 3.5 < asked < 3.8, (idle, busy, asked)
+
+
+@needs_flash
+def test_stock_asks_for_a_slow_link_when_the_phone_comes_back():
+    # 25..50 ms, latency 4, 5 s, and 16 s later 100..125 ms: the dump's 45 ms is a phone's answer to the first.  On the first link after a
+    # start it asks for nothing here: 20 wake-ups a second.
+    wakes = []
+    def setup(e):
+        later(e, 6001, e.ble_disconnect)
+        for ms in (5000, 6000, 32000, 42000): later(e, ms, lambda: wakes.append(e.time_account()["wakes"]["radio"]))
+    e = linked(42100, ((3000, "03"), (12000, "03")), setup)
+    assert e.param_wishes == [(20, 40, 4, 500), (80, 100, 4, 500)] and e.hci["conn"]["iv"] == 125
+    assert 18 <= wakes[1] - wakes[0] <= 22 and 15 <= wakes[3] - wakes[2] <= 18          # 1 s; 10 s at one in 625 ms
+
+
+@needs_flash
+@pytest.mark.parametrize("answer, got", [(None, (32, 2, 400)), (False, ringemu.LINK), ((24, 0, 300), (24, 0, 300))])
+def test_the_phone_answers_a_wish_for_other_link_parameters(answer, got):
+    ups = []
+    def setup(e):
+        e.phone_params, rx = answer, e.hci_rx
+        e.hci_rx = lambda kind, data: (ups.append((kind, data)), rx(kind, data))
+        wish = struct.pack("<HHHHBBH4H", 0x10, 16, 12, 5, 0x12, 7, 8, 16, 32, 2, 400)           # L2CAP, as our firmware asks
+        later(e, 6000, lambda: e.phone_rx(wish))
+    e = linked(9000, ((3000, "03"), (8000, "03")), setup)
+    c = e.hci["conn"]
+    assert e.param_wishes == [(16, 32, 2, 400)] and (c["iv"], c["latency"], c["sup"]) == (got[0] * 1.25, got[1], got[2] * 10)
+    assert [d[8:] for k, d in ups if k == 2 and d[6] == 5] == [struct.pack("<BBHH", 0x13, 7, 2, answer is False)]
+    assert (4, struct.pack("<BBBBHHHH", 0x3E, 10, 3, 0, 0x10, *got)) in ups or answer is False
+    ram = bytes(e.uc.mem_read(0x200000, 0x16000))
+    assert struct.pack("<3H", *got) in ram and len(e.notified) == 2     # the stack's own note of it
+
+
+@needs_flash
+def test_a_long_write_comes_in_pieces_and_one_cut_short_does_not_arrive():
+    # A phone without the data length extension: 27 bytes a packet.  The stack puts the write together; if the phone goes in the middle of
+    # one the update service hears nothing, and the ring takes the next phone.
+    asked = b"\xbc\x25" + struct.pack("<HH", 100, ringemu.crc16(bytes(100))) + bytes(100)
+    def setup(gone):
+        def go(e):
+            e.phone_len = 27
+            later(e, 6000, lambda: (e.ble_write(asked, ringemu.OTA_UUID), gone and setattr(e, "leave_after", 4)))
+        return go
+    whole = linked(9000, setup=setup(False))
+    assert whole.hci["conn"]["len"] == 27 and whole.notified_v2 and whole.connected
+    e = linked(20000, ((3000, "03"), (15000, "03")), setup(True))
+    assert not e.notified_v2 and len(e.notified) == 2 and e.resets == 1
+    assert [ev["text"][:40] for ev in e.trace if ev["kind"] == "ble_conn"][1].startswith("BLE phone disconnected (reason 0x13)")
+
+
+@needs_flash
+def test_a_link_is_lost_by_its_timeout_and_a_silent_phone_is_borne():
+    e = linked(20000, ((3000, "03"), (15000, "03")), lambda e: (setattr(e, "phone_link", (36, 4, 500)), setattr(e, "link_stalls", ((6000, 13000),))))
+    lost = [ev["t"] for ev in e.trace if "reason 0x8" in ev["text"]]
+    assert len(lost) == 1 and 10700 < lost[0] < 11100 and len(e.notified) == 2
+    e = linked(60000, (), lambda e: later(e, 3000, lambda: e.link_up(discover=False)))
+    assert e.connected and e.resets == 1 and not e.services and not e.notified
+
+
+@needs_flash
+def test_notifications_lost_behind_the_radio_and_a_phone_that_waits_for_advertising():
+    def setup(e):
+        later(e, 1, lambda: e.ble_write(bytes([3]).ljust(15, b"\0") + b"\3"))
+        later(e, 4000, lambda: setattr(e, "lose", 1))
+    e = linked(8000, ((5000, "03"), (6000, "03")), setup)
+    assert len(e.lost) == 1 and e.lost[0][0] == 3 and e.phone_wait is None and [n[0] for n in e.notified][-1] == 3
+    up = next(ev["t"] for ev in e.trace if ev["text"] == "BLE phone connected")
+    assert 1 < up < 3000
+
+
+@needs_flash
+def test_a_phone_that_comes_back_at_once_leaves_the_stack_advertising_when_it_goes():
+    """The link must not reach the stack before the answer to its "advertise": it would then think it advertises for ever."""
+    def back(e): e.ble_disconnect(), e.link_up()
+    e = linked(12000, (), lambda e: (later(e, 3000, e.link_up), later(e, 5000, lambda: back(e)), later(e, 8000, e.ble_disconnect)))
+    assert sum(ev["text"] == "BLE phone connected" for ev in e.trace) == 2 and not e.connected and "adv" in e.hw
