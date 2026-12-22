@@ -34,6 +34,12 @@ IMAGE = HERE / "firmware" / "RY02_3.00.33_250117.bin"
 SDK = HERE / "sdk-ref" / "8762e"
 
 APP_BASE, OTA_HDR = 0x824000, 0x50          # app image sits after a 0x50-byte OTA wrapper
+APP_SLOT, APP_SLOT_RT09 = (APP_BASE, 0x25000), (0x826000, 0x24000)      # address and size of the app in each ring's image table
+IMG_TABLE, APP_ENTRY = 0x802000, 0x8021A8   # the image table (its own header has image id 0x2790) and the app's entry in it
+ROM_UUID = bytes.fromhex("f94c6b7e11c5eb118282f74a0c0cef5b")            # in every image for this ROM (ROM 0x8CC4)
+# Why the ROM refuses an image: the codes its checks (0x8A82, 0x8A5C, 0x49E2) leave in RAM 0x200060 + image id - 0x2790
+REFUSED = {0x11: "ic_type is not 0x0C", 0x12: "the image table's header is damaged", 0x13: "it is marked not ready", 0x14: "wrong image id",
+           0x15: "it is for another ROM (UUID)", 0x16: "the integrity check its ctrl_flag asks for fails", 0x19: "it is larger than its slot"}
 HDR_SIZE = 0x400                            # Realtek image header in front of the code
 OTA_TMP, OTA_TMP_SIZE = 0x84D000, 0x25000   # where the firmware itself stages an update (seen in its flash writes); size is a guess
 # The R09 image: 0x84E000 is a constant in its update handler (0x82E286; seen in its flash writes).  Size: the handler
@@ -57,7 +63,7 @@ ROM_REAL = {"__aeabi_memcpy", "__aeabi_memcpy4", "__aeabi_memcpy8", "__rt_memcpy
             "strlen", "os_mem_alloc_intern", "os_mem_zalloc_intern", "os_mem_aligned_alloc_intern", "os_mem_free",
             "os_mem_aligned_free", "os_mem_peek", "pvPortMalloc", "pvPortMalloc_auto_type", "vPortFree",
             "xPortGetFreeHeapSize", "xPortGetMinimumEverFreeHeapSize", "update_ram_layout", "reset_reason_get",
-            "WDG_SystemReset", "vAssertHandler",
+            "WDG_SystemReset", "vAssertHandler", "check_header_valid", "get_active_bank_image_size_by_img_id",
             # the integrity check of an update: software CRC16 / SHA-256 over the staged image, no hardware engine
             "check_image_chksum", "dfu_process_crc", "dfu_process_sha256", "btxfcs", "SHA256_Init", "SHA256_Update",
             "SHA256_Final"}
@@ -72,7 +78,12 @@ KERNEL_ROM = ((0xE884, 0x115D2), (0x12C30, 0x14000))   # FreeRTOS lists..heap, o
 STACK = os.environ.get("RINGEMU_STACK", "model")
 FLASH_FILE = None if os.environ.get("RINGEMU_NO_ROM") else HERE / "firmware" / "flash_ring.bin"   # personal logs inside: untracked
 STACK_SPANS = ((0x802000, 0x400), (0x80E000, 0x14600))     # OTA header (image table), upper stack code + .data image
-PATCH_RAM = HERE / "firmware" / "patch_ram.bin"   # ROM patch RAM part read off a running ring (0x203800..); flash copy is AES-encrypted
+# The ROM patch (v1.0.191, the same on both rings), from the R09's dump: its RAM part (0x203800, 0x3510 bytes; encrypted in
+# flash, so taken from the running ring's RAM) and its flash part (0x803000..0x80D000).  Personal data inside: untracked.
+PATCH_RAM, PATCH_FLASH = (HERE / "firmware" / "dump_r09_20261221" / n for n in ("00200000.bin", "00803000.bin"))
+# What the ROM's lower stack holds of the (data, buffer) heap, and what the upper stack does: the free heap in the R09's RAM
+# dump (264, 3,680) against a run with the real upper stack, and that against one with the stand-in.
+LOWER_HEAP, UPPER_HEAP = (8160, 6656), (5744, 4104)
 HCI_IF = {0x177A4: "hci_if_open", 0x177CC: "hci_if_close", 0x17804: "hci_if_write", 0x178CC: "hci_if_rx_done",
           0x178FA: "hci_if_rx_done", 0x7A92: "ftl_load_intern", 0x79BE: "ftl_save_intern"}  # unnamed ROM entries the stack calls
 LE_ACL_LEN, LE_ACL_BUFS = 251, 10   # the ROM lower stack's answer to LE Read Buffer Size (rombootprobe.py --hci)
@@ -99,6 +110,8 @@ ROM_SPINS = {"wdg_reset_spin": 0x12B08,     # end of WDG_SystemReset: watchdog a
 SPIN = b"\xfe\xe7"  # b . : in the HardFault handler (the patch's fault hook, FW16g) a hang until the watchdog
 AON_LATCH = range(0x1C0, 0x1CC, 2)  # watchdog latch: pc >> 1 (lo, hi), lr (lo, hi), psr (lo, hi); read-only, survives a reset
 WDG_TIMEOUT_MS = 4000  # assumption: the SDK's default ROM watchdog (4 s, reset all); whether it runs on the ring is not known
+IDLE_LOOP = 0xF516      # end of the ROM idle task's endless loop (0xF4F2..0xF516): one pass of cleanup and idle hook is done
+TICK_COUNT, NEXT_UNBLOCK = 0x20134C, 0x201368   # xTickCount; xNextTaskUnblockTime, the first tick that wakes a task
 HEAP_WORDS = 0x2014D8   # xFreeBytesRemaining[2], xMinimumEverFreeBytesRemaining[2], xHeapTotalSize[2]; [0] data, [1] buffer
 UNTIL, SLICE = 0xFFFFFFF0, 2_000_000
 FOREVER = 0xFFFFFFFF
@@ -151,6 +164,54 @@ QUIET = {"__aeabi_memcpy", "__aeabi_memcpy4", "__aeabi_memclr", "__aeabi_memclr4
 # guess: SDK default flash map; this ring's real map is unknown apart from the app address.  Used for the R09 image
 # too: it asks only for bank 7, which has no answer here.
 FLASH_BANKS = {0: (0x801000, 0x1000), 1: (0x802000, 0x55000), 3: (0x85B000, 0x25000), 6: (0x857000, 0x4000)}
+# What runs although nothing models it, so that the stock images run as before; anything else stops the run (NotModelled).
+# ROM functions that do nothing and return 0:
+RETURNS_0 = {
+    "update_ram_layout": "without the ROM dump: the heap is a Python one of its own",
+    "reset_reason_get": "without the ROM dump: 0 = a cold start, after every reset",
+    "LOGUARTDriverInit": "log UART: the log calls are shown instead",
+    "LogUartDMAIdleHook": "log UART: nothing is ever waiting to be sent",
+    "log_snoop": "logging of Bluetooth packets",
+    "trace_binary": "logging",
+    "DumpRawMemory": "logging of memory before a reset the image asks for",
+    "dump_raw_memory_all": "logging of memory before a ROM assert hangs",
+    "setlocale": "C library start-up, result unused",
+    "exit": "C library start-up, never reached: main starts the scheduler",
+    "check_hci_mode_flag": "0 = normal start, not Realtek's download mode",
+    "flash_get_flash_exist": "0 = the ROM's code copies from flash with the CPU and does no flash power-down",
+    "flash_set_block_protect_locked": "write protection of the flash chip is not modelled",
+    "flash_sw_protect_unlock_by_addr_locked": "write protection of the flash chip is not modelled",
+    "WDG_ClockEnable": "the watchdog runs from its flag in RAM (0x20037A), not from its registers",
+    "WDG_Disable": "the same",
+    "platform_pm_register_callback_func": "deep sleep is not modelled: the chip stays awake",
+    "platform_pm_set_power_mode": "the same",
+    "btmac_pm_set_power_mode": "the same",
+    "platform_rtc_get_counter": "read by the power manager's idle hook only, which never sleeps here",
+    "ftl_init": "without a flash dump: settings live in a Python dict",
+    "ftl_ioctl": "the same",
+    "os_sched_is_start": "modelled kernel: asked by the ROM's FTL code; 0 = it takes no mutex, and nothing preempts it there",
+    "RamVectorTableInit": "modelled kernel: interrupts are Python calls",
+}
+# Register blocks that are plain memory (a write is kept, a read returns it), as (first, end): reason
+IO_MEMORY = {
+    (0x40000014, 0x40000018): "clock select written on the way to the RTC port",
+    (0x40000100, 0x40000140): "RTC: counter, comparator 0 and the write port are modelled, the rest is kept",
+    (0x40000200, 0x40000280): "clock gates: a peripheral without its clock works here",
+    (0x40000280, 0x40000300): "pin functions and pulls: a wrong one works here",
+    (0x4000035C, 0x40000364): "clock dividers of the timers and the ADC",
+    (0x40058F28, 0x40058F2C): "the ROM patch's entry sets the security block up once",
+    (0x40080000, 0x40080134): "flash controller, set up by the ROM patch's entry: flash reads and writes are modelled above it",
+    (0x40006000, 0x40006004): "watchdog control: the image only clears it at start; the watchdog runs from its flag in RAM",
+}
+SCRATCH = 0x23C000      # from here to HEAP_END: the Bluetooth stand-in's code, Emu.call's stack, the tests' own code
+
+
+class NotModelled(RuntimeError):
+    """The firmware used something the emulator has no model of: going on would pass here and fail on the ring."""
+
+
+class NotStarted(RuntimeError):
+    """The ROM refuses the app at boot: on a sealed ring this is the end."""
 
 
 class Task:
@@ -163,7 +224,9 @@ class Emu:
         """flash: a whole-flash dump to start from (see flash_load); default firmware/flash_r09.bin for an R09 image, if there."""
         self.quiet_mem = quiet_mem
         app = Path(image).read_bytes()
-        self.rt09, app = app[0x30:0x34] == b"RT09", app[OTA_HDR:]     # the wrapper's hardware string: RY02_V3.0 or RT09_V3.1
+        self.rt09, app = app[0x30:0x34] == b"RT09", bytearray(app[OTA_HDR:])      # the wrapper's hardware string: RY02_V3.0 or RT09_V3.1
+        app[2] &= 0x7F      # "not ready", set in an update file: the ROM clears it on the copy it installs
+        app = bytes(app)
         self.flash_file = flash or (FLASH_R09 if self.rt09 and FLASH_R09.exists() else None)
         self.rom = Path(rom).read_bytes() if rom and Path(rom).exists() else None
         self.kernel = kernel or KERNEL
@@ -213,13 +276,15 @@ class Emu:
         uc.mem_map(BUF_RAM, 0x10000)
         uc.mem_map(0x800000, 0x80000)
         uc.mem_write(0x800000, b"\xff" * 0x80000)
-        self.app_base = struct.unpack_from("<I", app, 0x28)[0]     # the header's image_base: RY02 0x824000, RT09 0x826000
+        self.app_base, slot = APP_SLOT_RT09 if self.rt09 else APP_SLOT      # where the ring's table has it, whatever the header says
         self.ota_tmp, self.ota_tmp_size = (OTA_TMP_RT09, OTA_TMP_SIZE_RT09) if self.rt09 else (OTA_TMP, OTA_TMP_SIZE)
         uc.mem_write(self.app_base, app)
         if self.upper and not self.flash_file:      # only the image table and the upper stack image are taken from the RY02's dump (no logs, no FTL)
             flash = FLASH_FILE.read_bytes()
             for a, n in STACK_SPANS: uc.mem_write(a, flash[a - 0x800000:a - 0x800000 + n])
-            if PATCH_RAM.exists(): uc.mem_write(0x803000, flash[0x3000:0xD000])    # the patch's plain flash part
+            if self.rt09:       # the R09's app slot in that table, and its flag bit 9 (check the table's SHA) clear
+                uc.mem_write(APP_ENTRY, struct.pack("<2I", self.app_base, slot))
+                uc.mem_write(IMG_TABLE + 3, bytes([flash[0x2003] & ~2]))
         # Factory config block the firmware expects (signature, length, one item: Bluetooth address at offset 6).
         # Without it the firmware rewrites the block and resets on every boot. The address value is made up.
         mac_item = struct.pack("<HB", 6, 6) + bytes.fromhex("112233445566") + bytes([0xFF]) * 6
@@ -228,6 +293,10 @@ class Emu:
         self.ftl_rom, self.layout = False, None
         if self.flash_file: self.flash_load(app)
         elif self.rt09: self.layout = self.flash_layout()
+        if self.r32(IMG_TABLE) == 0xFFFFFFFF:       # no dump: a table with the app's entry only; bit 9 (check it) clear, set on a ring
+            uc.mem_write(IMG_TABLE, bytes.fromhex("0c007f199027"))
+            uc.mem_write(IMG_TABLE + 0x30, bytes.fromhex("a5125a5a"))
+            uc.mem_write(IMG_TABLE + 0x190, bytes(24) + struct.pack("<2I", self.app_base, slot) + bytes(56))     # size 0: no such slot
         uc.mem_map(0x40000000, 0x100000)
         uc.mem_map(0xE0000000, 0x100000)
         if self.real:       # a hook per stop address: the kernel's ROM code runs at full speed in between
@@ -237,12 +306,16 @@ class Emu:
             uc.hook_add(UC_HOOK_BLOCK, self.on_block)
             uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.on_scs, begin=SCS, end=SCS + 0xFFF)
             uc.hook_add(UC_HOOK_INTR, self.on_intr)
+            uc.hook_add(UC_HOOK_CODE, self.on_idle_pass, begin=IDLE_LOOP, end=IDLE_LOOP)
             for a, name in self.syms.items():      # the osif calls show in the log as the stand-ins' calls do
                 if name.startswith("os_") and 0x12C30 <= a < 0x14000 and name not in QUIET:
                     uc.hook_add(UC_HOOK_CODE, lambda uc, addr, s, _: self.ev(f"{self.syms[addr]}({', '.join(f'{self.arg(i):#x}' for i in range(4))})", "rom", name=self.syms[addr]), begin=a, end=a)
         else: uc.hook_add(UC_HOOK_CODE, self.on_rom, begin=0, end=0xFFFFF)
         uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.on_mmio, begin=0x40000000, end=0x400FFFFF)
         uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.on_rom_ram, begin=0x200000, end=APP_GLOBALS - 1)
+        # Without the ROM the app's own stacks and heap are in the emulator's heap: only the gap below it is watched.
+        for lo, hi in ((RAM_END, HEAP_END if self.rom else HEAP), (BUF_RAM + 0x4000, BUF_RAM + 0x10000)):
+            uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.on_past_ram, begin=lo, end=hi - 1)
 
         self.now = 0                # virtual milliseconds; only advances when every task is waiting
         self.tasks, self.cur, self.romcall = [], None, False
@@ -308,7 +381,7 @@ class Emu:
         under test.  The layout comes from the dump's config block over the ROM's defaults.  With the ROM, the ROM's own
         FTL code then runs over the dump's FTL area (ftl_start), so the image loads the settings and calibration the
         ring saved.  Without the ROM the FTL area is ignored: saved settings start empty, the factory record is made up.
-        shortcut: the ROM patch in the dump does not run (its RAM part is encrypted in flash), so nothing it hooks changes."""
+        The dump's ROM patch runs under the real kernel (rom_patch)."""
         data = Path(self.flash_file).read_bytes()
         if len(data) != 0x80000: raise RuntimeError(f"{self.flash_file}: a flash dump is 0x80000 bytes (0x800000..0x880000), this is {len(data):#x}")
         self.uc.mem_write(0x800000, data)
@@ -334,11 +407,11 @@ class Emu:
         size = self.r32(0x2003D0) // 4 * (self.uc.mem_read(0x20039B, 1)[0] & 7) * 4 // 8
         self.preset(0x201224, struct.pack("<I", self.alloc(size + 8)))
         if not self.real: self.preset(0x201220, struct.pack("<I", self.handle()))
-        self.ftl_call("ftl_init", self.layout[4], self.layout[5] >> 12)
+        self.quiet_call(self.sym("ftl_init"), self.layout[4], self.layout[5] >> 12)
 
-    def ftl_call(self, name, *args):
+    def quiet_call(self, addr, *args):
         self.ev = lambda *a, **k: None          # not shown: its flash reads, a line a word
-        try: return self.call(self.sym(name), *args)
+        try: return self.call(addr, *args)
         finally: del self.ev
 
     def save_flash(self, path):
@@ -355,7 +428,7 @@ class Emu:
             buf = self.alloc(4)
             for off in sorted({o & ~3 for o in self.ftl}):
                 self.uc.mem_write(buf, bytes(self.ftl.get(off + i, 0xFF) for i in range(4)))
-                assert self.ftl_call("ftl_save", buf, off, 4) == 0, f"ROM ftl_save refused offset {off:#x}"
+                assert self.quiet_call(self.sym("ftl_save"), buf, off, 4) == 0, f"ROM ftl_save refused offset {off:#x}"
             for a, b in keep: self.uc.mem_write(a, b)
             self.stops, self.cyc, self.heap, self.app_ram = state
         Path(path).write_bytes(bytes(self.uc.mem_read(0x800000, 0x80000)))
@@ -377,25 +450,15 @@ class Emu:
         self.w32(self.sym("platform_delay_ms"), DELAY_MS | 1)
         self.preset(0x2002DC, bytes([self.uc.mem_read(0x2002DC, 1)[0] | 1]))   # OTP->stack_en; SystemInit returns at once without it
         if self.real:       # 0x2003C2 keeps the ROM default 0x28 (the ring reads the same): a HardFault spins
-            # The RAM layout the app's SystemInit sets again (update_ram_layout(0x7000, 0x7400)); on the ring the ROM
-            # has it from the flash config before os_init allocates (the ring's heap total 0x73F8 agrees).
-            self.uc.mem_write(0x200384, struct.pack("<2I", 0x7000, 0x7400))
             self.call(0x12B2D)
             self.call(0x12B55)
-            if self.upper and PATCH_RAM.exists() and not self.rt09:     # the RY02's patch; as ROM 0x4B60(0x2792) does: load part in place, blx header.exe_base
-                self.uc.mem_write(0x203800, PATCH_RAM.read_bytes())     # shortcut: never run (no dump yet); unverified
-                self.call(0x203801)
-            self.call(self.sym("os_init"))
-            self.call(self.sym("os_timer_init"))
-            if self.ftl_rom: self.ftl_start()
             return
         self.preset(0x20000C, struct.pack("<I", self.hardfault_vec))    # the ROM's vector table copy: its HardFault handler
         if not self.rom: return
-        # The ROM's .data image (0x2000E8..0x2011C8, from ROM 0x42E6C) lies past the dump, so its config defaults are
-        # unknown; these are the ones the real ROM code here depends on.  Its .bss (0x2011C8..0x203154) is zero.
+        # Of the ROM's .data only what the real ROM code here depends on.  Its .bss (0x2011C8..0x203154) is zero.
         self.app_ram.update(range(0x2011C8, 0x203158))  # and the reset-reason word, read on purpose at every boot
-        self.preset(0x200380, struct.pack("<I", APP_GLOBALS))   # OTP heap base; update_ram_layout adds 0x7000: heap 0x20EC00
-        self.preset(0x20038C, struct.pack("<I", 0x3870))        # buffer heap size: the ring's xHeapTotalSize[1] is 0x3868
+        src, dst, _ = ROM_DATA                          # RAM layout: app base 0x207C00, app 0x6000, data heap 0x8400, buffer heap
+        self.preset(0x200380, self.rom[src + 0x200380 - dst:][:16])     # 0x3870; the image's update_ram_layout changes it
         self.preset(0x2003C2, bytes([2]))   # assumption: a HardFault resets (WDG_SystemReset(3, 5)) instead of spinning
         self.preset(0x2000F4, struct.pack("<I", HDR_SIZE))      # image header size (the dump's .data has 0x400): check_image_chksum
         self.call(0x12B2D)                  # boot: reset reason from the magic at 0x203154 and AON register 0x15
@@ -409,7 +472,6 @@ class Emu:
         "reset all", per the SDK's names) also clears the always-on registers, other modes keep them."""
         self.resets += 1
         self.ev(f"CHIP RESET #{self.resets}" + (f" (watchdog mode {mode})" if mode is not None else ""), "reset")
-        self.rom_boot_copy()
         magic = bytes(self.uc.mem_read(0x203154, 4))
         for base, size in ((0x200000, APP_GLOBALS - 0x200000), (RAM_END, 0x240000 - RAM_END), (BUF_RAM, 0x10000),
                            (0x40000000, 0x100000), (0xE0000000, 0x100000)):
@@ -429,21 +491,43 @@ class Emu:
         self.boot()
 
     def rom_boot_copy(self):
-        """Model of the ROM's boot step after an update: a ready app image in the temp area replaces the app.
+        """The ROM's boot step after an update: a ready app image in the temp area replaces the app.
 
-        The conditions are the ROM's own (read in the dump: 0x4C10, 0x3F162): "not ready" (0x80) clear and "not
-        obsolete" (0x100) set.  The ROM runs no integrity check here unless ctrl_flag bit 9 is set (0x4BD4), and no
-        Colmi image sets it.  shortcut: the copy is Python, and the ROM's header check (ic_type, ROM UUID: 0x8A82),
-        its size limit from the image table at 0x802000 and its bit 9 check are left out (ROM 0x3F07E does them;
-        the R09's table gives the app slot 0x24000 bytes, the limit the image's own update handler has).  The ROM patch can hook this step (RAM pointer 0x201818): not run.
-        """
-        ic, _, flags, image_id, _, length = struct.unpack("<BBHHHI", self.uc.mem_read(self.ota_tmp, 12))
-        if image_id == 0x2793 and not flags & 0x80 and flags & 0x100:      # app image, ready, not yet used
+        The conditions are the ROM's (0x4C10, 0x3F162, 0x3EFAC): "not obsolete" (0x100) set, then rom_refuses.  The ROM
+        patch cannot hook this step, it is started later.  shortcut: the copy itself is Python and takes no time, and
+        only one app image (id 0x2793): the ROM also copies any other image of its table, up to 10 one after the other."""
+        flags, image_id, _, length = struct.unpack("<HHHI", self.uc.mem_read(self.ota_tmp + 2, 10))
+        if not flags & 0x100 or image_id == 0xFFFF: return
+        why = self.rom_refuses(self.ota_tmp, image_id)
+        if why: self.ev(f"ROM boot: staged image not installed: {why}", "reset")
+        elif image_id != 0x2793: raise NotModelled(f"the staged image has id {image_id:#x}: the ROM would write it over that system image")
+        else:
             new = bytes(self.uc.mem_read(self.ota_tmp, HDR_SIZE + length))
             self.uc.mem_write(self.app_base, new + b"\xff" * (-len(new) % 0x1000))      # whole 4 KB sectors are erased: no tail of a longer old image
-            self.uc.ctl_remove_cache(self.app_base, self.app_base + HDR_SIZE + length)    # drop the emulator's translations of the old code
             self.uc.mem_write(self.ota_tmp + 2, struct.pack("<H", flags & ~0x100))
-            self.ev(f"ROM boot (modelled): installed new app image, {HDR_SIZE + length} bytes", "reset")
+            self.ev(f"ROM boot: installed new app image, {HDR_SIZE + length} bytes", "reset")
+
+    def rom_patch(self):
+        """The ROM's start of the patch (0x4B60 with id 0x2792): RAM part in place, then its entry, which fills the hook pointers.
+        shortcut: the RAM part is as the ring's looked while running, so its variables do not have their start values."""
+        self.uc.mem_write(0x803000, PATCH_FLASH.read_bytes()[:0xA000])
+        ram = PATCH_RAM.read_bytes()
+        self.preset(0x203800, ram[0x3800:0x3800 + 0x3510] + bytes(0x6F0))
+        self.preset(0x202CE8, ram[0x2CE8:0x2CF8])       # chip data the ROM reads at boot, not found in flash: with zeros the entry resets the chip
+        self.quiet_call(0x203801)
+
+    def rom_refuses(self, a, image_id):
+        """Why the ROM would not copy or start the image at a, or None: its own code (0x4BD4: header, and the integrity
+        check when ctrl_flag bit 9 asks for it) or, without the dump, the stand-ins; then the size in the image table."""
+        code = 0x200000 + image_id - 0x2730
+        self.uc.mem_write(code, b"\0")
+        if self.rom: ok = self.quiet_call(0x4BD4, a, image_id)
+        else:
+            self.uc.reg_write(UC_ARM_REG_R0, a); self.uc.reg_write(UC_ARM_REG_R1, image_id)
+            ok = self.rom_check_header_valid()
+            if ok and self.uc.mem_read(a + 3, 1)[0] & 2 and not self.rom_check_image_chksum(): ok = self.uc.mem_write(code, b"\x16")
+        if not ok: return REFUSED[self.uc.mem_read(code, 1)[0]]
+        if image_id != 0x2790 and self.r32(a + 8) + HDR_SIZE > self.r32(APP_ENTRY + 8 * (image_id - 0x2793) + 4): return REFUSED[0x19]
 
     def preset(self, addr, data):
         """Value the real ROM would have left in its own RAM before starting the app."""
@@ -451,19 +535,35 @@ class Emu:
         self.app_ram.update(range(addr, addr + len(data)))
 
     def boot(self):
-        """Queue the ROM's boot order for an app image: SystemInit, then the two hooks SystemInit registered."""
+        """The ROM's way from a reset to the app: install a staged update, check the image table and the app (0x4B60), then
+        call the app's entry, the header's exe_base (SystemInit), and later the hooks it registered."""
         ptr = lambda name: self.r32(self.sym(name))
+        self.rom_boot_copy()
+        self.uc.ctl_flush_tb()      # unicorn's translations of the old app, and of code a stand-in memcpy put in RAM before
+        self.app_base = self.r32(APP_ENTRY)
+        why = self.rom_refuses(IMG_TABLE, 0x2790) or self.rom_refuses(self.app_base, 0x2793)
+        if why: raise NotStarted(f"the ROM does not start the app at {self.app_base:#x}: {why}")
+        entry = self.r32(self.app_base + 0x1C) | 1
         if self.real:       # one CPU on the ROM's stack (MSP), thread mode; app_main starts the scheduler and never returns
-            self.bt_task()
-            self.boot_chain = [lambda: self.app_base + 0x400 | 1, lambda: ptr("app_pre_main"), lambda: ptr("app_main")]
-            if self.upper:  # ROM 0x55F6: upperstack_entry (set by SystemInit from the image table) before app_main
-                self.boot_chain.insert(2, lambda: ptr("upperstack_entry"))
-                self.hci = {"cb": 0, "conn": None, "bufs": {}}
+            if PATCH_RAM.exists() and PATCH_FLASH.exists(): self.rom_patch()
+            def kernel():       # ROM 0x4110: the heap starts here, on the RAM layout the image's SystemInit just set
+                self.call(self.sym("os_init"))
+                self.uc.mem_write(0x200000, self.rom[0x42D84:0x42D84 + 0xE8])      # 0x8D74: the vector table again; the image checks left their codes in it
+                return ptr("app_pre_main")
+            def services():     # ROM 0x550C
+                self.call(self.sym("os_timer_init"))
+                if self.ftl_rom: self.ftl_start()
+                self.bt_task()
+                for heap, size in enumerate(LOWER_HEAP):    # block header (8) included
+                    assert self.call(self.sym("pvPortMalloc"), heap, size + UPPER_HEAP[heap] * (not self.upper) - 8)
+                return ptr("upperstack_entry" if self.upper else "app_main")      # ROM 0x55F6: set by SystemInit from the image table
+            self.boot_chain = [lambda: entry, kernel, services] + [lambda: ptr("app_main")] * self.upper
+            if self.upper: self.hci = {"cb": 0, "conn": None, "bufs": {}}
             self.uc.reg_write(UC_ARM_REG_SP, 0x203800)
             self.uc.reg_write(UC_ARM_REG_LR, BOOT_NEXT | 1)
             self.uc.reg_write(UC_ARM_REG_PC, BOOT_NEXT)
             return
-        self.spawn("boot", self.app_base + 0x400 | 1, on_exit=lambda: self.spawn(
+        self.spawn("boot", entry, on_exit=lambda: self.spawn(
             "boot", ptr("app_pre_main"), on_exit=lambda: self.spawn("boot", ptr("app_main"))))
 
     def command(self, ms, payload, v2=False):
@@ -613,9 +713,17 @@ class Emu:
             v = model(name, addr - base, w, value & 0xFFFFFFFF)
             if not w and v is not None: uc.mem_write(addr, v.to_bytes(4, "little")[:size])
             if not w or v is not None: return           # status polls and data bytes are shown as transfers
+        elif not any(lo <= addr < hi for lo, hi in IO_MEMORY):
+            raise NotModelled(f"{'write to' if w else 'read of'} register {addr:#x} ({name}+{addr - base:#x}): no model of this block "
+                              f"(ringemu.IO_MEMORY), pc={self.r(UC_ARM_REG_PC):#x} lr={self.r(UC_ARM_REG_LR):#x}")
         if not self.quiet_mem:
             val = value & 0xFFFFFFFF if w else int.from_bytes(uc.mem_read(addr, size), "little")
             self.ev(f"{'W' if w else 'R'} {name}+{addr - base:#05x} {'=' if w else '->'} {val:#x}  pc={self.r(UC_ARM_REG_PC):#x}", "mmio", periph=name)
+
+    def on_past_ram(self, uc, access, addr, *_):
+        if HEAP <= addr < self.heap or SCRATCH <= addr < HEAP_END: return      # handed out by the emulator itself
+        raise NotModelled(f"{'write to' if access == UC_MEM_WRITE else 'read of'} {addr:#x}: no RAM there on the chip "
+                          f"(it ends at {RAM_END:#x} and {BUF_RAM + 0x4000:#x}), pc={self.r(UC_ARM_REG_PC):#x} lr={self.r(UC_ARM_REG_LR):#x}")
 
     def rtc_arm(self):
         """RTC comparator 0 (CR0 bit 0 = run, bit 16 = its interrupt; status bit 8; RTC_IRQn 13 = vector slot 29): the
@@ -932,7 +1040,7 @@ class Emu:
         self.exc_pend, self.exc_active, self.nv_en, self.exc_live = set(), [], 0, False
         self.st_next, self.st_flag = None, False        # SysTick: cycle of its next wrap while it runs; COUNTFLAG
         self.bt_out, self.bt_exit = collections.deque(), collections.deque()
-        self.sysreset, self.stop_cyc, self.idle_tcb, self.idle_until = False, 0, None, None
+        self.sysreset, self.stop_cyc, self.idle_tcb, self.idle_passes = False, 0, None, 0
         for reg, v in ((UC_ARM_REG_XPSR, 1 << 24), (UC_ARM_REG_CONTROL, 0), (UC_ARM_REG_PRIMASK, 0), (UC_ARM_REG_MSP, 0x203800)):
             self.uc.reg_write(reg, v)
 
@@ -991,6 +1099,11 @@ class Emu:
         self.cyc += size >> 1   # shortcut: one cycle per 16-bit instruction (the M0+ takes 2 for loads and taken branches); calibrate if timing gets close
         if not self.in_call and (self.cyc >= self.stop_cyc or self.exc_live and self.exc_ready() is not None): uc.emu_stop()
 
+    def on_idle_pass(self, uc, *_):
+        """The second time here since the CPU went idle, the idle task has made one whole pass: it has nothing left to do."""
+        self.idle_passes += 1
+        if self.idle_passes > 1: uc.emu_stop()
+
     def on_intr(self, uc, intno, _):
         if intno == 2: self.pend(11)                       # svc: SVCall, taken before the next instruction
         elif intno != 8: self.ev(f"CPU exception {intno} at pc={self.r(UC_ARM_REG_PC):#x}")    # 8: EXC_RETURN in handler mode
@@ -1034,7 +1147,7 @@ class Emu:
                 self.reset()
                 continue
             if self.st_next is not None and self.cyc >= self.st_next:
-                period = (self.r32(SCS + 0x14) + 1) * (1 if self.r32(SCS + 0x10) & 4 else CPU_HZ // self.r32(0x2003C8))     # SysTick wrapped (once or more: one pend)
+                period = self.st_period()                   # SysTick wrapped (once or more: one pend)
                 self.st_next += ((self.cyc - self.st_next) // period + 1) * period
                 self.st_flag = True
                 if self.r32(SCS + 0x10) & 2: self.pend(15)
@@ -1043,7 +1156,8 @@ class Emu:
                     if h["interval"]: h["at"] = self.now + h["interval"]
                     else: del self.hw[name]
                     h["fire"]()
-            if self.uc.mem_read(0x20037A, 1)[0] & 0x10 and self.now >= self.wdg_kick + WDG_TIMEOUT_MS:     # watchdog on and starved
+            wdg_at = self.wdg_kick + WDG_TIMEOUT_MS if self.uc.mem_read(0x20037A, 1)[0] & 0x10 else FOREVER     # off: no deadline
+            if self.now >= wdg_at:
                 self.ev(f"WATCHDOG: no kick since {self.wdg_kick} ms, pc={self.r(UC_ARM_REG_PC):#x}" + (f" ({self.hung})" if self.hung else ""), "reset")
                 self.latch(self.r(UC_ARM_REG_PC), self.r(UC_ARM_REG_LR))
                 self.reset(mode=3)
@@ -1057,14 +1171,15 @@ class Emu:
                 if self.bt_out and self.r32(BT_STUB + 0x40) and not self.exc_active and not self.r(UC_ARM_REG_PRIMASK):
                     self.bt_deliver()
                     continue
-            nxt = min([self.st_next or FOREVER * CPU_HZ, (limit_ms + 1) * CPU_HZ // 1000, (self.wdg_kick + WDG_TIMEOUT_MS) * CPU_HZ // 1000]
-                      + [-(-h["at"] * CPU_HZ // 1000) for h in self.hw.values()])
-            idle = self.is_idle()                           # the idle task first gets 4000 cycles (cleanup, hook, kick)
-            self.idle_until = (self.idle_until or self.cyc + 4000) if idle else None
-            if self.hung or idle and self.cyc >= self.idle_until:      # nothing runs until the next event: skip there
-                self.cyc, self.idle_until = max(self.cyc, nxt), None
+            nxt = min([(limit_ms + 1) * CPU_HZ // 1000, wdg_at * CPU_HZ // 1000] + [-(-h["at"] * CPU_HZ // 1000) for h in self.hw.values()])
+            if not self.is_idle(): self.idle_passes = 0
+            idle = self.idle_passes > 1
+            if idle and self.tickless and self.st_next is not None: self.skip_ticks(nxt)
+            nxt = min(nxt, self.st_next or nxt)
+            if self.hung or idle:       # nothing runs until the next event: skip there
+                self.cyc, self.idle_passes = max(self.cyc, nxt), 0
                 continue
-            self.stop_cyc = min(nxt, self.idle_until) if idle else nxt
+            self.stop_cyc = nxt
             self.romcall = False
             try:
                 self.uc.emu_start(self.r(UC_ARM_REG_PC) | 1, UNTIL)
@@ -1076,6 +1191,20 @@ class Emu:
             pc = self.r(UC_ARM_REG_PC)
             if pc >= EXC_PAGE: self.exc_return(pc | 1)
             elif self.romcall: self.dispatch(pc)
+
+    tickless = True     # False: every tick runs, for comparing
+    def skip_ticks(self, until):
+        """Idle: count the ticks before cycle `until` that wake no task, instead of running each (they do nothing else)."""
+        period = self.st_period()
+        n = min(self.r32(NEXT_UNBLOCK) - self.r32(TICK_COUNT) - 1, -((self.st_next - until) // period))
+        if n <= 0 or not self.r32(SCS + 0x10) & 2: return
+        self.w32(TICK_COUNT, self.r32(TICK_COUNT) + n)
+        self.st_next += n * period
+        self.stats["exception 15"] += n
+
+    def st_period(self):
+        """SysTick's period in cycles.  CLKSOURCE clear: the reference clock the ROM set LOAD from (32 kHz)."""
+        return (self.r32(SCS + 0x14) + 1) * (1 if self.r32(SCS + 0x10) & 4 else CPU_HZ // self.r32(0x2003C8))
 
     def is_idle(self):
         """The idle task holds the CPU in thread mode and nothing is pending."""
@@ -1139,6 +1268,8 @@ class Emu:
         fn = getattr(self, "rom_" + name, None)
         if name not in QUIET:
             self.ev(f"{name}({', '.join(f'{self.arg(i):#x}' for i in range(4))})" + ("" if fn else "  [no stand-in, returns 0]"), "rom", name=name)
+        if not fn and name not in RETURNS_0:
+            raise NotModelled(f"ROM function {name} ({pc:#x}) called from {lr & ~1:#x}: no model, it would return 0 (ringemu.RETURNS_0)")
         ret = fn() if fn else 0
         if ret is BLOCK:
             if self.cur: self.cur.ctx = {reg: self.r(reg) for reg in REGS} | {UC_ARM_REG_PC: lr & ~1}
@@ -1415,7 +1546,14 @@ class Emu:
     def rom_get_temp_ota_bank_addr_by_img_id(self): return self.ota_tmp
     def rom_get_temp_ota_bank_size_by_img_id(self): return self.ota_tmp_size
     def rom_is_ota_support_bank_switch(self): return 0
-    def rom_check_header_valid(self): return int(struct.unpack("<H", self.uc.mem_read(self.arg(0) + 4, 2))[0] == self.arg(1))
+    def rom_check_header_valid(self):
+        """Without the ROM dump: 0x8A82 written out, with the code it leaves for the reason."""
+        a, image_id = self.arg(0), self.arg(1)
+        h = bytes(self.uc.mem_read(a, 0x34))
+        why = 0x11 if h[0] != 0x0C else 0x13 if h[2] & 0x80 else 0x14 if struct.unpack_from("<H", h, 4)[0] != image_id else \
+            0x12 if image_id == 0x2790 and h[0x30:] != bytes.fromhex("a5125a5a") else 0x15 if image_id != 0x2790 and h[0xC:0x1C] != ROM_UUID else 0
+        if why: self.uc.mem_write(0x200000 + image_id - 0x2730, bytes([why]))
+        return int(not why)
 
     def rom_check_image_chksum(self):
         # Only without the ROM dump: with it the ROM's own code runs (ROM_REAL).  This is that code's SHA-256 branch

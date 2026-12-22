@@ -76,6 +76,55 @@ def test_real_kernel_watchdog_ends_a_long_interrupts_off_window(erase_ms, restar
     assert bool(fired) == restarts and e.resets == 1 + restarts
 
 
+@needs_rom
+def test_skipped_ticks_change_nothing():
+    # 120 s with a measurement in it: stepping xTickCount over ticks that wake no task gives the same packets, tick
+    # count and app RAM as running every tick.
+    def run(tickless):
+        e = ringemu.Emu(quiet_mem=True, image=R09, kernel="real")
+        e.tickless = tickless
+        e.command(3000, bytes.fromhex("01261220132930"))
+        e.command(5000, bytes.fromhex("6901"))
+        e.boot()
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.run(120000)
+        return e.notified, e.r32(ringemu.TICK_COUNT), e.stats["exception 15"], bytes(e.uc.mem_read(ringemu.APP_GLOBALS, ringemu.RAM_END - ringemu.APP_GLOBALS))
+    every, skipped = run(False), run(True)
+    assert len(every[0]) >= 10 and every[1] > 11900 and every == skipped
+
+
+def test_what_has_no_model_stops_the_run():
+    # A ROM function that would only return 0, a register block nobody models, RAM past the chip's end: each names itself
+    # and its caller.  Thumb by hand: ldr r1,[pc,#4]; ldr r0,[r1]; bx lr; nop; .word.
+    e = ringemu.Emu(quiet_mem=True)
+    e.boot()
+    code, aes, gate = ringemu.SCRATCH, e.sym("hw_aes_init"), e.sym("WDG_Disable")
+    def access(address):
+        e.uc.mem_write(code, struct.pack("<4HI", 0x4901, 0x6808, 0x4770, 0xBF00, address))
+        with contextlib.redirect_stdout(io.StringIO()):
+            return e.call(code)
+    assert access(ringemu.RAM_END - 4) == access(0x40000200) == 0       # the last word of RAM; an allowed block
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.call(gate)                                                    # an allowed function
+        with pytest.raises(ringemu.NotModelled, match=f"hw_aes_init \\({aes:#x}\\) called from {ringemu.CALL_RET:#x}"): e.call(aes)
+    for address, what in ((0x40000154, "RTC"), (0x40014000, "HW_AES"), (ringemu.RAM_END, "no RAM"), (0x230000, "no RAM"), (0x284000, "no RAM")):
+        if address == 0x230000 and not e.rom: continue                  # the app's own heap in that mode
+        with pytest.raises(ringemu.NotModelled, match=f"{address:#x}.*{what}.*pc={code + 2:#x}"): access(address)
+
+
+@needs_rom
+def test_idle_is_skipped_with_the_watchdog_off():
+    # A firmware that leaves the watchdog off (0x20037A bit 4) and never kicks it: no reset, and past 4 s the idle time
+    # is still skipped (it ran the idle loop pass by pass: some 130,000 a second).
+    e = ringemu.Emu(quiet_mem=True, kernel="real")
+    e.rom_WDG_Restart = lambda: None
+    e.hw["off"] = {"at": 100, "interval": 100, "fire": lambda: e.uc.mem_write(0x20037A, bytes([e.uc.mem_read(0x20037A, 1)[0] & ~0x10])), "keep": True}
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(6000)
+    assert e.resets == 1 and 0 < e.stats["flash_get_flash_exist"] < 5000
+
+
 def test_real_time_heart_rate_tracks_fake_pulse():
     ringemu.PULSE_BPM = 60
     e = ringemu.Emu(quiet_mem=True)
@@ -1078,9 +1127,19 @@ def test_fault_hook_leaves_the_selected_word_in_the_latch(tmp_path, case):
 BUSY = 0x23D000                 # spare emulator RAM (cleared at a reset): test code, its flag at BUSY + 0x800
 
 
+def add_busy_task(e):
+    """After Emu.boot(): the test's priority-3 task at BUSY, created just before app_main (the kernel's heap starts after boot())."""
+    services = e.boot_chain.pop()
+    def chain():
+        entry = services()
+        assert e.call(e.sym("xTaskCreate"), BUSY | 1, BUSY + 0x7E0, 128, 0, 3, BUSY + 0x7F0) == 1
+        return entry
+    e.boot_chain.append(chain)
+
+
 @needs_rom
 @pytest.mark.parametrize("where, sel", [("task", 0), ("task", 1), ("irq", 0), ("irq", 8), ("irq", 9)])
-def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, where, sel):
+def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, monkeypatch, where, sel):
     # Real kernel: a priority-3 task (thread mode, PSP) or an interrupt handler (IRQ 5, handler mode: the frame on MSP)
     # loads from an unmapped address.  The hook spins in handler mode; nothing kicks; the watchdog resets the chip and
     # latches pc = the spin, lr = the selected word: the faulting pc, the task's lr (the busy loop's bl return), the MSP
@@ -1089,6 +1148,7 @@ def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, where, sel):
     img = tmp_path / "patched.bin"
     img.write_bytes(patch_fw.patch(ringemu.IMAGE.read_bytes()))
     e = ringemu.Emu(quiet_mem=True, trace=True, image=img, kernel="real")
+    monkeypatch.setattr(ringemu, "UPPER_HEAP", (ringemu.UPPER_HEAP[0] - 1024, ringemu.UPPER_HEAP[1]))   # room for the test's task
     code = patch_fw.asm(f"""
     loop:
         ldr   r0, =0x{BUSY + 0x800:x}
@@ -1110,7 +1170,7 @@ def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, where, sel):
         e.uc.mem_write(BUSY, code)
         e.uc.mem_write(BUSY + 0x100, handler)
         e.uc.mem_write(BUSY + 0x7E0, b"busy\0")
-        assert e.call(e.sym("xTaskCreate"), BUSY | 1, BUSY + 0x7E0, 128, 0, 3, BUSY + 0x7F0) == 1
+        add_busy_task(e)
     def fire():
         if where == "task": return e.w32(BUSY + 0x800, 1)
         e.w32(0x200000 + 4 * (16 + 5), BUSY + 0x100 | 1)
@@ -1160,13 +1220,14 @@ def test_patched_normal_run_kicks_as_stock(tmp_path):
 
 @needs_rom
 @pytest.mark.parametrize("patched", [True, False])
-def test_starved_app_task_restarts_patched_as_stock(tmp_path, patched):
+def test_starved_app_task_restarts_patched_as_stock(tmp_path, monkeypatch, patched):
     # The app task held off the CPU for 10 s by a priority-3 busy task (real kernel): no kick for 4 s, the watchdog
     # restarts the ring at about 24 s, stock and ca0006 alike (ca0005's stand-in kicks carried it through; removed).
     import patch_fw
     img = tmp_path / "patched.bin"
     img.write_bytes(patch_fw.patch(ringemu.IMAGE.read_bytes()) if patched else ringemu.IMAGE.read_bytes())
     e = ringemu.Emu(quiet_mem=True, trace=True, image=img, kernel="real")
+    monkeypatch.setattr(ringemu, "UPPER_HEAP", (ringemu.UPPER_HEAP[0] - 1024, ringemu.UPPER_HEAP[1]))   # room for the test's task
     code = patch_fw.asm(f"""
     loop:
         ldr   r0, =0x{BUSY + 0x800:x}
@@ -1183,7 +1244,7 @@ def test_starved_app_task_restarts_patched_as_stock(tmp_path, patched):
         boot()
         e.uc.mem_write(BUSY, code)
         e.uc.mem_write(BUSY + 0x7E0, b"busy\0")
-        assert e.call(e.sym("xTaskCreate"), BUSY | 1, BUSY + 0x7E0, 128, 0, 3, BUSY + 0x7F0) == 1
+        add_busy_task(e)
     e.boot = busy_boot
     e.hw["busy"] = {"at": 20000, "interval": None, "fire": lambda: e.w32(BUSY + 0x800, 1)}
     e.hw["free"] = {"at": 30000, "interval": None, "fire": lambda: e.w32(BUSY + 0x800, 0)}
@@ -1310,8 +1371,8 @@ def test_lower_stack_masked_hold_at_a_connection_event(tmp_path, hold_ms, resets
 @needs_flash
 def test_rom_patch_ram_part_is_encrypted_in_flash():
     # The ROM loads the patch's RAM part through its AES engine (ROM 0x5082; key select 1: a key derived from the efuse
-    # page at flash 0x800095 / 0x8000A7, which reads as erased once the ring runs).  The dump holds the ciphertext, so
-    # the hooks that point into it (heap, timers, queues, reset) cannot run here.
+    # page at flash 0x800095 / 0x8000A7, which reads as erased once the ring runs).  The dump holds the ciphertext:
+    # what runs here (Emu.rom_patch) is the decrypted copy in the RAM of a running ring.
     import math
     f = ringemu.FLASH_FILE.read_bytes()
     _, _, flags, image_id, _, _ = struct.unpack_from("<BBHHHI", f, 0x3000)
@@ -1323,13 +1384,31 @@ def test_rom_patch_ram_part_is_encrypted_in_flash():
 
 
 @needs_flash
-@pytest.mark.skipif(not ringemu.PATCH_RAM.exists(), reason="needs firmware/patch_ram.bin, read off a running ring: "
-                    "python ringprobe.py dump 0x203800 0x3c00 firmware/patch_ram.bin")
-def test_rom_patch_hooks_are_installed():
-    # With the decrypted RAM part the ROM's patch entry (0x203801) runs as the ROM runs it and fills the hook pointers.
-    e = ringemu.Emu(quiet_mem=True, kernel="real", stack="real")
-    hooks = {0x20173C: 0x205C35, 0x201644: 0x205C01, 0x201574: 0x20503D, 0x2015FC: 0x205BD9}    # pvPortMalloc, os_timer_create, WDG_SystemReset, queue create
-    assert {p: e.r32(p) for p in hooks} == hooks
+@pytest.mark.skipif(not (ringemu.PATCH_RAM.exists() and ringemu.PATCH_FLASH.exists()), reason="needs the R09's dumps in firmware/dump_r09_20261221")
+@pytest.mark.parametrize("name", ["RY02", "RT09"])
+def test_rom_patch_hooks_and_free_heap_are_the_rings(name):
+    # The patch's entry (0x203801) runs before the app, as on a ring, and stock then runs through its hooks.  Compared with
+    # the RAM of the ring: every hook pointer into the patch (the one at 0x201AC8 is set later, by the lower stack), and the
+    # heap, to the byte for the R09 on its own flash; the RY02's ring had 528 bytes of the data heap free (FW16b).
+    flash = ringemu.HERE / "firmware" / "flash_r09.bin" if name == "RT09" else None
+    if flash and not flash.exists(): pytest.skip("needs firmware/flash_r09.bin")
+    e = ringemu.Emu(quiet_mem=True, image=R09 if flash else ringemu.IMAGE, kernel="real", stack="real", flash=flash)
+    e.command(3000, b"\x03")
+    e.command(4000, bytes([0x69, 0x01]))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(12000)
+    words = lambda ram: dict(zip(range(0x2000E8, 0x203154, 4), struct.unpack("<3099I", ram[0xE8:0x3154])))
+    hooks = lambda ram: {a: v for a, v in words(ram).items() if v & 1 and (0x203800 <= v < 0x207400 or 0x803000 <= v & ~0x1000000 < 0x80D000)}
+    ring = hooks(ringemu.PATCH_RAM.read_bytes())
+    assert ring.pop(0x201AC8) == 0x203AC5
+    assert len(ring) == 104 and hooks(bytes(e.uc.mem_read(0x200000, 0x3800))) == ring
+    data, buf, data_low, buf_low, *total = struct.unpack("<6I", e.uc.mem_read(ringemu.HEAP_WORDS, 24))
+    assert total == [29688, 14440] and buf == buf_low == 3680
+    if name == "RT09": assert (data, data_low) == (264, 104)
+    else: assert 528 <= data < 528 + 100
+    assert e.resets == (name == "RY02")         # the RY02's first start writes its config block and resets
+    assert any(n[0] == 3 for n in e.notified) and any(n[:2] == b"\x69\x01" for n in e.notified)
 
 
 def test_ringprobe_plan_steps_parse():
@@ -1605,6 +1684,72 @@ def r09_changed(ctrl_flag):
     struct.pack_into("<H", img, ringemu.OTA_HDR + 2, ctrl_flag)
     struct.pack_into("<I", img, 0x0C, sum(img[ringemu.OTA_HDR:]) & 0xFFFFFFFF)
     return bytes(img), 0x826000 + at - ringemu.OTA_HDR
+
+
+BAD_HEADERS = pytest.mark.parametrize("off, value, why", [
+    (0x00, b"\x0b", "ic_type"), (0x0C, b"\x00", "UUID"), (0x02, b"\x81", "not ready"), (0x04, b"\x94", "image id"),
+    (0x08, struct.pack("<I", 0x24000 - 0x400 + 4), "larger"), (0x03, b"\x0b", "integrity")])
+
+
+@BAD_HEADERS
+def test_an_app_the_rom_refuses_does_not_start(off, value, why):
+    # One header field of the app in its slot changed: the ROM's own check (0x4BD4) or its Python copy refuses it.  The
+    # integrity check runs only when ctrl_flag bit 9 asks for it (0x0B01), and then fails on a changed byte.
+    e = ringemu.Emu(quiet_mem=True, image=R09)
+    e.uc.mem_write(0x826000 + off, value)
+    if why == "integrity": e.uc.mem_write(0x840000, bytes([e.uc.mem_read(0x840000, 1)[0] ^ 1]))
+    with pytest.raises(ringemu.NotStarted, match=why): e.boot()
+
+
+@BAD_HEADERS
+def test_a_staged_image_the_rom_refuses_is_not_copied(off, value, why):
+    # The same in the temp area at a reset, marked ready: the app in place stays and starts.  Unchanged it is copied, and
+    # its flags end as on the ring.
+    e = ringemu.Emu(quiet_mem=True, image=R09)
+    app, new, tmp = bytes(e.uc.mem_read(0x826000, 0x24000)), bytearray(R09_OLD.read_bytes()[ringemu.OTA_HDR:]), ringemu.OTA_TMP_RT09
+    new[2:4] = b"\x01\x09"
+    e.uc.mem_write(tmp, bytes(new))
+    e.uc.mem_write(tmp + off, value)
+    if why == "integrity": e.uc.mem_write(tmp + 0x10000, bytes([new[0x10000] ^ 1]))
+    e.boot()
+    assert e.uc.mem_read(0x826000, 0x24000) == app
+    e.uc.mem_write(tmp, bytes(new))
+    e.boot()
+    assert e.uc.mem_read(0x826000, len(new)) == new and e.uc.mem_read(tmp + 2, 2) == b"\x01\x08"
+
+
+def test_a_damaged_image_table_starts_nothing():
+    e = ringemu.Emu(quiet_mem=True, image=R09)
+    e.uc.mem_write(ringemu.IMG_TABLE, b"\xff" * 0x400)
+    with pytest.raises(ringemu.NotStarted): e.boot()
+
+
+@pytest.mark.parametrize("kernel", ["model", pytest.param("real", marks=needs_rom)])
+def test_the_app_is_entered_at_the_headers_exe_base(kernel):
+    # exe_base moved from header + 0x400 to the free end of the slot, a jump to the old entry there: the image runs as before.
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel=kernel)
+    at, seen = 0x849F00, []
+    e.uc.mem_write(at, struct.pack("<2HI", 0x4B00, 0x4718, 0x826401))      # ldr r3, [pc]; bx r3
+    e.w32(0x82601C, at)
+    e.uc.hook_add(ringemu.UC_HOOK_CODE, lambda uc, a, *_: seen.append(a), begin=at, end=at)
+    e.command(3000, bytes([3]))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(4000)
+    assert seen == [at] and e.resets == 0 and [n[0] for n in e.notified] == [3]
+
+
+@needs_rom
+@pytest.mark.parametrize("kernel", ["model", "real"])
+def test_the_images_own_ram_layout_sets_the_heap(kernel):
+    # The app size SystemInit passes to update_ram_layout (0x8266A2) made 0x7400: the data heap starts there and is 1 KB smaller.
+    e = ringemu.Emu(quiet_mem=True, image=R09, kernel=kernel)
+    e.uc.hook_add(ringemu.UC_HOOK_CODE, lambda *_: (e.uc.reg_write(ringemu.UC_ARM_REG_R0, 0x7400), e.uc.reg_write(ringemu.UC_ARM_REG_R1, 0x7000)),
+                  begin=e.sym("update_ram_layout"), end=e.sym("update_ram_layout"))
+    e.boot()
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.run(1000)
+    assert e.sched_started and e.r32(ringemu.HEAP_WORDS + 16) == 29688 - 0x400
 
 
 def test_r09_bluetooth_update_installs_the_stock_image():

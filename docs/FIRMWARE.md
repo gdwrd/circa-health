@@ -810,8 +810,8 @@ a key that, for key select 1, is derived (`0x504C` → `0x4FDA`: AES with a key 
 as `0xFF`, but the ROM checks that page (`0x3F54`/`0x3F2E`) and would not boot from it erased, so the page is hidden
 after boot (flash protection or an OTP window). The dump cannot be decrypted; the patch's entry and every hook target
 in RAM are unreadable here. They are readable on the ring: `A1 10` covers RAM `0x200000..0x216000`, so
-`ringprobe.py dump 0x203800 0x3c00 firmware/patch_ram.bin` (about 3 min) gives the decrypted copy; the emulator loads
-and runs it when the file exists (`test_rom_patch_hooks_are_installed`).
+a RAM dump gives the decrypted copy; the emulator runs it from the R09's (`firmware/dump_r09_20261221/00200000.bin`,
+`test_rom_patch_hooks_and_free_heap_are_the_rings`).
 
 Hooks the plain installers set (`0x8037C0`, `0x80384A`, `0x803914`, `0x803A62`; called from the encrypted entry, which
 may install more). "ROM user" = the instruction that loads the pointer; ROM convention: call the hook if set, and if it

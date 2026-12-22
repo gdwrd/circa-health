@@ -37,7 +37,7 @@ python ringprobe.py crash                      # ring near the PC, phone Bluetoo
 ```
 
 The Colmi R09's stock image (`RT09_3.10.22_260420`, same chip; research in `R09.md`) runs with `--image` alone: the load
-address comes from the image header (`0x826000`; RY02 `0x824000`) and the fake battery reading follows the wrapper's
+address is the app's slot in the image table (`0x826000`; RY02 `0x824000`) and the fake battery reading follows the wrapper's
 hardware string (`03` answers 41 %). `--cmd MS:v2:HEX` writes raw bytes to the second service (`de5bf72a`, "big data");
 the answers are logged as `BLE V2 notify` and kept in `Emu.notified_v2`. `cmdmap.py r09` maps its commands and flash;
 `sweep.py` and `rombootprobe.py` are still RY02 only. Both kernels answer the phone and measure a real-time heart rate
@@ -55,8 +55,8 @@ fake phone stops at the first packet the ring refuses.
 ### What an update has to pass
 
 R09 image: read in its handler (`0x82E19A`..`0x82E3FE`) and seen in the emulator. ROM: read in the dump (the RY02
-ring's; same mask ROM by UUID). The ROM patch can hook every ROM step below (RAM pointers `0x201818`, `0x201820`,
-`0x201824`); it is not run, and the R09's is unknown.
+ring's; same mask ROM by UUID). The ROM starts the patch after its copy step, so the patch can
+hook the check at type 5 (RAM pointers `0x201818`, `0x201820`, `0x201824`) but not the copy.
 
 | Step | Checked | By | If it fails |
 |---|---|---|---|
@@ -66,15 +66,15 @@ ring's; same mask ROM by UUID). The ROM patch can hook every ROM step below (RAM
 | End (type 4) | bytes written = file length - `0x50` | image | `bc 04` error 1 |
 | Type 5 | ROM `check_image_chksum` (`0x8A5C`) on the staged image: SHA-256 of header `0xC`..`0x174`, `0x194`..`0x2F0` and `0x3F0`..payload end against the digest at header `0x174` (CRC16 instead when header `crc16` is not 0) | ROM, **run from the dump** (a Python copy without it) | staged, never marked ready |
 | | pass: the image clears "not ready" (`0x0981` -> `0x0901`). No answer; reset after 1 s either way | image | |
-| Reset, temp bank | "not ready" clear, "not obsolete" (`0x100`) set, `ic_type 0x0C`, the ROM's UUID at header `0xC`, `image_id` in the image table at `0x802000`, size within that table's entry; integrity check **only if `ctrl_flag` bit 9 is set** (Colmi images: clear) | ROM `0x4C10`, `0x3F162`: read, **modelled** (`rom_boot_copy`: the two flags and `image_id 0x2793` only) | not copied; old firmware stays |
-| Reset, start | header of the app in place: `ic_type`, "not ready" clear, `image_id`, UUID; no integrity check | ROM `0x4B60`: read, not run | app not started |
+| Reset, temp bank | "not ready" clear, "not obsolete" (`0x100`) set, `ic_type 0x0C`, the ROM's UUID at header `0xC`, `image_id` in the image table at `0x802000`, size within that table's entry; integrity check **only if `ctrl_flag` bit 9 is set** (Colmi images: clear) | ROM `0x4BD4`, **run from the dump** (a Python copy without it); the two flags, the size and the copy are Python (`rom_boot_copy`; app image `0x2793` only, another valid id stops the run) | not copied; old firmware stays |
+| Reset, start | header of the app in place: `ic_type`, "not ready" clear, `image_id`, UUID, size; integrity check only with bit 9; first the image table itself, the same way | the same code (`Emu.boot`) | app not started: `ringemu.NotStarted` |
 
 Never checked by the ring: the wrapper's version text, its two lengths and its sum32, and the file CRC16 and sum the
 phone sends in the start packet (junk in each installed). `ctrl_flag` is outside the hash. So a changed image with
 `0x0981` is staged, fails the check and is dropped at the reset; with `0x0901` it is copied and started with no
 integrity check at all (the RY02 ring did exactly this with our builds up to `ca0008`; from `ca0009` the digest is
-recomputed and the flag stays `0x0981`, as in the R09 builds). Unknown for the R09: the ROM's temp bank answer, the image
-table (how large an app it accepts), its ROM patch.
+recomputed and the flag stays `0x0981`, as in the R09 builds). The app is
+entered at its header's `exe_base`, and the heap follows the RAM layout its start code sets.
 
 Its optical chip (Vcare VC30Fx at I2C `0x33`, `R09-optical.md`) is modelled for heart rate and skin temperature. What it
 sees: `--bpm N` the pulse (`ringemu.PULSE_BPM`), `--skin C` the temperature at its NTC (`Emu.skin_c`, default 33.0),
@@ -113,7 +113,7 @@ re-initialises its history areas. `--save-flash FILE` / `Emu.save_flash(path)` w
 orderly restart or power-off (`08`, `08 01`, an update: `0x827582`; seen only with the clock set, without it just
 the battery block), so save after one. `RINGEMU_STACK=real` with an
 R09 dump takes the upper stack from the dump (found by its image id `0x279A`); the ring's own runs (seven services,
-the version texts, a whole update; R09-20), and the dump's ROM patch does not run. `Emu.mtu` (default 23) is the
+the version texts, a whole update; R09-20). `Emu.mtu` (default 23) is the
 phone's ATT MTU: set 247 to read a dump with several stored days over `BC 25`, as the phone that made it did. What
 the ring's dump showed against the guesses: `R09.md`, "The ring's flash"; the tests on it are the `on_the_ring` ones
 in `test_r09_full.py` (they need `firmware/dump_r09_20261221/` too). Under the real kernel a file written by `--save-flash` restarts once at boot: the image
@@ -133,8 +133,8 @@ a read, `ringprobe.py dump`), on the first ring that runs one: this table is the
 | Settings and clock blocks | empty storage: the image's defaults (`16 01` → `16 01 02 1e 05`; the ring answered `16 01 01 05 05`). With the dump (and the ROM): the ring's own | the whole-flash read; or RAM `0x208A7C`, 352 bytes; RAM `0x208BDC`, 100 bytes |
 | Battery | `Emu.battery_mv` is an input (default 3771 mV = the ring's 41 %); the image's conversion runs without ADC calibration (its flag `0x209CD4` is 0 here. The ring has one, flag 1: from the dump the image takes the calibrated path, the emulator's ADC value does not fit it, and `03` answers the percentage stored in flash whatever `Emu.battery_mv` says), no discharge curve, and the voltage does not rise on the charger. The charger chip's status is `Emu.charging` / `Emu.charged`; its I2C watchdog is not timed | RAM `0x209CD4`, 48 bytes (calibration flag first, voltage at `0x209CDE`, charging bit at `0x209CDC`, charger block `0x209CEC`), on and off the charger. The ADC and the charger chip's registers: cannot be read |
 | Flash outside the app | blank, but a made-up config block at `0x801400` (Bluetooth address, and the layout guess below); FTL blocks live in a Python dict, not in flash. With the dump: the ring's | whole flash `0x800000`..`0x880000` (512 KB, about 44,000 reads) |
-| Image table, bank sizes, the update's temp area, the FTL area | settled: the ring's config block names the values guessed by analogy with the RY02's (`LAYOUT_RT09`: FTL `0x84A000`..`0x84E000`, temp area `0x84E000` from the image, end `0x872000`); bank questions get the RY02's `FLASH_BANKS`. With the dump: the dump's config block over the ROM's defaults; the update's boot copy is still the Python model | flash `0x801000`, `0x1000` bytes (the config block) and `0x802000`, `0x400` bytes first; they name the rest |
-| ROM patch and upper stack versions | the RY02's dump (`firmware/flash_ring.bin`), used only with `RINGEMU_STACK=real`: not to be trusted for the R09 (its ROM patch is byte-equal, its upper stack is not). With the dump: the R09's own upper stack (runs); its ROM patch does not run (the RAM part is encrypted in flash) | flash `0x802000`..`0x826000` (144 KB), part of the whole-flash read; the patch's RAM part `0x203800` as for the RY02 |
+| Image table, bank sizes, the update's temp area, the FTL area | settled: the ring's config block names the values guessed by analogy with the RY02's (`LAYOUT_RT09`: FTL `0x84A000`..`0x84E000`, temp area `0x84E000` from the image, end `0x872000`); bank questions get the RY02's `FLASH_BANKS`. With the dump: the dump's config block over the ROM's defaults; the update's boot copy is Python, its checks are the ROM's | flash `0x801000`, `0x1000` bytes (the config block) and `0x802000`, `0x400` bytes first; they name the rest |
+| ROM patch and upper stack versions | the RY02's dump (`firmware/flash_ring.bin`), used only with `RINGEMU_STACK=real`: not to be trusted for the R09 (its ROM patch is byte-equal, its upper stack is not). With the dump: the R09's own upper stack (runs); the ROM patch runs under the real kernel (below) | flash `0x802000`..`0x826000` (144 KB), part of the whole-flash read; the patch's RAM part `0x203800` as for the RY02 |
 | ROM | the RY02's dump (`rom_rtl8762.bin`); settled: the R09's ROM read back equal over all `0x43F4C` bytes | ROM `0x0`, `0x43F4C` bytes; a hash of a few 4 KB pieces is enough to start |
 | History areas as a ring writes them | written by the image in the emulator; the stored sleep record at `0x876800` was never seen written. With the dump (and the ROM): the ring's own | flash `0x872000`..`0x880000` (56 KB) after a worn night, with the same reads over Bluetooth (`15`, `43`, `BC 27`); part of the whole-flash read |
 | Accelerometer part | LIS3DH registers at `0x19`; the image takes any WHO_AM_I but `0x44` as id `0x11` (`0x8320C2`), so the real part's name does not change the driver path | the id byte RAM `0x20BD8C`, 1 byte; the part itself is not named by the FCC photos |
@@ -189,13 +189,14 @@ MSP/PSP, PRIMASK, SVCall, PendSV, SysTick (from the 32 kHz reference, as the ROM
 enable / pending / 2-bit priorities, ICSR, AIRCR reset and VTOR. Exceptions are taken at translation-block boundaries
 (`cps`, `msr` and `isb` end a block, so a pend or unmask takes effect right after them). Time comes from executed
 instructions at 40 MHz (one cycle per 16-bit instruction: a shortcut, the M0+ needs a little more); the idle task gets
-4,000 cycles, then time skips to the next event. Also real or modelled at register level in this mode: the ROM's
+one whole pass of its loop, then time skips to the next event; ticks that wake no task are counted, not run (an idle
+hour takes about 3 s). The watchdog counts only while its flag (`0x20037A` bit 4) is on. Also real or modelled at register level in this mode: the ROM's
 `.data`/`.bss`/vector table and its `os_init`/`os_timer_init`, the Timer4/5 shared interrupt line and its ROM
 dispatcher, the watchdog (4 s without a kick resets with mode 3 and latches pc/lr; on this ring only the app's 2 s
 TIM5 message kicks it), and flash erase/program holding interrupts off (`FLASH_ERASE_MS` 45 by default; ticks that
 fall due in between pend once). Bluetooth (stack `model`): the stack is replaced by a stand-in task (`bt_model`,
 priority 6, as the ROM's `low_stack_task`) fed from a real queue by a pseudo interrupt; the phone's writes, notification enables and "sent" callbacks run
-in it, and the stack's messages go into the app's real queues. The ROM boot itself is not run (the app's
+in it, and the stack's messages go into the app's real queues. Of the ROM boot only the image checks and the patch are run (the app's
 `SystemInit`, `app_pre_main`, `app_main` start on the ROM's stack as the ROM would hand over).
 
 **Bluetooth stack**, chosen with `RINGEMU_STACK` (or `Emu(stack=...)`):
@@ -216,20 +217,25 @@ in it, and the stack's messages go into the app's real queues. The ROM boot itse
   discovers the services (Read By Group Type), turns notifications on (service start + 5) and writes commands
   (start + 2). Its HCI command answers are the ROM lower stack's own (`ROM_HCI`, recorded and checked with
   `rombootprobe.py`; LE buffers 251 bytes x 10). Assumptions: the lower stack holds a packet's buffer until it is sent;
-  the radio, LL timing, retransmissions and the ROM lower stack's own allocations (26 KB in its ROM default config, less
-  on the ring: 528 data-heap bytes free there, 8,776 here) are not modelled.
+  the radio, LL timing and retransmissions are not modelled.
+
+In both, the heap the closed code holds on a ring is taken before the app starts (`LOWER_HEAP`, with the stand-in stack
+also `UPPER_HEAP`), so free heap is near the ring's: 264 data-heap bytes on the R09 (the ring's RAM dump: 264), 616 on
+the RY02 (its ring: 528). The `model` kernel does not do this.
 
 Still modelled in both: flash and FTL contents (Python, no timing in `model`), AON registers, logging, DLPS (the
 power-manager hooks run; nothing sleeps), sensors.
 
-**The ROM patch image** (`0x803000`, v1.0.191) is not run. Its RAM part (13,584 bytes, loaded to `0x203800` by the
-ROM's AES engine, ROM `0x5082`) is encrypted in flash; the key comes from an efuse page that reads as erased on a
-running ring, so the dump cannot be decrypted. That part holds the patch's entry and the replacements of
-`pvPortMalloc`, `os_timer_create`, `os_msg_queue_create`, `WDG_SystemReset`, `SystemCall`, `flash_ioctl` and
-`flash_erase` (docs/FIRMWARE.md "ROM patch image"). To run them: read the decrypted copy off a running ring,
-`python ringprobe.py dump 0x203800 0x3c00 firmware/patch_ram.bin` (`A1 10`, about 3 min); with that file present and
-`stack=real` the emulator loads it and calls its entry as the ROM does (unverified until then;
-`test_rom_patch_hooks_are_installed` skips without it).
+**The ROM patch image** (`0x803000`, v1.0.191, the same on both rings) runs under the real kernel when
+`firmware/dump_r09_20261221/` is there (`Emu.rom_patch`); without it the ROM runs unpatched. Its RAM part (13,584 bytes at
+`0x203800`) is encrypted in flash (the ROM's AES engine, `0x5082`; the key's efuse page reads as erased on a running
+ring), so it is taken from the RAM dump: its variables start as they were on the running ring. Its entry sets the ring's
+104 hook pointers. The `model` kernel does not run it.
+
+**What has no model stops the run** (`ringemu.NotModelled`, with the address or symbol and the caller): a ROM function
+without a stand-in, a register block without a model, RAM past the chip's end. What the stock images use all the same is
+listed with its reason in `RETURNS_0` and `IO_MEMORY` in `ringemu.py`; add an entry there only when 0 or plain memory is
+right for it.
 
 The real ROM boot (`rombootprobe.py`): the reset handler runs through RAM init, `os_init`, the log UART (its text is
 captured: "Bee3 ROM version: Jun  4 2021 16:47:30"), the vector table, the timer pool, 32 kHz calibration, the Bluetooth

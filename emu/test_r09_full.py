@@ -1079,8 +1079,7 @@ def test_ring_flash_is_laid_out_as_the_emulator_guessed():
     # what ca0002..ca0004 add is blank on the ring: the rest of the app slot, the rest of the staging area, the motion log
     assert blank(d, 0x826000 + len(ca), 0x84A000) and blank(d, 0x84E000 + len(ca), 0x872000) and blank(d, AREA, AREA_END)
     assert all(len(ca) < IMAGE[v].stat().st_size - ringemu.OTA_HDR <= 0x24000 for v in full.VERSIONS)
-    flash = bytes(e.uc.mem_read(0x800000, 0x80000))                             # the emulator's ring: the dump, the file's flag
-    assert [i for i in range(0x80000) if flash[i] != d[i]] == [0x26002]
+    assert bytes(e.uc.mem_read(0x800000, 0x80000)) == d                         # the emulator's ring: the dump, the image's "not ready" cleared
 
 
 @on_the_ring
@@ -1122,7 +1121,6 @@ def test_update_on_the_ring_flash_installs_restarts_and_answers(kernel, name):
     d, path = DUMP.read_bytes(), STOCK if name == "stock" else ringemu.HERE / "firmware" / f"RT09_3.10.22_{name}.bin"
     new, flags, t = path.read_bytes()[ringemu.OTA_HDR:], [], 62000 if kernel == "real" else 16000
     e = ring(CA1, kernel)
-    e.uc.mem_write(0x826002, d[0x26002:0x26004])
     e.hw["flags"] = {"at": 2900, "interval": 50, "keep": True,
                      "fire": lambda: flags.append(e.uc.mem_read(0x84E002, 2)) if flags[-1:] != [e.uc.mem_read(0x84E002, 2)] else None}
     e.ota_start(3000, path.read_bytes())

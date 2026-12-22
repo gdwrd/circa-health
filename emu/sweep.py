@@ -156,8 +156,8 @@ def run(seed, image, verbose=False, ring_heap=False, stack="model", hold=None, b
     e.command(end, bytes([0x03]))
     timers = []
     e.hw["timers"] = {"at": 10000, "interval": 5000, "fire": lambda: timers.append(struct.unpack("<HH", e.uc.mem_read(0x201474, 4))), "keep": True}
-    if ring_heap:       # the ring's idle data heap: 528 free (the upper stack's allocations are not emulated)
-        take = lambda: e.spawn("fill", e.sym("pvPortMalloc"), (0, e.r32(ringemu.HEAP_WORDS) - 528 - 8))
+    if ring_heap:       # the ring's idle data heap: 528 free (the emulator leaves a little more or less)
+        take = lambda: (n := e.r32(ringemu.HEAP_WORDS) - 528 - 8) > 0 and e.spawn("fill", e.sym("pvPortMalloc"), (0, n))
         e.hw["fill"] = {"at": 2700 if e.upper else 1500, "interval": None, "fire": take}    # the ring read 528 while connected
     e.boot()
     out = io.StringIO()
