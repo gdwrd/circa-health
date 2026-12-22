@@ -1,6 +1,7 @@
 import math
 import os
 import re
+import sqlite3
 import time
 from contextlib import closing
 from datetime import date, datetime
@@ -55,6 +56,39 @@ def put(rows: list[tuple[str, int, float]]) -> None:
     with closing(db.connect()) as con, con:
         con.executemany("INSERT INTO samples VALUES(?,?,?) ON CONFLICT(metric, ts) DO UPDATE "
                         "SET value = excluded.value WHERE excluded.value > value", rows)
+
+
+def replace(con: sqlite3.Connection, ring: str, rows: list[tuple[str, int, float]], lo: int, hi: int) -> set[date]:
+    """The samples made from `ring`'s tape in [lo, hi) ms become exactly `rows`: a lower value counts, and one no longer made goes.
+    Returns the local dates that changed.
+
+    tape_sample remembers who said what at a key: each tape under its ring, any other source (put) under ''. `samples` shows the
+    largest of them, as put does, so a value that came through put is never lowered or removed here."""
+    old = {(m, t): v for m, t, v in con.execute("SELECT metric, ts, value FROM tape_sample WHERE ring=? AND ts>=? AND ts<?", (ring, lo, hi))}
+    new = {(m, t): v for m, t, v in rows}
+    times: set[float] = set()
+    for key in old.keys() | new.keys():
+        if old.get(key) == new.get(key):
+            continue
+        said = dict(con.execute("SELECT ring, value FROM tape_sample WHERE metric=? AND ts=?", key).fetchall())
+        shown = con.execute("SELECT value FROM samples WHERE metric=? AND ts=?", key).fetchone()
+        if shown and shown[0] > max(said.values(), default=-math.inf):   # put was here since
+            said[""] = shown[0]
+            con.execute("INSERT OR REPLACE INTO tape_sample VALUES(?,?,'',?)", (*key, shown[0]))
+        said.pop(ring, None)
+        if key in new:
+            said[ring] = new[key]
+            con.execute("INSERT OR REPLACE INTO tape_sample VALUES(?,?,?,?)", (*key, ring, new[key]))
+        else:
+            con.execute("DELETE FROM tape_sample WHERE metric=? AND ts=? AND ring=?", (*key, ring))
+        if said:
+            con.execute("INSERT OR REPLACE INTO samples VALUES(?,?,?)", (*key, max(said.values())))
+        else:
+            con.execute("DELETE FROM samples WHERE metric=? AND ts=?", key)
+        times.add(key[1] / 1000)
+        if key[0] == "biometric_sleep_end_ts":      # the night counts for the day it ends on
+            times |= {v for v in (old.get(key), new.get(key)) if v is not None}
+    return {datetime.fromtimestamp(t, tz()).date() for t in times}
 
 
 def delete_phq(ts_ms: int) -> bool:

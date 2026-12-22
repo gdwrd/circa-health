@@ -210,6 +210,7 @@ All routes require `Authorization: Bearer <API_TOKEN>` except `GET /health`.
 | --- | --- | --- |
 | GET | `/health` | Liveness probe (no token). |
 | POST | `/api/v1/import/prometheus` | Ingest Prometheus text samples, then rescore the affected days. |
+| POST | `/api/v1/import/ringlog?ring=&start=` | Raw log bytes of a ring with our own firmware; answers `{"end": position}`. |
 | GET | `/today?date=` | The main card: today's scores, contributors, vitals, journal, signals. |
 | POST | `/guess` / `/guess/verdict` | Record this morning's readiness guess and the evening answer. |
 | GET / PATCH / DELETE | `/sleep?date=` | Read a night, override its bed/wake times, or remove the override. |

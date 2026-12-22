@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS experiment(id INTEGER PRIMARY KEY AUTOINCREMENT, kind
   days INTEGER, plan TEXT, ended TEXT);
 CREATE TABLE IF NOT EXISTS guess(date TEXT PRIMARY KEY, value INTEGER, verdict INTEGER, ts INTEGER);
 CREATE TABLE IF NOT EXISTS note(key TEXT PRIMARY KEY, text TEXT, ts INTEGER);
+CREATE TABLE IF NOT EXISTS ring_log(ring TEXT, tape INTEGER, pos INTEGER, data BLOB, t0 REAL, t1 REAL, PRIMARY KEY(ring, tape, pos));
+CREATE TABLE IF NOT EXISTS tape_sample(metric TEXT, ts INTEGER, ring TEXT, value REAL, PRIMARY KEY(metric, ts, ring)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS tape_sample_ring ON tape_sample(ring, ts);
 """
 
 

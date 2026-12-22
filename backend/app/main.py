@@ -16,7 +16,7 @@ from statistics import mean, median
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import cardio, db, insights, notify, report, samples, scoring
+from . import cardio, db, insights, notify, report, samples, scoring, tape_store
 from .notify import debt
 
 log = logging.getLogger("ring")
@@ -70,6 +70,7 @@ def _sessions(d: date) -> list[dict]:
     lo, hi = samples.midnight(d) - timedelta(hours=12), samples.midnight(d + timedelta(1))
     ends = samples.raw("biometric_sleep_end_ts", lo, hi)
     parts = {k: samples.raw(f"biometric_sleep_{k}_min", lo, hi) for k in ("total", "awake", "rem", "deep")}
+    unstaged = samples.raw("biometric_sleep_unstaged", lo, hi)  # nights from the tape: no stages measured, deep None like REM
     for t, total in parts["total"].items():  # sessions pushed before app v1.1 have no end_ts
         ends.setdefault(t, t + total * 60)
     out = []
@@ -78,7 +79,8 @@ def _sessions(d: date) -> list[dict]:
             continue
         start = min(t for t, v in ends.items() if v == end)
         out.append({"start": start, "end": end, **{f"{k}_min": parts[k].get(start, 0.0) for k in parts},
-                    "rem_min": parts["rem"].get(start)})  # no REM sample = not measured: None, not 0
+                    "rem_min": parts["rem"].get(start),
+                    **({"deep_min": None} if start in unstaged else {})})  # no REM sample = not measured: None, not 0
     kept: list[dict] = []
     for s in sorted(out, key=lambda s: -s["total_min"]):
         if all(s["end"] <= k["start"] or s["start"] >= k["end"] for k in kept):  # overlap = re-sent copy, not a nap
@@ -90,7 +92,7 @@ def _sessions(d: date) -> list[dict]:
         if (s, e, a) != (m["start"], m["end"], m["awake_min"]):
             total = max((e - s) / 60 - a, 0.0)
             m |= {"start": s, "end": e, "awake_min": a, "total_min": total,
-                  "rem_min": m["rem_min"] and min(m["rem_min"], total), "deep_min": min(m["deep_min"], total)}
+                  "rem_min": m["rem_min"] and min(m["rem_min"], total), "deep_min": m["deep_min"] and min(m["deep_min"], total)}
     if o := db.sleep_override(d):  # the user's bed/wake times replace the main session and any session inside their span
         span = (o[1] - o[0]) / 60
         n = kept[0] if kept else {"awake_min": 0.0, "rem_min": 0.0, "deep_min": 0.0}
@@ -397,6 +399,28 @@ def ingest(body: bytes = Depends(_raw_body)) -> Response:
     samples.put(rows)
     rescore(samples.dates_in_body(body))  # scored before the 204: the app reads /today and reminders right after
     return Response(status_code=204)
+
+
+@api.post("/api/v1/import/ringlog")
+def ingest_tape(ring: str = "", start: str = "", body: bytes = Depends(_raw_body)) -> dict:
+    """Raw bytes of a ring's tape (docs/newfw/TAPE.md) from position `start`; ring = the phone's own id for it.
+    `end`: held without a gap up to here, so the phone may acknowledge the ring up to min(end, what it has read)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ring) or not re.fullmatch(r"[0-9]{1,10}", start) \
+            or not 0 < len(body) <= tape_store.SECTORS * tape_store.SECTOR or int(start) + len(body) > 2 ** 32:
+        raise HTTPException(400, "bad ring, start or body")
+    at = int(start)
+    try:
+        end = tape_store.upload(ring, at, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    try:
+        dates = tape_store.refresh(ring, at, at + len(body))
+    except Exception:  # the bytes are safe: the phone may go on, the next upload tries again
+        log.exception("tape metrics failed")
+        dates = set()
+    if dates:
+        rescore(dates)
+    return {"end": end}
 
 
 def _today() -> date:
