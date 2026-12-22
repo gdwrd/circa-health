@@ -1,0 +1,242 @@
+<!-- cx: phone · title: Body -->
+<style>
+.bo-lead{width:112px;flex:none}
+.bo-lead>*{display:block}
+.bo-lead .cx-val small{font-size:14px;letter-spacing:.1px;margin-left:4px}
+.bo-rest{display:flex;align-items:baseline;justify-content:space-between;width:138px;margin-top:6px}
+.bo-hero p{margin:2px 0 0}
+.bo-hero cx-band{margin-top:4px}
+.bo-zones{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;margin:10px 0 16px}
+.bo-zones>div>*{display:block}
+.bo-zones>div>span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:5px;background:var(--bo-z)}
+.bo-trio{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin:0 12px 12px}
+.bo-trio>.cx-card{margin:0;border-radius:4px;padding:14px 12px}
+.bo-trio>.cx-card:first-child{border-radius:28px 4px 4px 28px;padding-left:16px}
+.bo-trio>.cx-card:last-child{border-radius:4px 28px 28px 4px}
+.bo-trio .cx-card>*{display:block}
+.bo-trio small{font-size:12px;font-weight:500;letter-spacing:.1px;color:var(--md-on-surface-variant);margin:0 3px 0 2px}
+.bo-act{margin:0 12px 12px}
+.bo-x{--cx-bg:var(--md-surface-container);background:var(--cx-bg);border-radius:4px}
+.cx-list>.bo-x:first-child{border-radius:24px 24px 4px 4px}
+.cx-list>.bo-x:last-child{border-radius:4px 4px 24px 24px}
+.cx-list>.bo-x:only-child{border-radius:24px}
+.bo-x>.cx-row{background:none}
+.bo-x>.cx-more{padding:2px 16px 16px}
+.bo-x .cx-more p{margin:10px 0 0;color:var(--md-on-surface-variant)}
+.bo-felt{display:flex;align-items:center;gap:16px;margin-top:12px}
+.bo-felt>span{display:flex;align-items:center;gap:8px}
+.bo-in{display:flex;align-items:center;gap:12px;min-height:48px}
+.bo-tb{width:100%;table-layout:fixed;border-collapse:collapse}
+.bo-tb :is(th,td){padding:8px 0;text-align:right;font-weight:400;white-space:nowrap}
+.bo-tb :is(th,td):first-child{text-align:left}
+.bo-tb:not(.two) :is(td,th):first-child{width:78px}
+.bo-tb thead :is(th,td){vertical-align:bottom;padding-top:0;font-size:12px;line-height:16px;color:var(--md-on-surface-variant)}
+.bo-tb thead b{display:block;font-size:14px;line-height:20px;color:var(--md-on-surface)}
+.bo-tb tbody tr>*{border-top:1px solid var(--md-outline-variant)}
+.bo-tb tbody td:last-child{font-weight:600}
+.bo-tb.two tbody td{font-weight:600}
+</style>
+<header class="cx-appbar">
+  <h1>Body</h1>
+  <button class="cx-ib tonal" aria-label="Settings"><i class="cx-ic">settings</i></button>
+  <p>Tuesday 22 December · synced 19:32</p>
+</header>
+<div class="cx-group">
+  <button class="sel" data-cx-show="body:0">Heart</button><button data-cx-show="body:1">Stress</button><button data-cx-show="body:2">Mind</button>
+</div>
+
+<!-- ================= Heart ================= -->
+<div data-cx-panel="body:0">
+  <nav class="cx-days" aria-label="Last seven days">
+    <button><cx-ring size="28" value="74" nodot label="Wed, readiness about 74"></cx-ring>Wed</button>
+    <button><cx-ring size="28" value="80" nodot label="Thu, readiness about 80"></cx-ring>Thu</button>
+    <button><cx-ring size="28" value="71" nodot label="Fri, readiness about 71"></cx-ring>Fri</button>
+    <button><cx-ring size="28" value="83" nodot label="Sat, readiness about 83"></cx-ring>Sat</button>
+    <button><cx-ring size="28" value="81" nodot label="Sun, readiness about 81"></cx-ring>Sun</button>
+    <button><cx-ring size="28" value="72" nodot label="Mon, readiness about 72"></cx-ring>Mon</button>
+    <button class="sel" aria-current="date"><cx-ring size="28" value="78" label="Tue, readiness about 78"></cx-ring>Tue</button>
+  </nav>
+
+  <div class="cx-hero bo-hero">
+    <div class="bo-lead"><span class="cx-label-m cx-sub">Latest, 19:32</span><span class="cx-fig l cx-val">72<small>bpm</small></span></div>
+    <div class="cx-hero-t">
+      <h2 class="cx-headline-m cx-em">Calm</h2>
+      <p>Today 49–128 bpm.</p>
+      <div class="bo-rest"><span class="cx-label-m cx-sub">Resting</span><span class="cx-val">54<small>bpm</small></span></div>
+      <cx-band size="hero" w="138" lo="52" hi="57" value="54" min="46" max="64" label="Resting heart rate 54, inside your usual 52 to 57"></cx-band>
+      <span class="cx-label-m cx-sub">usual 52–57</span>
+    </div>
+  </div>
+
+  <section class="cx-card">
+    <div class="cx-card-h"><h2 class="cx-title-m cx-em">Through the day</h2><span class="cx-body-s cx-sub">shaded is your usual</span></div>
+    <svg width="288" height="176" viewBox="0 0 288 176" role="img" aria-label="Heart rate from midnight to 19:40, between 51 and 128 bpm, mostly inside its usual band. Dose active 09:00 to about 15:00, a walk at 13:10, ring off 16:05 to 16:40, breathing at 18:20, 72 bpm now"><line x1="4" y1="110" x2="284" y2="110" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="106" text-anchor="start">70</text><line x1="4" y1="71" x2="284" y2="71" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="67" text-anchor="start">100</text><line x1="4" y1="32" x2="284" y2="32" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="28" text-anchor="start">130</text><path d="M8 124.3L10.8 124.3L13.7 124.3L16.5 124.3L19.3 124.3L22.2 124.3L25 124.3L27.8 124.3L30.7 124.3L33.5 124.3L36.3 124.3L39.2 124.3L42 124.3L44.8 124.3L47.7 124.3L50.5 124.3L53.3 124.3L56.2 124.3L59 124.3L61.8 124.3L64.7 124.3L67.5 124.3L70.3 124.3L73.2 124.3L76 124.3L78.8 124.3L81.7 124.3L84.5 122L87.3 111.3L90.2 99L93 93.1L95.8 93.1L98.7 93.1L101.5 93.1L104.3 93.1L107.2 93.1L110 93.1L112.8 93.1L115.7 93.1L118.5 93.1L121.3 93.1L124.2 93.1L127 93.1L129.8 93.1L132.7 93.1L135.5 93.1L138.3 93.1L141.2 93.1L144 93.1L146.8 93.1L149.7 93.1L152.5 93.1L155.3 93.1L158.2 93.1L161 93.1L163.8 93.1L166.7 93.1L169.5 93.1L172.3 93.1L175.2 93.1L178 93.1L180.8 93.1L183.7 93.1L186.5 93.1L189.3 93.1L192.2 93.1L195 93.1L197.8 93.1L200.7 93.1L203.5 93.1L206.3 93.1L209.2 93.1L212 93.1L214.8 93.1L217.7 93.1L220.5 93.1L223.3 93.1L226.2 93.1L229 93.1L231.8 93.1L234.7 93.1L237.5 93.1L240.3 93.1L243.2 93.1L246 93.1L248.8 93.1L251.7 93.1L254.5 93.1L257.3 93.1L260.2 93.1L263 94L265.8 101.9L268.7 113.3L271.5 122.4L274.3 124.3L277.2 124.3L280 124.3L280 137.3L277.2 137.3L274.3 137.3L271.5 136.1L268.7 130.4L265.8 123.3L263 118.3L260.2 117.8L257.3 117.8L254.5 117.8L251.7 117.8L248.8 117.8L246 117.8L243.2 117.8L240.3 117.8L237.5 117.8L234.7 117.8L231.8 117.8L229 117.8L226.2 117.8L223.3 117.8L220.5 117.8L217.7 117.8L214.8 117.8L212 117.8L209.2 117.8L206.3 117.8L203.5 117.8L200.7 117.8L197.8 117.8L195 117.8L192.2 117.8L189.3 117.8L186.5 117.8L183.7 117.8L180.8 117.8L178 117.8L175.2 117.8L172.3 117.8L169.5 117.8L166.7 117.8L163.8 117.8L161 117.8L158.2 117.8L155.3 117.8L152.5 117.8L149.7 117.8L146.8 117.8L144 117.8L141.2 117.8L138.3 117.8L135.5 117.8L132.7 117.8L129.8 117.8L127 117.8L124.2 117.8L121.3 117.8L118.5 117.8L115.7 117.8L112.8 117.8L110 117.8L107.2 117.8L104.3 117.8L101.5 117.8L98.7 117.8L95.8 117.8L93 117.8L90.2 121.5L87.3 129.2L84.5 135.9L81.7 137.3L78.8 137.3L76 137.3L73.2 137.3L70.3 137.3L67.5 137.3L64.7 137.3L61.8 137.3L59 137.3L56.2 137.3L53.3 137.3L50.5 137.3L47.7 137.3L44.8 137.3L42 137.3L39.2 137.3L36.3 137.3L33.5 137.3L30.7 137.3L27.8 137.3L25 137.3L22.2 137.3L19.3 137.3L16.5 137.3L13.7 137.3L10.8 137.3L8 137.3Z" fill="var(--cx-band)" stroke="var(--cx-band)" stroke-width="4" stroke-linejoin="round" opacity=".3"/><path d="M8 128.7L9.1 128.2L10.3 128L11.4 128.1L12.5 128.6L13.7 129.5L14.8 130.6L15.9 131.6L17.1 132.5L18.2 133L19.3 133.1L20.5 132.9L21.6 132.5L22.7 132.1L23.9 131.8L25 131.8L26.1 132.1L27.3 132.6L28.4 133.1L29.5 133.6L30.7 133.8L31.8 133.6L32.9 133L34.1 132.1L35.2 131.1L36.3 130.1L37.5 129.3L38.6 128.8L39.7 128.7L40.9 129L42 129.3L43.1 129.7L44.3 129.9L45.4 129.8L46.5 129.4L47.7 128.9L48.8 128.2L49.9 127.8L51.1 127.6L52.2 127.9L53.3 128.5L54.5 129.4L55.6 130.5L56.7 131.5L57.9 132.2L59 132.6L60.1 132.6L61.3 132.3L62.4 132L63.5 131.7L64.7 131.6L65.8 131.8L66.9 132.3L68.1 132.9L69.2 133.5L70.3 134L71.5 134.7L72.6 133.8L73.7 133.1L74.9 132.2L76 131.2L77.1 130.2L78.3 129.6L79.4 129.3L80.5 129.3L81.7 129.6L82.8 129.9L83.9 130.1L85.1 129.2L86.2 124.5L87.3 116.5L88.5 107.4L89.6 101.7L90.7 100.7L91.9 100L93 98.8L94.1 98.8L95.3 101.5L96.4 105.6L97.5 108.1L98.7 107L99.8 104.1L100.9 103.2L102.1 105.8L103.2 109.5L104.3 110.8L105.5 109L106.6 107.1L107.7 107.7L108.9 109.6L110 109.5L111.1 105.8L112.3 100.8L113.4 98.2L114.5 98.8L115.7 99.8L116.8 98.6L117.9 95.9L119.1 95L120.2 97.8L121.3 102.1L122.5 104.1L123.6 103L124.7 101.3L125.9 101.8L127 104.2L128.1 105.2L129.3 102.7L130.4 98.8L131.5 97.1L132.7 99L133.8 101.8L134.9 102.4L136.1 101.2L137.2 101.3L138.3 104.8L139.5 109.9L140.6 112.8L141.7 112L142.9 110.1L144 110.1L145.1 112.1L146.3 113L147.4 110.6L148.5 106.4L149.7 104.2L150.8 105.5L151.9 108.2L153.1 108.8L154.2 106.8L155.3 103.9L156.5 97.2L157.6 79.1L158.7 53.9L159.9 34.6L161 63.7L162.1 88.1L163.3 102.2L164.4 106L165.5 103.7L166.7 99L167.8 96.1L168.9 97L170.1 99.8L171.2 100.9L172.3 99.5L173.5 98.4L174.6 100.1L175.7 103.9L176.9 106L178 104.5L179.1 101.1L180.3 99.4L181.4 100.4L182.5 101.7L183.7 100.3L184.8 97.1L185.9 95.5L187.1 97.7L188.2 102L189.3 104.9M197.3 109.1L198.4 107L199.5 107.7L200.7 108.7L201.8 106.4L202.9 100.8L204.1 95.3L205.2 93.7L206.3 96.4L207.5 100.3L208.6 103L209.7 104.9L210.9 107.8L212 111.7L213.1 112.3L214.3 108.8L215.4 107.4L216.5 117.8L217.7 117.8L218.8 116.7L219.9 113.8L221.1 109.4L222.2 101.8L223.3 99.1L224.5 101.6L225.6 104.3L226.7 104.3L227.9 104.5L229 106.5L230.9 107.4" fill="none" stroke="var(--md-primary)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="230.9" cy="107.4" r="7.0" fill="var(--cx-bg)"/><circle cx="230.9" cy="107.4" r="4.5" fill="var(--md-primary)"/><rect x="100" y="5.4" width="20" height="13.2" rx="6.6" transform="rotate(-45 110 12)" fill="var(--md-secondary)"/><text class="cx-ic" x="110" y="12" font-size="10.4" text-anchor="middle" dominant-baseline="central" fill="var(--md-on-secondary)">pill</text><line x1="123" y1="12" x2="176" y2="12" stroke="var(--md-secondary)" stroke-width="2" stroke-linecap="round" /><text class="cx-t " x="183" y="16" text-anchor="start">active to c. 15:00</text><text class="cx-t " x="167.5" y="42.6" text-anchor="start">128, walk</text><text class="cx-t " x="201.9" y="154" text-anchor="end">ring off</text><text class="cx-ic" x="217.7" y="150" font-size="14" text-anchor="middle" dominant-baseline="central" fill="var(--md-on-surface-variant)">air</text><text class="cx-t " x="8" y="172" text-anchor="middle">00</text><text class="cx-t " x="76" y="172" text-anchor="middle">06</text><text class="cx-t " x="144" y="172" text-anchor="middle">12</text><text class="cx-t " x="212" y="172" text-anchor="middle">18</text><text class="cx-t " x="280" y="172" text-anchor="middle">24</text></svg>
+    <div class="cx-card-f"><span class="cx-body-s cx-sub">Ring off<br>16:05–16:40.<br>Blank, not zero.</span><button class="cx-btn tonal"><i class="cx-ic">ecg_heart</i>Measure now</button></div>
+  </section>
+
+  <h2 class="cx-sec">Breathing<span>one session today</span></h2>
+  <div class="cx-list">
+    <div class="cx-expand bo-x">
+      <button class="cx-row" data-cx-toggle><span class="cx-lead"><i class="cx-ic">air</i></span><div class="cx-row-t"><b>18:20 · 4 rounds · 1:16</b><span>Heart rate 72 to 64 bpm</span></div><i class="cx-ic cx-turn">expand_more</i></button>
+      <div class="cx-more">
+        <svg width="288" height="80" viewBox="0 0 288 80" role="img" aria-label="Heart rate during the session, from 72 down to 64 bpm"><line x1="8" y1="18.4" x2="280" y2="18.4" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><line x1="8" y1="52" x2="280" y2="52" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><path d="M8 18.4L21.9 14.2L35.8 22.6L49.7 18.4L63.6 26.8L77.5 22.6L91.4 31L105.3 26.8L119.2 35.2L133.1 31L146.9 39.4L160.8 39.4L174.7 43.6L188.6 39.4L202.5 47.8L216.4 43.6L230.3 47.8L244.2 52L258.1 47.8L272 52" fill="none" stroke="var(--md-primary)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="272" cy="52" r="7.0" fill="var(--cx-bg)"/><circle cx="272" cy="52" r="4.5" fill="var(--md-primary)"/><text class="cx-t " x="8" y="11.4" text-anchor="start">72</text><text class="cx-t " x="272" y="43" text-anchor="middle">64</text><text class="cx-t " x="8" y="76" text-anchor="start">18:20</text><text class="cx-t " x="280" y="76" text-anchor="end">18:21</text></svg>
+        <div class="bo-felt"><span><cx-shape kind="feeling" icon="sentiment_neutral" size="36" label="Before: neutral"></cx-shape>before</span><i class="cx-ic s cx-sub">arrow_forward</i><span><cx-shape kind="feeling" icon="sentiment_satisfied" size="36" on label="After: good"></cx-shape>after</span></div>
+        <p>Stress <i class="cx-c">c.</i>48 before, <i class="cx-c">c.</i>31 after.</p>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="cx-sec">Blood pressure<span>from your cuff</span></h2>
+  <section class="cx-card">
+    <div class="cx-card-h"><span class="cx-fig m cx-val">118/76<small style="font-size:12px;letter-spacing:.1px">mmHg</small></span><span class="cx-body-s cx-sub">20 December</span></div>
+    <svg width="288" height="110" viewBox="0 0 288 110" role="img" aria-label="Six cuff readings since 28 November: upper between 117 and 124, lower between 75 and 80"><line x1="4" y1="12" x2="240" y2="12" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="8" text-anchor="start">130</text><line x1="4" y1="49.5" x2="240" y2="49.5" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="45.5" text-anchor="start">100</text><line x1="4" y1="87" x2="240" y2="87" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="83" text-anchor="start">70</text><path d="M54.4 23.2L85.3 19.5L116.3 25.8L154.9 22L185.9 28.2L224.5 27" fill="none" stroke="var(--md-primary)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="54.4" cy="23.2" r="3" fill="var(--md-primary)"/><circle cx="85.3" cy="19.5" r="3" fill="var(--md-primary)"/><circle cx="116.3" cy="25.8" r="3" fill="var(--md-primary)"/><circle cx="154.9" cy="22" r="3" fill="var(--md-primary)"/><circle cx="185.9" cy="28.2" r="3" fill="var(--md-primary)"/><circle cx="224.5" cy="27" r="7.0" fill="var(--cx-bg)"/><circle cx="224.5" cy="27" r="4.5" fill="var(--md-primary)"/><text class="cx-t " x="248" y="31" text-anchor="start">upper</text><path d="M54.4 75.8L85.3 74.5L116.3 78.2L154.9 77L185.9 80.8L224.5 79.5" fill="none" stroke="var(--md-tertiary)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="54.4" cy="75.8" r="3" fill="var(--md-tertiary)"/><circle cx="85.3" cy="74.5" r="3" fill="var(--md-tertiary)"/><circle cx="116.3" cy="78.2" r="3" fill="var(--md-tertiary)"/><circle cx="154.9" cy="77" r="3" fill="var(--md-tertiary)"/><circle cx="185.9" cy="80.8" r="3" fill="var(--md-tertiary)"/><circle cx="224.5" cy="79.5" r="7.0" fill="var(--cx-bg)"/><circle cx="224.5" cy="79.5" r="4.5" fill="var(--md-tertiary)"/><text class="cx-t " x="248" y="83.5" text-anchor="start">lower</text><text class="cx-t " x="4" y="106" text-anchor="start">22 Nov</text><text class="cx-t " x="240" y="106" text-anchor="end">today</text></svg>
+    <div class="cx-card-f"><span class="cx-body-s cx-sub">6 readings in<br>30 days</span><button class="cx-btn tonal"><i class="cx-ic">add</i>Add reading</button></div>
+  </section>
+
+  <h2 class="cx-sec">Last 30 days<span>opens in Trends</span></h2>
+  <div class="cx-list">
+    <button class="cx-row"><div class="cx-row-t"><b>Resting heart rate</b><span>In your usual · 52–57</span></div>
+      <div class="cx-row-b"><span class="cx-row-v">54<small>bpm</small></span><cx-chart type="spark" w="76" data="56,57,56,55,56,57,58,57,56,55,55,56,57,56,55,54,55,56,55,54,55,54,53,54,55,54,53,55,55,54" label="Resting heart rate, 30 days"></cx-chart></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><div class="cx-row-t"><b>HRV</b><span>A little above · 46–58</span></div>
+      <div class="cx-row-b"><span class="cx-row-v">62<small>ms</small></span><cx-chart type="spark" w="76" data="48,46,49,51,47,45,44,48,50,52,49,47,50,53,51,54,50,49,52,55,53,50,54,57,52,55,58,53,56,62" label="Heart rate variability, 30 days"></cx-chart></div><i class="cx-ic">chevron_right</i></button>
+  </div>
+</div>
+
+<!-- ================= Stress ================= -->
+<div data-cx-panel="body:1" hidden>
+  <nav class="cx-days" aria-label="Last seven days">
+    <button><cx-ring size="28" value="74" nodot label="Wed, readiness about 74"></cx-ring>Wed</button>
+    <button><cx-ring size="28" value="80" nodot label="Thu, readiness about 80"></cx-ring>Thu</button>
+    <button><cx-ring size="28" value="71" nodot label="Fri, readiness about 71"></cx-ring>Fri</button>
+    <button><cx-ring size="28" value="83" nodot label="Sat, readiness about 83"></cx-ring>Sat</button>
+    <button><cx-ring size="28" value="81" nodot label="Sun, readiness about 81"></cx-ring>Sun</button>
+    <button><cx-ring size="28" value="72" nodot label="Mon, readiness about 72"></cx-ring>Mon</button>
+    <button class="sel" aria-current="date"><cx-ring size="28" value="78" label="Tue, readiness about 78"></cx-ring>Tue</button>
+  </nav>
+
+  <div class="cx-hero bo-hero">
+    <div class="bo-lead"><span class="cx-label-m cx-sub">Stress today</span><span class="cx-fig"><i class="cx-c">c.</i>low</span></div>
+    <div class="cx-hero-t">
+      <h2 class="cx-headline-m cx-em" style="white-space:nowrap">Mostly calm</h2>
+      <p>One tighter stretch, 15:00 to 16:00. Calm again since 18:00.</p>
+      <cx-band size="hero" w="138" lo="32" hi="46" value="40" min="10" max="75" label="Average level about 40 of 100, inside your usual 32 to 46"></cx-band>
+      <span class="cx-label-m cx-sub">level <i class="cx-c">c.</i>40 · usual 32–46</span>
+    </div>
+  </div>
+
+  <section class="cx-card">
+    <div class="cx-card-h"><h2 class="cx-title-m cx-em">The day in zones</h2><span class="cx-body-s cx-sub">awake, <i class="cx-c">c.</i>11 h 25 read</span></div>
+    <cx-chart type="stack" scale="zones" data="210,310,120,45" label="Restored about 3 h 30, relaxed about 5 h 10, engaged about 2 h, stressed about 45 min"></cx-chart>
+    <div class="bo-zones">
+      <div style="--bo-z:var(--cx-z1)"><span class="cx-body-s cx-sub">Restored</span><b><i class="cx-c">c.</i>3 h 30</b></div>
+      <div style="--bo-z:var(--cx-z2)"><span class="cx-body-s cx-sub">Relaxed</span><b><i class="cx-c">c.</i>5 h 10</b></div>
+      <div style="--bo-z:var(--cx-z3)"><span class="cx-body-s cx-sub">Engaged</span><b><i class="cx-c">c.</i>2 h</b></div>
+      <div style="--bo-z:var(--cx-z4)"><span class="cx-body-s cx-sub">Stressed</span><b><i class="cx-c">c.</i>45 min</b></div>
+    </div>
+    <svg width="288" height="154" viewBox="0 0 288 154" role="img" aria-label="Stress level from waking to 19:40. Mostly restored or relaxed, engaged around 14:30, stressed 15:00 to 16:00, calm again after 18:00"><line x1="4" y1="90" x2="284" y2="90" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><line x1="4" y1="62" x2="284" y2="62" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><line x1="4" y1="34" x2="284" y2="34" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><line x1="4" y1="6" x2="284" y2="6" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><line x1="8" y1="118" x2="85.9" y2="118" stroke="var(--cx-track)" stroke-width="2" stroke-linecap="round" /><line x1="85.9" y1="118" x2="190.2" y2="118" stroke="var(--md-primary)" stroke-width="2" stroke-linecap="round" /><line x1="196.9" y1="118" x2="230.9" y2="118" stroke="var(--md-primary)" stroke-width="2" stroke-linecap="round" /><line x1="240.9" y1="118" x2="280" y2="118" stroke="var(--cx-track)" stroke-width="2" stroke-linecap="round" /><rect x="87.9" y="93.4" width="4.5" height="21.6" rx="2.2" fill="var(--cx-z1)"/><rect x="93.6" y="83.3" width="4.5" height="31.7" rx="2.2" fill="var(--cx-z2)"/><rect x="99.3" y="75.4" width="4.5" height="39.6" rx="2.2" fill="var(--cx-z2)"/><rect x="104.9" y="68.7" width="4.5" height="46.3" rx="2.2" fill="var(--cx-z2)"/><rect x="110.6" y="53" width="4.5" height="62" rx="2.2" fill="var(--cx-z3)"/><rect x="116.3" y="65.4" width="4.5" height="49.6" rx="2.2" fill="var(--cx-z2)"/><rect x="121.9" y="73.2" width="4.5" height="41.8" rx="2.2" fill="var(--cx-z2)"/><rect x="127.6" y="81" width="4.5" height="34" rx="2.2" fill="var(--cx-z2)"/><rect x="133.3" y="91.1" width="4.5" height="23.9" rx="2.2" fill="var(--cx-z1)"/><rect x="138.9" y="94.5" width="4.5" height="20.5" rx="2.2" fill="var(--cx-z1)"/><rect x="144.6" y="86.6" width="4.5" height="28.4" rx="2.2" fill="var(--cx-z2)"/><rect x="150.3" y="91.1" width="4.5" height="23.9" rx="2.2" fill="var(--cx-z1)"/><rect x="155.9" y="72.1" width="4.5" height="42.9" rx="2.2" fill="var(--cx-z2)"/><rect x="161.6" y="84.4" width="4.5" height="30.6" rx="2.2" fill="var(--cx-z2)"/><rect x="167.3" y="78.8" width="4.5" height="36.2" rx="2.2" fill="var(--cx-z2)"/><rect x="172.9" y="48.6" width="4.5" height="66.4" rx="2.2" fill="var(--cx-z3)"/><rect x="178.6" y="27.3" width="4.5" height="87.7" rx="2.2" fill="var(--cx-z4)"/><rect x="184.3" y="30.6" width="4.5" height="84.4" rx="2.2" fill="var(--cx-z4)"/><rect x="201.3" y="44.1" width="4.5" height="70.9" rx="2.2" fill="var(--cx-z3)"/><rect x="206.9" y="54.2" width="4.5" height="60.8" rx="2.2" fill="var(--cx-z3)"/><rect x="212.6" y="91.1" width="4.5" height="23.9" rx="2.2" fill="var(--cx-z1)"/><rect x="218.3" y="102.3" width="4.5" height="12.7" rx="2.2" fill="var(--cx-z1)"/><rect x="223.9" y="97.8" width="4.5" height="17.2" rx="2.2" fill="var(--cx-z1)"/><circle cx="230.9" cy="118" r="7.0" fill="var(--cx-bg)"/><circle cx="230.9" cy="118" r="4.5" fill="var(--md-primary)"/><text class="cx-t " x="286" y="108" text-anchor="end">Restored</text><text class="cx-t " x="286" y="80" text-anchor="end">Relaxed</text><text class="cx-t " x="286" y="52" text-anchor="end">Engaged</text><text class="cx-t " x="286" y="24" text-anchor="end">Stressed</text><text class="cx-t " x="46.5" y="110" text-anchor="middle">asleep</text><text class="cx-t " x="193.5" y="134" text-anchor="middle">ring off</text><text class="cx-t " x="8" y="150" text-anchor="middle">00</text><text class="cx-t " x="76" y="150" text-anchor="middle">06</text><text class="cx-t " x="144" y="150" text-anchor="middle">12</text><text class="cx-t " x="212" y="150" text-anchor="middle">18</text><text class="cx-t " x="280" y="150" text-anchor="middle">24</text></svg>
+  </section>
+
+  <h2 class="cx-sec">Load and recovery</h2>
+  <div class="bo-trio">
+    <div class="cx-card"><span class="cx-fig s"><i class="cx-c">c.</i>45<small>min</small></span><span class="cx-body-s cx-sub">Daytime stress load</span></div>
+    <div class="cx-card"><span class="cx-fig s"><i class="cx-c">c.</i>55<small>min</small></span><span class="cx-body-s cx-sub">Calm and still</span></div>
+    <div class="cx-card"><span class="cx-fig s">4<small>min</small></span><span class="cx-body-s cx-sub">Mindful minutes</span></div>
+  </div>
+  <div class="bo-act"><button class="cx-btn tonal wide"><i class="cx-ic">air</i>Breathe</button></div>
+
+  <h2 class="cx-sec">Last 14 days</h2>
+  <div class="cx-list">
+    <div class="cx-expand bo-x">
+      <button class="cx-row" data-cx-toggle><div class="cx-row-t"><b>Resilience</b><span>Load matches recovery</span></div><span class="cx-row-v"><i class="cx-c">c.</i>Solid</span><i class="cx-ic cx-turn">expand_more</i></button>
+      <div class="cx-more">
+        <svg width="288" height="42" viewBox="0 0 288 42" role="img" aria-label="Solid, the third of five levels"><line x1="150" y1="12" x2="276" y2="12" stroke="var(--cx-track)" stroke-width="2" stroke-linecap="round" /><line x1="12" y1="12" x2="123" y2="12" stroke="var(--md-primary)" stroke-width="9" stroke-linecap="round" /><circle cx="196" cy="12" r="3" fill="var(--md-outline)"/><circle cx="254" cy="12" r="3" fill="var(--md-outline)"/><circle cx="138" cy="12" r="8.5" fill="var(--cx-bg)"/><circle cx="138" cy="12" r="6" fill="var(--md-primary)"/><text class="cx-t " x="22" y="36" text-anchor="middle">Limited</text><text class="cx-t " x="80" y="36" text-anchor="middle">Adequate</text><text class="cx-t b" x="138" y="36" text-anchor="middle">Solid</text><text class="cx-t " x="196" y="36" text-anchor="middle">Strong</text><text class="cx-t " x="254" y="36" text-anchor="middle">Exceptional</text></svg>
+        <div class="bo-in" style="margin-top:8px"><div class="cx-row-t"><b class="cx-body-m">Daytime stress load</b><span class="cx-body-s">In your usual</span></div><cx-band lo="30" hi="70" value="45" min="0" max="180"></cx-band></div>
+        <div class="bo-in"><div class="cx-row-t"><b class="cx-body-m">Daytime recovery</b><span class="cx-body-s">In your usual</span></div><cx-band lo="35" hi="70" value="55" min="0" max="120"></cx-band></div>
+        <div class="bo-in"><div class="cx-row-t"><b class="cx-body-m">Recovery asleep</b><span class="cx-body-s">In your usual</span></div><cx-band lo="70" hi="84" value="78" min="50" max="100"></cx-band></div>
+        <div class="bo-in"><div class="cx-row-t"><b class="cx-body-m">Stress load, 14 days</b></div><cx-chart type="spark" w="116" data="70,95,60,50,85,110,75,65,40,35,80,90,70,80" label="Daytime stress load over 14 days"></cx-chart></div>
+        <div class="bo-in"><div class="cx-row-t"><b class="cx-body-m">Readiness, 14 days</b></div><cx-chart type="spark" w="116" data="76,72,79,82,75,70,77,74,80,71,83,81,72,78" label="Readiness over 14 days"></cx-chart></div>
+        <p class="cx-body-s">An approximation from your own last 14 days. It does not follow the day chosen above.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= Mind: weeks, so no day strip ================= -->
+<div data-cx-panel="body:2" hidden>
+  <div class="cx-hero bo-hero">
+    <div class="bo-lead"><span class="cx-label-m cx-sub">Mood, last 7 days</span><span class="cx-fig cx-val">3.7<small>of 5</small></span></div>
+    <div class="cx-hero-t">
+      <h2 class="cx-headline-m cx-em">Fairly even</h2>
+      <p>Mood near the top of your usual, energy 2.9.</p>
+      <cx-band size="hero" w="138" lo="2.9" hi="3.8" value="3.7" min="1" max="5" label="Mood 3.7, inside your usual 2.9 to 3.8"></cx-band>
+      <span class="cx-label-m cx-sub">usual 2.9–3.8</span>
+    </div>
+  </div>
+
+  <section class="cx-card">
+    <div class="cx-card-h"><h2 class="cx-title-m cx-em">Mood and energy</h2><span class="cx-body-s cx-sub">3-day average</span></div>
+    <svg width="288" height="164" viewBox="0 0 288 164" role="img" aria-label="Mood and energy from 24 November to 21 December, on a scale of 1 to 5. Mood rises from about 3 to 4, energy from about 2 to 3. Doses 10 mg from 26 November and 20 mg from 10 December. Questionnaire 9 of 27 on 28 November, 7 of 27 on 12 December"><line x1="20" y1="108" x2="236" y2="108" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="112" text-anchor="start">1</text><line x1="20" y1="72" x2="236" y2="72" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="76" text-anchor="start">3</text><line x1="20" y1="36" x2="236" y2="36" stroke="var(--cx-track)" stroke-width="1" stroke-linecap="round" /><text class="cx-t " x="4" y="40" text-anchor="start">5</text><line x1="35.4" y1="22" x2="35.4" y2="108" stroke="var(--md-secondary)" stroke-width="1.5" stroke-linecap="round" /><rect x="25.4" y="4.4" width="20" height="13.2" rx="6.6" transform="rotate(-45 35.4 11)" fill="var(--md-secondary)"/><text class="cx-ic" x="35.4" y="11" font-size="10.4" text-anchor="middle" dominant-baseline="central" fill="var(--md-on-secondary)">pill</text><text class="cx-t " x="50.4" y="15" text-anchor="start">10 mg</text><line x1="143.4" y1="22" x2="143.4" y2="108" stroke="var(--md-secondary)" stroke-width="1.5" stroke-linecap="round" /><rect x="133.4" y="4.4" width="20" height="13.2" rx="6.6" transform="rotate(-45 143.4 11)" fill="var(--md-secondary)"/><text class="cx-ic" x="143.4" y="11" font-size="10.4" text-anchor="middle" dominant-baseline="central" fill="var(--md-on-secondary)">pill</text><text class="cx-t " x="158.4" y="15" text-anchor="start">20 mg</text><line x1="50.9" y1="110" x2="50.9" y2="118" stroke="var(--md-outline)" stroke-width="1.5" stroke-linecap="round" /><path d="M50.9 118L51.6 118.1L52.4 118.4L53.1 118.8L53.7 119.5L54.1 120.3L54.3 121.8L55.4 120.8L56.3 120.6L57.2 120.5L58 120.7L58.7 121L59.3 121.5L59.8 122.1L60.2 122.9L60.3 123.7L60.3 124.5L60 125.5L59.1 126.6L60.5 126.7L61.4 127.2L62 127.8L62.5 128.5L62.8 129.2L62.9 130L62.8 130.8L62.5 131.5L62 132.2L61.4 132.8L60.5 133.3L59.1 133.4L60 134.5L60.3 135.5L60.3 136.3L60.2 137.1L59.8 137.9L59.3 138.5L58.7 139L58 139.3L57.2 139.5L56.3 139.4L55.4 139.2L54.3 138.2L54.1 139.7L53.7 140.5L53.1 141.2L52.4 141.6L51.6 141.9L50.9 142L50.1 141.9L49.3 141.6L48.6 141.2L48 140.5L47.6 139.7L47.5 138.2L46.3 139.2L45.4 139.4L44.5 139.5L43.7 139.3L43 139L42.4 138.5L41.9 137.9L41.5 137.1L41.4 136.3L41.4 135.5L41.7 134.5L42.7 133.4L41.2 133.3L40.3 132.8L39.7 132.2L39.2 131.5L38.9 130.8L38.9 130L38.9 129.2L39.2 128.5L39.7 127.8L40.3 127.2L41.2 126.7L42.7 126.6L41.7 125.5L41.4 124.5L41.4 123.7L41.5 122.9L41.9 122.1L42.4 121.5L43 121L43.7 120.7L44.5 120.5L45.4 120.6L46.3 120.8L47.5 121.8L47.6 120.3L48 119.5L48.6 118.8L49.3 118.4L50.1 118.1Z" fill="var(--md-tertiary-container)"/><text class="cx-t b" x="50.9" y="134" text-anchor="middle" style="fill:var(--md-on-tertiary-container)">9</text><text class="cx-t " x="67.9" y="134" text-anchor="start">of 27</text><line x1="158.9" y1="110" x2="158.9" y2="118" stroke="var(--md-outline)" stroke-width="1.5" stroke-linecap="round" /><path d="M158.9 118L159.6 118.1L160.4 118.4L161.1 118.8L161.7 119.5L162.1 120.3L162.3 121.8L163.4 120.8L164.3 120.6L165.2 120.5L166 120.7L166.7 121L167.3 121.5L167.8 122.1L168.2 122.9L168.3 123.7L168.3 124.5L168 125.5L167.1 126.6L168.5 126.7L169.4 127.2L170 127.8L170.5 128.5L170.8 129.2L170.9 130L170.8 130.8L170.5 131.5L170 132.2L169.4 132.8L168.5 133.3L167.1 133.4L168 134.5L168.3 135.5L168.3 136.3L168.2 137.1L167.8 137.9L167.3 138.5L166.7 139L166 139.3L165.2 139.5L164.3 139.4L163.4 139.2L162.3 138.2L162.1 139.7L161.7 140.5L161.1 141.2L160.4 141.6L159.6 141.9L158.9 142L158.1 141.9L157.3 141.6L156.6 141.2L156 140.5L155.6 139.7L155.5 138.2L154.3 139.2L153.4 139.4L152.5 139.5L151.7 139.3L151 139L150.4 138.5L149.9 137.9L149.5 137.1L149.4 136.3L149.4 135.5L149.7 134.5L150.7 133.4L149.2 133.3L148.3 132.8L147.7 132.2L147.2 131.5L146.9 130.8L146.9 130L146.9 129.2L147.2 128.5L147.7 127.8L148.3 127.2L149.2 126.7L150.7 126.6L149.7 125.5L149.4 124.5L149.4 123.7L149.5 122.9L149.9 122.1L150.4 121.5L151 121L151.7 120.7L152.5 120.5L153.4 120.6L154.3 120.8L155.5 121.8L155.6 120.3L156 119.5L156.6 118.8L157.3 118.4L158.1 118.1Z" fill="var(--md-tertiary-container)"/><text class="cx-t b" x="158.9" y="134" text-anchor="middle" style="fill:var(--md-on-tertiary-container)">7</text><text class="cx-t " x="175.9" y="134" text-anchor="start">of 27</text><path d="M20 90L27.7 90L35.4 90L43.1 84L50.9 84L58.6 84L66.3 90L74 84L81.7 84M97.1 90L104.9 90L112.6 84L120.3 84L128 78L135.7 84L143.4 78L151.1 78L158.9 72L166.6 78L174.3 78L182 78L189.7 72L197.4 78L205.1 78L212.9 78L220.6 72L228.3 72" fill="none" stroke="var(--md-secondary)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/><path d="M228.3 64L228.8 64.1L229.3 64.2L229.8 64.5L230.2 65L230.5 65.5L230.6 66.5L231.3 65.9L231.9 65.7L232.5 65.7L233 65.8L233.5 66L233.9 66.3L234.3 66.8L234.5 67.2L234.6 67.8L234.6 68.4L234.4 69L233.8 69.7L234.7 69.8L235.3 70.1L235.7 70.5L236 71L236.2 71.5L236.3 72L236.2 72.5L236 73L235.7 73.5L235.3 73.9L234.7 74.2L233.8 74.3L234.4 75L234.6 75.6L234.6 76.2L234.5 76.8L234.3 77.2L233.9 77.7L233.5 78L233 78.2L232.5 78.3L231.9 78.3L231.3 78.1L230.6 77.5L230.5 78.5L230.2 79L229.8 79.5L229.3 79.8L228.8 79.9L228.3 80L227.8 79.9L227.3 79.8L226.8 79.5L226.4 79L226.1 78.5L226 77.5L225.3 78.1L224.6 78.3L224.1 78.3L223.5 78.2L223 78L222.6 77.7L222.3 77.2L222.1 76.8L222 76.2L222 75.6L222.2 75L222.8 74.3L221.8 74.2L221.3 73.9L220.8 73.5L220.5 73L220.3 72.5L220.3 72L220.3 71.5L220.5 71L220.8 70.5L221.3 70.1L221.8 69.8L222.8 69.7L222.2 69L222 68.4L222 67.8L222.1 67.2L222.3 66.8L222.6 66.3L223 66L223.5 65.8L224.1 65.7L224.6 65.7L225.3 65.9L226 66.5L226.1 65.5L226.4 65L226.8 64.5L227.3 64.2L227.8 64.1Z" fill="var(--cx-bg)"/><path d="M228.3 66L228.7 66L229.1 66.2L229.4 66.4L229.7 66.7L229.9 67.2L230 67.9L230.5 67.4L231 67.3L231.5 67.3L231.9 67.3L232.2 67.5L232.5 67.8L232.8 68.1L232.9 68.4L233 68.8L233 69.3L232.9 69.7L232.4 70.3L233.1 70.4L233.6 70.6L233.9 70.9L234.1 71.2L234.2 71.6L234.3 72L234.2 72.4L234.1 72.8L233.9 73.1L233.6 73.4L233.1 73.6L232.4 73.7L232.9 74.3L233 74.7L233 75.2L232.9 75.6L232.8 75.9L232.5 76.2L232.2 76.5L231.9 76.7L231.5 76.7L231 76.7L230.5 76.6L230 76.1L229.9 76.8L229.7 77.3L229.4 77.6L229.1 77.8L228.7 78L228.3 78L227.9 78L227.5 77.8L227.2 77.6L226.9 77.3L226.6 76.8L226.6 76.1L226 76.6L225.6 76.7L225.1 76.7L224.7 76.7L224.4 76.5L224 76.2L223.8 75.9L223.6 75.6L223.5 75.2L223.6 74.7L223.7 74.3L224.2 73.7L223.4 73.6L223 73.4L222.7 73.1L222.5 72.8L222.3 72.4L222.3 72L222.3 71.6L222.5 71.2L222.7 70.9L223 70.6L223.4 70.4L224.2 70.3L223.7 69.7L223.6 69.3L223.5 68.8L223.6 68.4L223.8 68.1L224 67.8L224.4 67.5L224.7 67.3L225.1 67.3L225.6 67.3L226 67.4L226.6 67.9L226.6 67.2L226.9 66.7L227.2 66.4L227.5 66.2L227.9 66Z" fill="var(--md-secondary)"/><text class="cx-t " x="242" y="76" text-anchor="start">Energy</text><path d="M20 72L27.7 72L35.4 78L43.1 78L50.9 78L58.6 72L66.3 78L74 78L81.7 78M97.1 72L104.9 72L112.6 72L120.3 66L128 66L135.7 66L143.4 66L151.1 66L158.9 60L166.6 66L174.3 60L182 60L189.7 60L197.4 60L205.1 66L212.9 60L220.6 60L228.3 54" fill="none" stroke="var(--md-tertiary)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/><path d="M228.3 46L228.8 46.1L229.3 46.2L229.8 46.5L230.2 47L230.5 47.5L230.6 48.5L231.3 47.9L231.9 47.7L232.5 47.7L233 47.8L233.5 48L233.9 48.3L234.3 48.8L234.5 49.2L234.6 49.8L234.6 50.4L234.4 51L233.8 51.7L234.7 51.8L235.3 52.1L235.7 52.5L236 53L236.2 53.5L236.3 54L236.2 54.5L236 55L235.7 55.5L235.3 55.9L234.7 56.2L233.8 56.3L234.4 57L234.6 57.6L234.6 58.2L234.5 58.8L234.3 59.2L233.9 59.7L233.5 60L233 60.2L232.5 60.3L231.9 60.3L231.3 60.1L230.6 59.5L230.5 60.5L230.2 61L229.8 61.5L229.3 61.8L228.8 61.9L228.3 62L227.8 61.9L227.3 61.8L226.8 61.5L226.4 61L226.1 60.5L226 59.5L225.3 60.1L224.6 60.3L224.1 60.3L223.5 60.2L223 60L222.6 59.7L222.3 59.2L222.1 58.8L222 58.2L222 57.6L222.2 57L222.8 56.3L221.8 56.2L221.3 55.9L220.8 55.5L220.5 55L220.3 54.5L220.3 54L220.3 53.5L220.5 53L220.8 52.5L221.3 52.1L221.8 51.8L222.8 51.7L222.2 51L222 50.4L222 49.8L222.1 49.2L222.3 48.8L222.6 48.3L223 48L223.5 47.8L224.1 47.7L224.6 47.7L225.3 47.9L226 48.5L226.1 47.5L226.4 47L226.8 46.5L227.3 46.2L227.8 46.1Z" fill="var(--cx-bg)"/><path d="M228.3 48L228.7 48L229.1 48.2L229.4 48.4L229.7 48.7L229.9 49.2L230 49.9L230.5 49.4L231 49.3L231.5 49.3L231.9 49.3L232.2 49.5L232.5 49.8L232.8 50.1L232.9 50.4L233 50.8L233 51.3L232.9 51.7L232.4 52.3L233.1 52.4L233.6 52.6L233.9 52.9L234.1 53.2L234.2 53.6L234.3 54L234.2 54.4L234.1 54.8L233.9 55.1L233.6 55.4L233.1 55.6L232.4 55.7L232.9 56.3L233 56.7L233 57.2L232.9 57.6L232.8 57.9L232.5 58.2L232.2 58.5L231.9 58.7L231.5 58.7L231 58.7L230.5 58.6L230 58.1L229.9 58.8L229.7 59.3L229.4 59.6L229.1 59.8L228.7 60L228.3 60L227.9 60L227.5 59.8L227.2 59.6L226.9 59.3L226.6 58.8L226.6 58.1L226 58.6L225.6 58.7L225.1 58.7L224.7 58.7L224.4 58.5L224 58.2L223.8 57.9L223.6 57.6L223.5 57.2L223.6 56.7L223.7 56.3L224.2 55.7L223.4 55.6L223 55.4L222.7 55.1L222.5 54.8L222.3 54.4L222.3 54L222.3 53.6L222.5 53.2L222.7 52.9L223 52.6L223.4 52.4L224.2 52.3L223.7 51.7L223.6 51.3L223.5 50.8L223.6 50.4L223.8 50.1L224 49.8L224.4 49.5L224.7 49.3L225.1 49.3L225.6 49.3L226 49.4L226.6 49.9L226.6 49.2L226.9 48.7L227.2 48.4L227.5 48.2L227.9 48Z" fill="var(--md-tertiary)"/><text class="cx-t " x="242" y="58" text-anchor="start">Mood</text><text class="cx-t " x="20" y="160" text-anchor="start">24 Nov</text><text class="cx-t " x="128" y="160" text-anchor="middle">8 Dec</text><text class="cx-t " x="236" y="160" text-anchor="end">today</text></svg>
+  </section>
+
+  <h2 class="cx-sec">Questionnaire<span>PHQ-9 · about the last two weeks</span></h2>
+  <div class="cx-list">
+    <div class="cx-expand bo-x">
+      <button class="cx-row" data-cx-toggle><div class="cx-row-t"><b>12 Dec · 7 of 27</b><span>Mild</span></div><i class="cx-ic cx-turn">expand_more</i></button>
+      <div class="cx-more"><svg width="288" height="40" viewBox="0 0 288 40" role="img" aria-label="7 of 27, in the band called Mild"><line x1="10" y1="14" x2="52.4" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><line x1="60.4" y1="14" x2="102.7" y2="14" stroke="var(--cx-band)" stroke-width="6" stroke-linecap="round" /><line x1="110.7" y1="14" x2="153.1" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><line x1="161.1" y1="14" x2="203.5" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><line x1="211.5" y1="14" x2="278" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><circle cx="78.5" cy="14" r="8.5" fill="var(--cx-bg)"/><circle cx="78.5" cy="14" r="6" fill="var(--md-primary)"/><text class="cx-t " x="5" y="36" text-anchor="start">0</text><text class="cx-t " x="58.4" y="36" text-anchor="middle">5</text><text class="cx-t " x="108.7" y="36" text-anchor="middle">10</text><text class="cx-t " x="159.1" y="36" text-anchor="middle">15</text><text class="cx-t " x="209.5" y="36" text-anchor="middle">20</text><text class="cx-t " x="283" y="36" text-anchor="end">27</text></svg>
+        <p>Down 2 from 9 on 28 Nov. The questionnaire's bands, not a diagnosis.</p>
+        <button class="cx-btn text" style="margin:4px 0 -8px -12px">Remove this result</button></div>
+    </div>
+    <div class="cx-expand bo-x">
+      <button class="cx-row" data-cx-toggle><div class="cx-row-t"><b>28 Nov · 9 of 27</b><span>Mild</span></div><i class="cx-ic cx-turn">expand_more</i></button>
+      <div class="cx-more"><svg width="288" height="40" viewBox="0 0 288 40" role="img" aria-label="9 of 27, in the band called Mild"><line x1="10" y1="14" x2="52.4" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><line x1="60.4" y1="14" x2="102.7" y2="14" stroke="var(--cx-band)" stroke-width="6" stroke-linecap="round" /><line x1="110.7" y1="14" x2="153.1" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><line x1="161.1" y1="14" x2="203.5" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><line x1="211.5" y1="14" x2="278" y2="14" stroke="var(--cx-track)" stroke-width="3" stroke-linecap="round" /><circle cx="98.7" cy="14" r="8.5" fill="var(--cx-bg)"/><circle cx="98.7" cy="14" r="6" fill="var(--md-primary)"/><text class="cx-t " x="5" y="36" text-anchor="start">0</text><text class="cx-t " x="58.4" y="36" text-anchor="middle">5</text><text class="cx-t " x="108.7" y="36" text-anchor="middle">10</text><text class="cx-t " x="159.1" y="36" text-anchor="middle">15</text><text class="cx-t " x="209.5" y="36" text-anchor="middle">20</text><text class="cx-t " x="283" y="36" text-anchor="end">27</text></svg>
+        <p>Your first result. The questionnaire's bands, not a diagnosis.</p>
+        <button class="cx-btn text" style="margin:4px 0 -8px -12px">Remove this result</button></div>
+    </div>
+    <div class="cx-row"><div class="cx-row-t"><b>Next, 26 Dec</b><span>Or any time</span></div><button class="cx-btn tonal">Answer now</button></div>
+  </div>
+
+  <h2 class="cx-sec">Medication<span>last 29 days</span></h2>
+  <section class="cx-card cx-expand">
+    <table class="bo-tb">
+      <thead><tr><td>Average</td><th><b>With</b>22 days</th><th><b>Without</b>7 days</th><th><b>Change</b>&nbsp;</th></tr></thead>
+      <tbody>
+        <tr><th>Daytime HR</th><td>78</td><td>71</td><td>+7 bpm</td></tr>
+        <tr><th>Resting HR</th><td>55</td><td>53</td><td>+2 bpm</td></tr>
+        <tr><th>HRV</th><td>57</td><td>61</td><td>−4 ms</td></tr>
+        <tr><th>Bedtime</th><td><i class="cx-c">c.</i>23:25</td><td><i class="cx-c">c.</i>23:05</td><td>+20 min</td></tr>
+        <tr><th>Asleep</th><td><i class="cx-c">c.</i>6 h 55</td><td><i class="cx-c">c.</i>7 h 20</td><td>−25 min</td></tr>
+      </tbody>
+    </table>
+    <p class="cx-body-s cx-sub" style="margin-top:8px">Days with a dose beside days without. A difference, not a proof of its cause.</p>
+    <div class="cx-chips"><button class="cx-chip" data-cx-toggle><i class="cx-ic cx-turn">expand_more</i>By dose</button></div>
+    <div class="cx-more" style="margin-top:16px">
+      <table class="bo-tb two">
+        <thead><tr><td>Average</td><th><b>10 mg</b>12 days</th><th><b>20 mg</b>10 days</th></tr></thead>
+        <tbody>
+          <tr><th>Daytime HR</th><td>77 bpm</td><td>79 bpm</td></tr>
+          <tr><th>Resting HR</th><td>55 bpm</td><td>55 bpm</td></tr>
+          <tr><th>HRV</th><td>58 ms</td><td>56 ms</td></tr>
+          <tr><th>Bedtime</th><td><i class="cx-c">c.</i>23:20</td><td><i class="cx-c">c.</i>23:30</td></tr>
+          <tr><th>Asleep</th><td><i class="cx-c">c.</i>7 h</td><td><i class="cx-c">c.</i>6 h 50</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <div class="cx-list">
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic">picture_as_pdf</i></span><div class="cx-row-t"><b>Titration summary (PDF)</b><span>To share with your doctor</span></div><i class="cx-ic">chevron_right</i></button>
+  </div>
+</div>
+
+<p class="cx-foot">Ring R09 · synced 19:32 · 14 of 14 nights in your baseline</p>
+<cx-toolbar tab="body"></cx-toolbar>
+
+<aside class="cx-notes"><ul>
+  <li>Три сегменти — Heart, Stress і Mind — перемикаються дотиком. Дотик також розкриває сеанс дихання, Resilience, результат опитувальника і таблицю «By dose».</li>
+  <li>Heart: спершу останній пульс і слово, поруч пульс спокою на смузі «звичного». Графік дня має ту саму вісь 00–24, що й Today: дія дози — тиха дужка вгорі, час без кільця — прогалина, «зараз» — крапка. «Measure now» стоїть під графіком, а не значком у верхній панелі.</li>
+  <li>Тиск можна додати там, де його читають: кнопка «Add reading» у картці. Раніше запис був глибоко в Check-in.</li>
+  <li>Картки пульсу спокою і HRV за 30 днів стали двома рядками, що відкривають Trends: великі графіки там уже є.</li>
+  <li>Stress починається з самого дня: зони і графік дня тепер в одній картці. Зони — чотири тони одного кольору, з підписами й різною висотою, без зеленого і червоного.</li>
+  <li>Resilience перейшла вниз, під «Last 14 days»: вона не залежить від обраного дня. Кнопка «Breathe» більше не втиснута між картками.</li>
+  <li>Mind без смужки днів, бо це про тижні. Дози — пігулки над графіком, опитувальники — квітки з балом під ним: усе це сказали ви.</li>
+  <li>Дотик до результату опитувальника відкриває його, а не пропонує видалити. Результат має лише назву діапазону, без кольору «добре» чи «погано».</li>
+</ul></aside>

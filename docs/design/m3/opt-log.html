@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Circa · Options: things you logged</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght,ROND@1..1000,0..100&family=Roboto+Flex:wght@100..1000&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0..1,0&display=block">
+<style>
+/* Circa on Material 3 Expressive: the mockup kit. Tokens and components.
+   1 px = 1 dp, on a screen 344 px wide. Every class and element is listed, with an example, at the top of kit.js.
+   Rule: no colour literal below the palette blocks. A surface sets --cx-bg so drawings can cut a halo out of it. */
+
+/* ---- Palettes: Material tonal spot, generated (scratchpad tools/gen.mjs). Do not edit by hand. ---- */
+[data-pal="yours"] .light{--md-primary:#8C4F28;--md-on-primary:#FFFFFF;--md-primary-container:#FFDBC9;--md-on-primary-container:#6F3813;--md-inverse-primary:#FFB68D;--md-secondary:#765847;--md-on-secondary:#FFFFFF;--md-secondary-container:#FFDBC9;--md-on-secondary-container:#5C4131;--md-tertiary:#626032;--md-on-tertiary:#FFFFFF;--md-tertiary-container:#E9E5AB;--md-on-tertiary-container:#4A481D;--md-error:#BA1A1A;--md-on-error:#FFFFFF;--md-error-container:#FFDAD6;--md-on-error-container:#93000A;--md-surface-dim:#E7D7CF;--md-surface:#FFF8F6;--md-surface-bright:#FFF8F6;--md-surface-container-lowest:#FFFFFF;--md-surface-container-low:#FFF1EB;--md-surface-container:#FCEAE2;--md-surface-container-high:#F6E5DD;--md-surface-container-highest:#F0DFD7;--md-on-surface:#221A15;--md-on-surface-variant:#52443C;--md-surface-variant:#F4DED4;--md-outline:#85746B;--md-outline-variant:#D7C2B8;--md-inverse-surface:#382E29;--md-inverse-on-surface:#FFEDE5;--md-surface-tint:#8C4F28;--md-background:#FFF8F6;--md-on-background:#221A15;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#FFDBC9;--md-primary-fixed-dim:#FFB68D;--md-on-primary-fixed:#321200;--md-on-primary-fixed-variant:#6F3813;--md-secondary-fixed:#FFDBC9;--md-secondary-fixed-dim:#E5BFAA;--md-on-secondary-fixed:#2B160A;--md-on-secondary-fixed-variant:#5C4131;--md-tertiary-fixed:#E9E5AB;--md-tertiary-fixed-dim:#CDC991;--md-on-tertiary-fixed:#1E1C00;--md-on-tertiary-fixed-variant:#4A481D}
+[data-pal="yours"] .dark{--md-primary:#FFB68D;--md-on-primary:#532200;--md-primary-container:#6F3813;--md-on-primary-container:#FFDBC9;--md-inverse-primary:#8C4F28;--md-secondary:#E5BFAA;--md-on-secondary:#432B1D;--md-secondary-container:#5C4131;--md-on-secondary-container:#FFDBC9;--md-tertiary:#CDC991;--md-on-tertiary:#333208;--md-tertiary-container:#4A481D;--md-on-tertiary-container:#E9E5AB;--md-error:#FFB4AB;--md-on-error:#690005;--md-error-container:#93000A;--md-on-error-container:#FFDAD6;--md-surface-dim:#1A120D;--md-surface:#1A120D;--md-surface-bright:#413732;--md-surface-container-lowest:#140D08;--md-surface-container-low:#221A15;--md-surface-container:#271E19;--md-surface-container-high:#312823;--md-surface-container-highest:#3D332D;--md-on-surface:#F0DFD7;--md-on-surface-variant:#D7C2B8;--md-surface-variant:#52443C;--md-outline:#9F8D84;--md-outline-variant:#52443C;--md-inverse-surface:#F0DFD7;--md-inverse-on-surface:#382E29;--md-surface-tint:#FFB68D;--md-background:#1A120D;--md-on-background:#F0DFD7;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#FFDBC9;--md-primary-fixed-dim:#FFB68D;--md-on-primary-fixed:#321200;--md-on-primary-fixed-variant:#6F3813;--md-secondary-fixed:#FFDBC9;--md-secondary-fixed-dim:#E5BFAA;--md-on-secondary-fixed:#2B160A;--md-on-secondary-fixed-variant:#5C4131;--md-tertiary-fixed:#E9E5AB;--md-tertiary-fixed-dim:#CDC991;--md-on-tertiary-fixed:#1E1C00;--md-on-tertiary-fixed-variant:#4A481D}
+[data-pal="blue"] .light{--md-primary:#36618E;--md-on-primary:#FFFFFF;--md-primary-container:#D1E4FF;--md-on-primary-container:#194975;--md-inverse-primary:#A0CAFD;--md-secondary:#535F70;--md-on-secondary:#FFFFFF;--md-secondary-container:#D7E3F7;--md-on-secondary-container:#3B4858;--md-tertiary:#6B5778;--md-on-tertiary:#FFFFFF;--md-tertiary-container:#F2DAFF;--md-on-tertiary-container:#523F5F;--md-error:#BA1A1A;--md-on-error:#FFFFFF;--md-error-container:#FFDAD6;--md-on-error-container:#93000A;--md-surface-dim:#D8DAE0;--md-surface:#F8F9FF;--md-surface-bright:#F8F9FF;--md-surface-container-lowest:#FFFFFF;--md-surface-container-low:#F2F3FA;--md-surface-container:#ECEEF4;--md-surface-container-high:#E6E8EE;--md-surface-container-highest:#E1E2E8;--md-on-surface:#191C20;--md-on-surface-variant:#43474E;--md-surface-variant:#DFE2EB;--md-outline:#73777F;--md-outline-variant:#C3C7CF;--md-inverse-surface:#2E3135;--md-inverse-on-surface:#EFF0F7;--md-surface-tint:#36618E;--md-background:#F8F9FF;--md-on-background:#191C20;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#D1E4FF;--md-primary-fixed-dim:#A0CAFD;--md-on-primary-fixed:#001D36;--md-on-primary-fixed-variant:#194975;--md-secondary-fixed:#D7E3F7;--md-secondary-fixed-dim:#BBC7DB;--md-on-secondary-fixed:#101C2B;--md-on-secondary-fixed-variant:#3B4858;--md-tertiary-fixed:#F2DAFF;--md-tertiary-fixed-dim:#D7BEE4;--md-on-tertiary-fixed:#251431;--md-on-tertiary-fixed-variant:#523F5F}
+[data-pal="blue"] .dark{--md-primary:#A0CAFD;--md-on-primary:#003258;--md-primary-container:#194975;--md-on-primary-container:#D1E4FF;--md-inverse-primary:#36618E;--md-secondary:#BBC7DB;--md-on-secondary:#253140;--md-secondary-container:#3B4858;--md-on-secondary-container:#D7E3F7;--md-tertiary:#D7BEE4;--md-on-tertiary:#3B2948;--md-tertiary-container:#523F5F;--md-on-tertiary-container:#F2DAFF;--md-error:#FFB4AB;--md-on-error:#690005;--md-error-container:#93000A;--md-on-error-container:#FFDAD6;--md-surface-dim:#111418;--md-surface:#111418;--md-surface-bright:#36393E;--md-surface-container-lowest:#0B0E13;--md-surface-container-low:#191C20;--md-surface-container:#1D2024;--md-surface-container-high:#272A2F;--md-surface-container-highest:#32353A;--md-on-surface:#E1E2E8;--md-on-surface-variant:#C3C7CF;--md-surface-variant:#43474E;--md-outline:#8D9199;--md-outline-variant:#43474E;--md-inverse-surface:#E1E2E8;--md-inverse-on-surface:#2E3135;--md-surface-tint:#A0CAFD;--md-background:#111418;--md-on-background:#E1E2E8;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#D1E4FF;--md-primary-fixed-dim:#A0CAFD;--md-on-primary-fixed:#001D36;--md-on-primary-fixed-variant:#194975;--md-secondary-fixed:#D7E3F7;--md-secondary-fixed-dim:#BBC7DB;--md-on-secondary-fixed:#101C2B;--md-on-secondary-fixed-variant:#3B4858;--md-tertiary-fixed:#F2DAFF;--md-tertiary-fixed-dim:#D7BEE4;--md-on-tertiary-fixed:#251431;--md-on-tertiary-fixed-variant:#523F5F}
+[data-pal="green"] .light{--md-primary:#3B693A;--md-on-primary:#FFFFFF;--md-primary-container:#BCF0B4;--md-on-primary-container:#235024;--md-inverse-primary:#A1D39A;--md-secondary:#52634F;--md-on-secondary:#FFFFFF;--md-secondary-container:#D5E8CF;--md-on-secondary-container:#3B4B38;--md-tertiary:#38656A;--md-on-tertiary:#FFFFFF;--md-tertiary-container:#BCEBF0;--md-on-tertiary-container:#1F4D52;--md-error:#BA1A1A;--md-on-error:#FFFFFF;--md-error-container:#FFDAD6;--md-on-error-container:#93000A;--md-surface-dim:#D8DBD2;--md-surface:#F7FBF1;--md-surface-bright:#F7FBF1;--md-surface-container-lowest:#FFFFFF;--md-surface-container-low:#F1F5EC;--md-surface-container:#ECEFE6;--md-surface-container-high:#E6E9E0;--md-surface-container-highest:#E0E4DB;--md-on-surface:#191D17;--md-on-surface-variant:#424940;--md-surface-variant:#DEE5D8;--md-outline:#72796F;--md-outline-variant:#C2C9BD;--md-inverse-surface:#2D322C;--md-inverse-on-surface:#EEF2E9;--md-surface-tint:#3B693A;--md-background:#F7FBF1;--md-on-background:#191D17;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#BCF0B4;--md-primary-fixed-dim:#A1D39A;--md-on-primary-fixed:#002204;--md-on-primary-fixed-variant:#235024;--md-secondary-fixed:#D5E8CF;--md-secondary-fixed-dim:#BACCB3;--md-on-secondary-fixed:#101F0F;--md-on-secondary-fixed-variant:#3B4B38;--md-tertiary-fixed:#BCEBF0;--md-tertiary-fixed-dim:#A0CFD4;--md-on-tertiary-fixed:#002023;--md-on-tertiary-fixed-variant:#1F4D52}
+[data-pal="green"] .dark{--md-primary:#A1D39A;--md-on-primary:#0A390F;--md-primary-container:#235024;--md-on-primary-container:#BCF0B4;--md-inverse-primary:#3B693A;--md-secondary:#BACCB3;--md-on-secondary:#253423;--md-secondary-container:#3B4B38;--md-on-secondary-container:#D5E8CF;--md-tertiary:#A0CFD4;--md-on-tertiary:#00363B;--md-tertiary-container:#1F4D52;--md-on-tertiary-container:#BCEBF0;--md-error:#FFB4AB;--md-on-error:#690005;--md-error-container:#93000A;--md-on-error-container:#FFDAD6;--md-surface-dim:#10140F;--md-surface:#10140F;--md-surface-bright:#363A34;--md-surface-container-lowest:#0B0F0A;--md-surface-container-low:#191D17;--md-surface-container:#1D211B;--md-surface-container-high:#272B25;--md-surface-container-highest:#323630;--md-on-surface:#E0E4DB;--md-on-surface-variant:#C2C9BD;--md-surface-variant:#424940;--md-outline:#8C9388;--md-outline-variant:#424940;--md-inverse-surface:#E0E4DB;--md-inverse-on-surface:#2D322C;--md-surface-tint:#A1D39A;--md-background:#10140F;--md-on-background:#E0E4DB;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#BCF0B4;--md-primary-fixed-dim:#A1D39A;--md-on-primary-fixed:#002204;--md-on-primary-fixed-variant:#235024;--md-secondary-fixed:#D5E8CF;--md-secondary-fixed-dim:#BACCB3;--md-on-secondary-fixed:#101F0F;--md-on-secondary-fixed-variant:#3B4B38;--md-tertiary-fixed:#BCEBF0;--md-tertiary-fixed-dim:#A0CFD4;--md-on-tertiary-fixed:#002023;--md-on-tertiary-fixed-variant:#1F4D52}
+[data-pal="circa"] .light{--md-primary:#595992;--md-on-primary:#FFFFFF;--md-primary-container:#E2DFFF;--md-on-primary-container:#414178;--md-inverse-primary:#C2C1FF;--md-secondary:#5D5C71;--md-on-secondary:#FFFFFF;--md-secondary-container:#E2E0F9;--md-on-secondary-container:#454559;--md-tertiary:#795369;--md-on-tertiary:#FFFFFF;--md-tertiary-container:#FFD8EB;--md-on-tertiary-container:#5F3C51;--md-error:#BA1A1A;--md-on-error:#FFFFFF;--md-error-container:#FFDAD6;--md-on-error-container:#93000A;--md-surface-dim:#DCD9E0;--md-surface:#FCF8FF;--md-surface-bright:#FCF8FF;--md-surface-container-lowest:#FFFFFF;--md-surface-container-low:#F6F2FA;--md-surface-container:#F0ECF4;--md-surface-container-high:#EAE7EF;--md-surface-container-highest:#E4E1E9;--md-on-surface:#1B1B21;--md-on-surface-variant:#47464F;--md-surface-variant:#E4E1EC;--md-outline:#777680;--md-outline-variant:#C8C5D0;--md-inverse-surface:#303036;--md-inverse-on-surface:#F3EFF7;--md-surface-tint:#595992;--md-background:#FCF8FF;--md-on-background:#1B1B21;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#E2DFFF;--md-primary-fixed-dim:#C2C1FF;--md-on-primary-fixed:#15134A;--md-on-primary-fixed-variant:#414178;--md-secondary-fixed:#E2E0F9;--md-secondary-fixed-dim:#C6C4DD;--md-on-secondary-fixed:#1A1A2C;--md-on-secondary-fixed-variant:#454559;--md-tertiary-fixed:#FFD8EB;--md-tertiary-fixed-dim:#E9B9D2;--md-on-tertiary-fixed:#2F1124;--md-on-tertiary-fixed-variant:#5F3C51}
+[data-pal="circa"] .dark{--md-primary:#C2C1FF;--md-on-primary:#2A2A60;--md-primary-container:#414178;--md-on-primary-container:#E2DFFF;--md-inverse-primary:#595992;--md-secondary:#C6C4DD;--md-on-secondary:#2F2F42;--md-secondary-container:#454559;--md-on-secondary-container:#E2E0F9;--md-tertiary:#E9B9D2;--md-on-tertiary:#47263A;--md-tertiary-container:#5F3C51;--md-on-tertiary-container:#FFD8EB;--md-error:#FFB4AB;--md-on-error:#690005;--md-error-container:#93000A;--md-on-error-container:#FFDAD6;--md-surface-dim:#131318;--md-surface:#131318;--md-surface-bright:#39383F;--md-surface-container-lowest:#0E0E13;--md-surface-container-low:#1B1B21;--md-surface-container:#1F1F25;--md-surface-container-high:#2A292F;--md-surface-container-highest:#35343A;--md-on-surface:#E4E1E9;--md-on-surface-variant:#C8C5D0;--md-surface-variant:#47464F;--md-outline:#918F9A;--md-outline-variant:#47464F;--md-inverse-surface:#E4E1E9;--md-inverse-on-surface:#303036;--md-surface-tint:#C2C1FF;--md-background:#131318;--md-on-background:#E4E1E9;--md-shadow:#000000;--md-scrim:#000000;--md-primary-fixed:#E2DFFF;--md-primary-fixed-dim:#C2C1FF;--md-on-primary-fixed:#15134A;--md-on-primary-fixed-variant:#414178;--md-secondary-fixed:#E2E0F9;--md-secondary-fixed-dim:#C6C4DD;--md-on-secondary-fixed:#1A1A2C;--md-on-secondary-fixed-variant:#454559;--md-tertiary-fixed:#FFD8EB;--md-tertiary-fixed-dim:#E9B9D2;--md-on-tertiary-fixed:#2F1124;--md-on-tertiary-fixed-variant:#5F3C51}
+/* ---- end of palettes ---- */
+
+.light,.dark{
+  --cx-bg:var(--md-surface);
+  --cx-track:var(--md-outline-variant);                    /* hairlines: the scale, the hours ahead */
+  --cx-band:var(--md-outline);                             /* the usual band: the track, thickened */
+  --cx-mid:color-mix(in srgb,var(--md-primary) 74%,var(--md-surface-container));   /* light sleep: a mid tone of primary */
+  --cx-z1:color-mix(in srgb,var(--md-primary) 34%,var(--md-surface-container));    /* stress zones, restored to stressed */
+  --cx-z2:color-mix(in srgb,var(--md-primary) 56%,var(--md-surface-container));
+  --cx-z3:color-mix(in srgb,var(--md-primary) 78%,var(--md-surface-container));
+  --cx-z4:var(--md-primary);
+  --cx-font:"Google Sans Flex","Roboto Flex",Roboto,system-ui,sans-serif;
+  color:var(--md-on-surface);font:400 14px/20px var(--cx-font);letter-spacing:.1px;
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;text-align:left;
+}
+.light{color-scheme:light}.dark{color-scheme:dark}
+:where(.light,.dark),:where(.light,.dark) *{box-sizing:border-box}
+:where(.light,.dark) :where(button){font:inherit;letter-spacing:inherit;color:inherit;border:0;background:none;padding:0;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+:where(.light,.dark) :where(h1,h2,h3,p){margin:0;font:inherit}
+:where(.light,.dark) :where(b){font-weight:600}
+:where(.light,.dark) :where(i){font-style:normal}
+:where(.light,.dark) :focus-visible{outline:3px solid var(--md-primary);outline-offset:2px}
+:where(.light,.dark) svg{display:block}
+
+/* ---- Type scale ---- */
+.cx-display-l{font-size:57px;line-height:64px;letter-spacing:-.25px}
+.cx-display-m{font-size:45px;line-height:52px;letter-spacing:0}
+.cx-display-s{font-size:36px;line-height:44px;letter-spacing:0}
+.cx-headline-l{font-size:32px;line-height:40px;letter-spacing:0}
+.cx-headline-m{font-size:28px;line-height:36px;letter-spacing:0}
+.cx-headline-s{font-size:24px;line-height:32px;letter-spacing:0}
+.cx-title-l{font-size:22px;line-height:28px;letter-spacing:0}
+.cx-title-m{font-size:16px;line-height:24px;font-weight:500;letter-spacing:.1px}
+.cx-title-s{font-size:14px;line-height:20px;font-weight:500;letter-spacing:.1px}
+.cx-body-l{font-size:16px;line-height:24px;letter-spacing:.15px}
+.cx-body-m{font-size:14px;line-height:20px;letter-spacing:.1px}
+.cx-body-s{font-size:12px;line-height:16px;letter-spacing:.2px}
+.cx-label-l{font-size:14px;line-height:20px;font-weight:500;letter-spacing:.1px}
+.cx-label-m{font-size:12px;line-height:16px;font-weight:500;letter-spacing:.3px}
+.cx-label-s{font-size:11px;line-height:16px;font-weight:500;letter-spacing:.3px}
+.cx-em{font-weight:600}                                    /* the emphasized variant of any style */
+.cx-sub{color:var(--md-on-surface-variant)}                /* secondary text */
+/* hero figure: one numeral style. .l 57, default 45, .m 32, .s 22, .xs 17 */
+.cx-fig{font-size:45px;line-height:48px;font-weight:600;letter-spacing:-1px;font-variation-settings:"ROND" 100;white-space:nowrap}
+.cx-fig.l{font-size:57px;line-height:60px;letter-spacing:-1.5px}
+.cx-fig.m{font-size:32px;line-height:36px;letter-spacing:-.5px}
+.cx-fig.s{font-size:22px;line-height:28px;letter-spacing:-.2px}
+.cx-fig.xs{font-size:17px;line-height:20px;letter-spacing:0}
+/* the circa prefix: <i class="cx-c">c.</i>78   (no space after it; the kit sets the gap) */
+.cx-c{color:var(--md-on-surface-variant);font-weight:400;margin-right:.22em;letter-spacing:0;white-space:nowrap;font-variation-settings:normal}
+.cx-fig .cx-c{font-size:.4em;font-weight:500;margin-right:.3em}
+.cx-fig.s .cx-c,.cx-fig.xs .cx-c{font-size:.6em}
+/* value with unit: <span class="cx-val">54<small>bpm</small></span> */
+.cx-val{font-weight:600;white-space:nowrap}
+.cx-val small{font-size:.75em;font-weight:500;color:var(--md-on-surface-variant);margin-left:.22em}
+
+/* ---- Icons: Material Symbols Rounded, by ligature name ---- */
+.cx-ic{font-family:"Material Symbols Rounded";font-weight:400;font-style:normal;font-size:24px;line-height:1;letter-spacing:0;text-transform:none;white-space:nowrap;direction:ltr;
+  font-feature-settings:"liga";font-variation-settings:"FILL" 0;-webkit-font-smoothing:antialiased;user-select:none}
+:where(i,span).cx-ic{display:inline-block;width:1em;height:1em;overflow:hidden;flex:none;vertical-align:middle}
+.cx-ic.fill{font-variation-settings:"FILL" 1}
+.cx-ic.s{font-size:20px}.cx-ic.xs{font-size:18px}
+
+/* ---- Phone frame (build.py makes it) ---- */
+.cx-phone{position:relative;width:344px;height:760px;flex:none;border-radius:28px;overflow:hidden;background:var(--md-surface);box-shadow:0 0 0 1px var(--md-outline-variant)}
+.cx-scroll{height:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.cx-scroll::-webkit-scrollbar{display:none}
+.cx-statusbar{position:sticky;top:0;z-index:3;height:36px;padding:4px 22px 0;display:flex;align-items:center;justify-content:space-between;background:var(--md-surface);font-size:13px;font-weight:500}
+.cx-statusbar span{display:flex;gap:6px;align-items:center}
+.cx-statusbar .cx-ic{font-size:16px}
+[data-len="full"] .cx-phone{height:auto}
+[data-len="full"] .cx-scroll{height:auto;overflow:visible}
+[data-len="full"] .cx-statusbar,[data-len="full"] cx-toolbar{position:relative}
+
+/* ---- Top app bar ---- */
+.cx-appbar{display:grid;grid-template-columns:1fr auto auto;column-gap:8px;align-items:center;padding:8px 12px 16px 20px}
+.cx-appbar h1{font-size:32px;line-height:40px;font-weight:600;letter-spacing:-.4px}
+.cx-appbar p{grid-column:1/-1;color:var(--md-on-surface-variant)}
+.cx-appbar.back{grid-template-columns:auto 1fr auto auto;padding-left:8px}      /* with a leading arrow button */
+.cx-appbar.back h1{font-size:22px;line-height:28px;letter-spacing:0}
+.cx-appbar.back p{grid-column:2/-1}
+
+/* ---- Icon button ---- */
+.cx-ib{width:40px;height:40px;border-radius:20px;display:inline-grid;place-items:center;flex:none;color:var(--md-on-surface-variant);transition:border-radius .25s}
+.cx-ib:active{border-radius:12px}
+.cx-ib.tonal{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.cx-ib.filled{background:var(--md-primary);color:var(--md-on-primary)}
+
+/* ---- Floating toolbar: <cx-toolbar tab="today"> ---- */
+cx-toolbar{position:sticky;bottom:16px;z-index:4;display:flex;gap:2px;width:max-content;margin:24px auto 16px;padding:8px;border-radius:32px;
+  background:var(--md-surface-container-highest);
+  box-shadow:0 1px 3px color-mix(in srgb,var(--md-shadow) 28%,transparent),0 5px 12px 2px color-mix(in srgb,var(--md-shadow) 14%,transparent)}
+cx-toolbar button{height:48px;min-width:46px;border-radius:24px;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--md-on-surface-variant)}
+cx-toolbar button[aria-current]{padding:0 20px 0 16px;background:var(--md-primary);color:var(--md-on-primary);font-size:14px;font-weight:600}
+
+/* ---- Connected button group ---- */
+.cx-group{display:flex;gap:2px;margin:0 12px 16px}
+.cx-group>button{flex:1;height:40px;padding:0 12px;border-radius:8px;background:var(--md-surface-container-highest);color:var(--md-on-surface-variant);font-weight:500;white-space:nowrap;transition:border-radius .25s}
+.cx-group>button:first-child{border-radius:20px 8px 8px 20px}
+.cx-group>button:last-child{border-radius:8px 20px 20px 8px}
+.cx-group>button.sel{border-radius:20px;background:var(--md-primary);color:var(--md-on-primary);font-weight:600}
+.cx-card .cx-group,.cx-sheet-h .cx-group{margin:0}
+
+/* ---- Day strip ---- */
+.cx-days{display:flex;justify-content:space-between;margin:0 12px 16px;padding:0 2px}
+.cx-days>button{width:42px;padding:8px 0 6px;border-radius:21px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--md-on-surface-variant);font-size:11px;line-height:16px;font-weight:500}
+.cx-days>button.sel{--cx-bg:var(--md-secondary-container);background:var(--cx-bg);color:var(--md-on-secondary-container);font-weight:600}
+
+/* ---- Cards ---- */
+.cx-card{--cx-bg:var(--md-surface-container);background:var(--cx-bg);border-radius:28px;margin:0 12px 12px;padding:16px}
+.cx-card.high{--cx-bg:var(--md-surface-container-high)}
+.cx-card.em{--cx-bg:var(--md-primary-container);color:var(--md-on-primary-container)}        /* the one emphasised card */
+.cx-card.em2{--cx-bg:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.cx-card.em .cx-sub,.cx-card.em2 .cx-sub,.cx-card.em .cx-c,.cx-card.em2 .cx-c{color:inherit}
+.cx-card .cx-card{--cx-bg:var(--md-surface-container-high);margin:12px 0 0;border-radius:16px;padding:12px}   /* a card in a card: one step higher */
+.cx-card-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}     /* title row inside a card */
+.cx-card.line{display:flex;align-items:center;gap:12px;width:calc(100% - 24px);text-align:left}                                      /* a card that is one row */
+.cx-card.line .cx-row-t>*{display:block}
+.cx-card-f{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}          /* action row at the foot of a card */
+.cx-duo{display:flex;gap:2px;margin:0 12px 12px}                                                            /* two cards side by side */
+.cx-duo>.cx-card{flex:1;min-width:0;margin:0;border-radius:28px 4px 4px 28px;display:flex;align-items:center;gap:10px;padding:14px 12px}
+.cx-duo>.cx-card:last-child{border-radius:4px 28px 28px 4px}
+.cx-duo>.cx-card{text-align:left}
+.cx-duo>.cx-card>div>*{display:block;white-space:nowrap}
+
+/* ---- Section header ---- */
+.cx-sec{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:24px 20px 8px;font-size:14px;line-height:20px;font-weight:600;letter-spacing:.1px;color:var(--md-primary)}
+.cx-sec span{font-size:12px;line-height:16px;font-weight:400;color:var(--md-on-surface-variant)}
+
+/* ---- Hero: ring, then the word, the sentence and the band ---- */
+.cx-hero{display:flex;align-items:center;gap:16px;margin:4px 20px 12px}
+.cx-hero-t{flex:1;min-width:0}
+.cx-hero-t p{color:var(--md-on-surface-variant);margin:2px 0 8px}
+.cx-hero-t cx-band+*{display:block;margin-top:2px}
+
+/* ---- Grouped list ---- */
+.cx-list{display:grid;gap:2px;margin:0 12px 12px}
+.cx-row{--cx-bg:var(--md-surface-container);background:var(--cx-bg);border-radius:4px;min-height:64px;padding:10px 16px;display:flex;align-items:center;gap:12px;text-align:left;width:100%}
+.cx-list>.cx-row:first-child{border-top-left-radius:24px;border-top-right-radius:24px}
+.cx-list>.cx-row:last-child{border-bottom-left-radius:24px;border-bottom-right-radius:24px}
+.cx-row-t{flex:1;min-width:0}
+.cx-row-t>b{display:block;font-size:16px;line-height:24px;font-weight:400;letter-spacing:.1px}
+.cx-row-t>span{display:block;color:var(--md-on-surface-variant)}
+.cx-row-v{font-size:16px;line-height:24px;font-weight:600;white-space:nowrap;text-align:right}
+.cx-row-v small{font-size:12px;font-weight:500;color:var(--md-on-surface-variant);margin-left:3px}
+.cx-row-b{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none}    /* trailing block: value over its band */
+.cx-row>.cx-ic:last-child{color:var(--md-on-surface-variant);margin-right:-6px}          /* chevron */
+.cx-lead{width:40px;height:40px;border-radius:20px;display:grid;place-items:center;flex:none;background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.cx-card.em2 .cx-lead{background:var(--md-secondary);color:var(--md-on-secondary)}
+.cx-card .cx-list{margin:8px 0 0;gap:0}                                                  /* a list inside a card: plain rows */
+.cx-card .cx-list .cx-row{background:none;border-radius:0;padding:6px 0;min-height:48px}
+
+/* ---- Switch (icon in the thumb) ---- */
+.cx-switch{position:relative;display:inline-block;flex:none;width:52px;height:32px;border-radius:16px;border:2px solid var(--md-outline);background:var(--md-surface-container-highest)}
+.cx-switch::after{content:"close";font:400 16px/24px "Material Symbols Rounded";font-feature-settings:"liga";text-align:center;overflow:hidden;
+  position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:12px;background:var(--md-outline);color:var(--md-surface-container-highest)}
+.cx-switch.on{background:var(--md-primary);border-color:var(--md-primary)}
+.cx-switch.on::after{content:"check";left:22px;background:var(--md-on-primary);color:var(--md-primary)}
+
+/* ---- Buttons: one height ---- */
+.cx-btn{height:48px;padding:0 24px;border-radius:24px;display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none;font-size:15px;line-height:20px;font-weight:600;white-space:nowrap;transition:border-radius .25s}
+.cx-btn:active{border-radius:12px}
+.cx-btn .cx-ic{font-size:20px;margin-left:-6px}
+.cx-btn.filled{background:var(--md-primary);color:var(--md-on-primary)}
+.cx-btn.tonal{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.cx-btn.text{padding:0 12px;color:var(--md-primary)}
+.cx-btn.wide{display:flex;width:100%}
+
+/* ---- Chips ---- */
+.cx-chips{display:flex;flex-wrap:wrap;gap:8px}
+.cx-chip{height:32px;padding:0 14px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--md-outline);display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:500;color:var(--md-on-surface);white-space:nowrap}
+.cx-chip .cx-ic{font-size:18px;margin-left:-6px;color:var(--md-primary)}
+.cx-chip.sel{background:var(--md-secondary-container);color:var(--md-on-secondary-container);box-shadow:none}
+.cx-chip.sel .cx-ic{color:inherit}
+.cx-chips.scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.cx-hero+.cx-chips{margin:0 20px 16px}
+.cx-card .cx-chips{margin-top:10px}
+.cx-more>.cx-sec:first-child{margin-top:4px}
+
+/* ---- Tag, foot line ---- */
+.cx-tag{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:8px;background:var(--md-surface-container-highest);color:var(--md-on-surface-variant);font-size:12px;font-weight:500;white-space:nowrap}
+.cx-tag .cx-ic{font-size:14px}
+.cx-foot{margin:20px 24px 0;color:var(--md-on-surface-variant);font-size:12px;line-height:16px;text-align:center}
+
+/* ---- Bottom sheet ---- */
+.cx-under{position:absolute;inset:0 0 auto;height:760px;padding-top:36px;overflow:hidden;pointer-events:none}          /* the screen behind the sheet */
+.cx-scrim{position:absolute;inset:0;z-index:5;background:color-mix(in srgb,var(--md-scrim) 42%,transparent)}
+.cx-sheet{--cx-bg:var(--md-surface-container-low);position:relative;z-index:6;margin-top:64px;min-height:696px;padding:0 0 28px;background:var(--cx-bg);border-radius:28px 28px 0 0}
+.cx-sheet::before{content:"";display:block;width:32px;height:4px;border-radius:2px;background:var(--md-outline);margin:0 auto;position:relative;top:14px}
+.cx-sheet-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:30px 12px 16px 20px}
+.cx-sheet-h .cx-group{width:176px}
+.cx-sheet-h .cx-group>button{height:36px}
+
+/* ---- Tiles: a shape with its label, to tap ---- */
+.cx-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 4px}
+.cx-tiles.three{grid-template-columns:repeat(3,1fr)}
+.cx-tiles.five{grid-template-columns:repeat(5,1fr)}
+.cx-tile{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;line-height:16px;font-weight:500;color:var(--md-on-surface-variant);text-align:center}
+.cx-tile.on{color:var(--md-on-surface);font-weight:600}
+
+/* ---- Expand in place ---- */
+.cx-expand>.cx-more{display:none}
+.cx-expand.open>.cx-more{display:block}
+[data-cx-toggle]{cursor:pointer}
+.cx-turn{transition:transform .25s}
+.cx-expand.open .cx-turn{transform:rotate(180deg)}
+
+/* ---- Drawings (kit.js) ---- */
+cx-ring{display:inline-grid;place-items:center;flex:none;vertical-align:middle}
+cx-ring>svg,cx-ring>.cx-mid{grid-area:1/1}
+cx-ring>.cx-mid{display:flex;flex-direction:column;align-items:center;text-align:center}
+cx-band,cx-chart,cx-shape{display:inline-block;flex:none;vertical-align:middle}
+cx-dayline{display:block;position:relative}
+cx-shape{position:relative;--cx-sbg:var(--md-secondary-container);--cx-sfg:var(--md-on-secondary-container)}
+cx-shape[kind="feeling"]{--cx-sbg:var(--md-tertiary-container);--cx-sfg:var(--md-on-tertiary-container)}
+cx-shape[on]{--cx-sbg:var(--md-secondary);--cx-sfg:var(--md-on-secondary)}            /* logged or chosen */
+cx-shape[kind="feeling"][on]{--cx-sbg:var(--md-tertiary);--cx-sfg:var(--md-on-tertiary)}
+cx-shape>span{position:absolute;inset:0;display:grid;place-items:center;color:var(--cx-sfg);font-weight:600}
+.cx-t{font:500 11px/1 var(--cx-font);letter-spacing:.2px;fill:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.cx-t.b{font-weight:600;font-size:12px;fill:var(--md-on-surface)}
+.cx-dl-scroll{overflow-x:auto;scrollbar-width:none}
+.cx-dl-scroll::-webkit-scrollbar{display:none}
+.cx-lens{position:absolute;left:50%;top:0;width:52px;margin-left:-26px;border-radius:16px;box-shadow:inset 0 0 0 2px var(--md-primary);pointer-events:none}
+.cx-lens b{position:absolute;left:50%;top:-12px;transform:translateX(-50%);height:24px;padding:0 10px;border-radius:12px;background:var(--md-primary);color:var(--md-on-primary);font-size:12px;line-height:24px;font-weight:600;white-space:nowrap}
+
+/* ---- Settle: the stroke draws, the dot lands last with one small overshoot ---- */
+.cx-settle .cx-arc{stroke-dasharray:var(--cx-len) 9999px;animation:cx-draw .9s cubic-bezier(.3,.8,.25,1) both}
+.cx-settle .cx-rest{animation:cx-fade .5s .5s both}
+.cx-settle .cx-dot{transform-box:fill-box;transform-origin:center;animation:cx-land .45s .8s cubic-bezier(.3,.7,.4,1) both}
+.cx-sync{animation:cx-travel 2.2s cubic-bezier(.45,.05,.3,1) both}                     /* syncing: the gap travels once */
+@keyframes cx-draw{from{stroke-dashoffset:var(--cx-len)}}
+@keyframes cx-fade{from{opacity:0}}
+@keyframes cx-land{0%{transform:scale(0)}65%{transform:scale(1.22)}100%{transform:scale(1)}}
+@keyframes cx-travel{from{stroke-dashoffset:var(--cx-from)}}
+@media (prefers-reduced-motion:reduce){
+  .cx-settle *,.cx-sync{animation:none!important}
+  :where(.light,.dark) *{transition:none!important}
+}
+
+/* ---- The design-language sheet (src/system.html) ---- */
+.cx-s{padding:28px 24px 0}
+.cx-s>h2{font-size:22px;line-height:28px;font-weight:600;margin-bottom:4px}
+.cx-s>p{color:var(--md-on-surface-variant);max-width:560px;margin-bottom:16px}
+.cx-s-grid{display:flex;flex-wrap:wrap;gap:20px 24px;align-items:flex-end}
+.cx-s-grid.top{align-items:flex-start}
+.cx-s-grid.six{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:20px 12px;align-items:start}
+.cx-s-item{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;font-size:12px;line-height:16px;color:var(--md-on-surface-variant)}
+.cx-s-item b,.cx-s-item .cx-fig{display:block;color:var(--md-on-surface)}
+.cx-s-item.left{align-items:flex-start;text-align:left}
+.cx-s-sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:2px;border-radius:20px;overflow:hidden}
+.cx-s-sw>div{height:56px;padding:8px 12px;font-size:12px;line-height:16px;font-weight:500;display:flex;align-items:flex-end}
+.cx-s-type>div{display:flex;align-items:baseline;gap:16px;margin-bottom:6px}
+.cx-s-type>div>span:first-child{flex:none;width:172px;font-size:12px;line-height:16px;color:var(--md-on-surface-variant)}
+.cx-s .cx-card,.cx-s .cx-list,.cx-s .cx-group,.cx-s .cx-days{margin-left:0;margin-right:0}
+.cx-s-phone{width:320px;max-width:100%}
+
+html,body{margin:0;padding:0}
+.cx-page{max-width:712px;margin:0 auto;font-family:var(--font-sans,system-ui);color:var(--foreground,#111)}
+.cx-ctl{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin:0 0 14px;font-size:13px;line-height:18px}
+.cx-ctl>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cx-ctl button{font:inherit;color:inherit;height:28px;padding:0 12px;border-radius:14px;border:1px solid var(--border,rgba(128,128,128,.35));background:none;cursor:pointer}
+.cx-ctl button[aria-pressed="true"]{background:var(--secondary,rgba(128,128,128,.15));font-weight:600}
+.cx-pair{display:flex;flex-wrap:wrap;gap:20px;justify-content:center;padding:1px}
+.cx-sysframe{border-radius:28px;padding:1px 0 28px;background:var(--md-surface);overflow:hidden}
+.cx-notes{margin:18px 0 0;font-size:13px;line-height:19px}
+.cx-notes ul{margin:0;padding-left:18px}
+.cx-notes li{margin:0 0 4px}
+</style></head>
+<body>
+<div class="cx-page" data-pal="yours" data-len="device">
+<div class="cx-ctl"><div role="group" aria-label="Wallpaper"><span>Wallpaper</span><button type="button" value="pal=yours" aria-pressed="true">Yours</button><button type="button" value="pal=blue" aria-pressed="false">Blue</button><button type="button" value="pal=green" aria-pressed="false">Green</button><button type="button" value="pal=circa" aria-pressed="false">Circa</button></div><div role="group" aria-label="Theme"><span>Theme</span><button type="button" value="mode=light" aria-pressed="true">Light</button><button type="button" value="mode=dark" aria-pressed="false">Dark</button></div></div>
+<div class="cx-sysframe light">
+<style>
+.ol-cols{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-start}
+.ol-col{width:320px;max-width:100%}
+.ol-cap{font-size:12px;line-height:16px;color:var(--md-on-surface-variant);margin:14px 4px 8px}
+.ol-cap b{color:var(--md-on-surface);font-weight:600}
+.ol-col>.ol-cap:first-child{margin-top:0}
+.ol-idea{border-left:2px solid var(--md-on-surface);padding-left:12px}
+.ol-day{position:relative}
+.ol-day>span>svg{position:absolute;left:0;top:0;pointer-events:none}
+.ol-svg svg{display:block}
+.ol-t{font-weight:400;opacity:.8;font-variant-numeric:tabular-nums}
+.ol-more{height:36px;margin:2px 0 -6px -12px}
+/* A: the notch as a list lead, and the slider whose handle is the same bar */
+.ol-nl{display:inline-flex;align-items:center;gap:10px;flex:none;color:var(--md-on-surface)}
+.ol-nl::before{content:"";width:2px;height:24px;border-radius:1px;background:currentColor}
+.ol-q{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 6px}
+.ol-q:first-child{margin-top:0}
+/* B: plain icon lead, icon toggle buttons */
+.ol-pl{color:var(--md-on-surface-variant);margin:0 4px}
+.ol-tg{width:48px;height:48px;border-radius:24px;display:grid;place-items:center;background:var(--md-surface-container-highest);color:var(--md-on-surface-variant)}
+.ol-tg.on{border-radius:14px;background:var(--md-secondary);color:var(--md-on-secondary)}
+.ol-tg.s{width:44px;height:44px;border-radius:22px}.ol-tg.s.on{border-radius:13px}
+.cx-tile small{display:block;font-size:11px;line-height:12px;font-weight:400;margin-top:-4px;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.ol-key{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:8px;color:var(--md-on-surface-variant)}
+.ol-key span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.ol-key .cx-ic{font-size:14px;color:var(--md-on-surface)}
+/* C: words only */
+.ol-led{margin:10px -12px 0;display:grid;gap:2px}
+.ol-led>button{display:flex;gap:12px;align-items:baseline;width:100%;padding:8px 12px;border-radius:12px;text-align:left}
+.ol-led>button>b{flex:none;width:72px;font-weight:600}
+.ol-led>button.sel{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.ol-tm{flex:none;width:48px;font-size:16px;line-height:24px;font-weight:600;font-variant-numeric:tabular-nums}
+.ol-in{display:inline-flex;align-items:center;gap:2px;height:32px;padding:0 6px 0 12px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--md-outline);font-size:14px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ol-in .cx-ic{font-size:18px;color:var(--md-on-surface-variant)}
+.ol-add{width:32px;height:32px;margin-left:-4px}
+.ol-rows .cx-row{min-height:44px!important;padding:4px 0!important;gap:8px}
+.cx-card .ol-rows{margin-top:0}
+/* the comparison */
+.ol-cmp{display:grid;grid-template-columns:120px 1fr 1fr;gap:2px;border-radius:24px;overflow:hidden;max-width:664px}
+.ol-cmp>div{background:var(--md-surface-container);padding:12px 14px;font-size:13px;line-height:19px}
+.ol-cmp>.h{font-size:12px;font-weight:600;color:var(--md-on-surface-variant);padding:8px 14px}
+.ol-cmp b{font-weight:600}
+.ol-rec{margin-top:16px;max-width:664px;padding:16px 20px;border-radius:24px;background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.ol-rec p+p{margin-top:8px}
+</style>
+
+<section class="cx-s">
+  <h1 class="cx-headline-l cx-em">Те, що записали ви: три варіанти</h1>
+  <p style="margin-top:6px">Сімейство фігур (печиво, пігулка, квітка, самоцвіт на ніжках) прибрано повністю. Нижче три різні відповіді на одне питання: як показати те, що сказали ви, поруч із тим, що виміряло кільце. Лінія дня, штрих, проміжок і крапка не змінюються. Кожен варіант намальовано в п'яти місцях у справжньому розмірі; категорії ніде не розрізняються кольором.</p>
+</section>
+
+<!-- ===================================================== A ===================================================== -->
+<section class="cx-s">
+  <h2>A · Зарубка</h2>
+  <p class="ol-idea">Запис — це слід вашої руки впоперек штриха: коротка вертикальна риска, що розрізає лінію. Штрих лежить — це виміряло кільце; риска стоїть — це сказали ви. Що саме це було, кажуть слово й проста іконка в списку поруч, на лінії іконок немає. Те, що триває (дія дози, денний сон), — тонка дужка від зарубки.</p>
+  <div class="ol-cols">
+    <div class="ol-col">
+      <p class="ol-cap"><b>1 · Today, картка My day.</b> Кава 08:40 і доза 09:00 стоять поруч як подвійна зарубка: риска має 2 px, найменший крок 4 px, тож перекриття не буває за жодної щільності. Дужка дози закінчується крапками, бо «до c. 15:00» — оцінка. Рядки йдуть у порядку часу, як зарубки зліва направо.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">My day</h3><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
+        <div class="ol-day"><cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" label="Asleep until 06:52. Coffee 08:40, dose 09:00 active until about 15:00, lunch 12:30. Ring off 16:05 to 16:40. Now 19:40."></cx-dayline><span data-ol="dayA:q"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">pill</i></span><div class="cx-row-t"><b>Dose</b><span>Active until <i class="cx-c">c.</i>15:00</span></div><span class="cx-row-v">09:00</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">restaurant</i></span><div class="cx-row-t"><b>Lunch</b></div><span class="cx-row-v">12:30</span></div>
+        </div>
+        <div class="cx-card-f"><span class="cx-body-s cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
+      </section>
+      <p class="ol-cap"><b>Щільний день, вісім записів.</b> Три пари ближчі за 20 хв; денний сон має обидва кінці, тому його дужка закрита.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">Saturday 19 December</h3><span class="cx-body-s cx-sub">8 logged</span></div>
+        <div class="ol-day"><cx-dayline now="24:05" hr spans="asleep 00:00-07:35, asleep 23:20-24:00" label="A day with eight entries"></cx-dayline><span data-ol="dayA:b"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">airline_seat_flat</i></span><div class="cx-row-t"><b>Nap</b><span>40 min</span></div><span class="cx-row-v">15:30</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">wine_bar</i></span><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-row-v">20:15</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">restaurant</i></span><div class="cx-row-t"><b>Meal</b></div><span class="cx-row-v">20:30</span></div>
+        </div>
+        <button class="cx-btn text ol-more">5 earlier</button>
+      </section>
+      <p class="ol-cap"><b>3 · Fill in, вибір.</b> «I had» — стандартні filter chips із іконкою; записане сьогодні позначене й показує час. Energy і Mood — стандартний слайдер із п'ятьма зупинками: його ручка — та сама вертикальна риска.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">I had</span><span class="cx-body-s cx-sub">at 11:30 · tap again to remove</span></div>
+        <div class="cx-chips">
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Coffee <span class="ol-t">08:40</span></button>
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Dose <span class="ol-t">09:00</span></button>
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Meal <span class="ol-t">12:30</span></button>
+          <button class="cx-chip"><i class="cx-ic">cookie</i>Snack</button>
+          <button class="cx-chip"><i class="cx-ic">bolt</i>Energy drink</button>
+          <button class="cx-chip"><i class="cx-ic">wine_bar</i>Alcohol</button>
+          <button class="cx-chip"><i class="cx-ic">smoking_rooms</i>Nicotine</button>
+          <button class="cx-chip"><i class="cx-ic">airline_seat_flat</i>Nap</button>
+        </div>
+      </section>
+      <section class="cx-card">
+        <div class="ol-q"><span class="cx-title-s">Energy <span class="cx-sub">· 3 of 5</span></span><span class="cx-body-s cx-sub">flat to wired</span></div>
+        <div class="ol-svg" data-ol="slider:2" role="slider" aria-label="Energy" aria-valuemin="1" aria-valuemax="5" aria-valuenow="3"></div>
+        <div class="ol-q"><span class="cx-title-s">Mood <span class="cx-sub">· 4 of 5</span></span><span class="cx-body-s cx-sub">low to good</span></div>
+        <div class="ol-svg" data-ol="slider:3" role="slider" aria-label="Mood" aria-valuemin="1" aria-valuemax="5" aria-valuenow="4"></div>
+        <div class="cx-chips" style="margin-top:16px">
+          <button class="cx-chip"><i class="cx-ic">blur_on</i>Overstimulated</button>
+          <button class="cx-chip"><i class="cx-ic">mode_standby</i>Numb</button>
+          <button class="cx-chip"><i class="cx-ic">airwave</i>Anxious</button>
+          <button class="cx-chip"><i class="cx-ic">local_fire_department</i>Irritable</button>
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Focused</button>
+          <button class="cx-chip"><i class="cx-ic">foggy</i>Foggy</button>
+        </div>
+      </section>
+    </div>
+    <div class="ol-col">
+      <p class="ol-cap"><b>2 · Fill in, лінія під лінзою.</b> Тут є місце, тому зарубка підписана словом і часом; сусідні підписи стають на два рівні, і зарубка раннього запису вища. Пунктирна риска в лінзі — місце, куди стане новий запис. Дужка дози йде під лінією.</p>
+      <section class="cx-card"><div class="ol-svg" data-ol="tallA"></div></section>
+      <p class="ol-cap"><b>4 · У списках.</b> Та сама риска веде рядок, іконка проста, без підкладки.</p>
+      <p class="ol-cap">Запис у My day</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div></div>
+      <p class="ol-cap">Settings › Today and logging › My day tiles</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div></div>
+      <p class="ol-cap">Trends › What affects you</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-nl"><i class="cx-ic">wine_bar</i></span><div class="cx-row-t"><b>Alcohol</b><span>Sleep score <i class="cx-c">c.</i>8 lower</span></div><span class="cx-label-l cx-em">Clear</span><i class="cx-ic">expand_more</i></div></div>
+      <p class="ol-cap"><b>5 · На графіку.</b> Під графіком — по одній волосині на кожну річ із зарубками в її дні, підписаній словом. Це та сама граматика, що й лінія дня, і вона читається за будь-якого розміру. 19 грудня є в обох рядках.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score</span><span class="cx-body-s cx-sub">23 Nov – 22 Dec</span></div>
+        <div class="ol-svg" data-ol="chartA" role="img" aria-label="Sleep score over 30 days with the days of alcohol and of a late meal marked under it"></div>
+      </section>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">3-day average</span></div>
+        <div class="ol-svg" data-ol="moodA" role="img" aria-label="Mood over a month with dose steps to 10 mg and 20 mg"></div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<!-- ===================================================== B ===================================================== -->
+<section class="cx-s">
+  <h2>B · Своя доріжка</h2>
+  <p class="ol-idea">У дня дві паралельні доріжки. Штрих — це кільце. Тиха смуга над ним — це ви: прості іконки без фігур і без заливки, кожна у своєму місці за часом, тонка волосина веде до точної хвилини. Лінії ніхто не торкається; щоденник і сенсор розділені місцем, а не кольором.</p>
+  <div class="ol-cols">
+    <div class="ol-col">
+      <p class="ol-cap"><b>1 · Today, картка My day.</b> Іконці потрібно 18 px. Кава й доза розсуваються в боки, а волосини показують їхній справжній час. Понад три записи за годину згортаються в першу іконку та «+2». Тривалість — тонка лінія під смугою.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">My day</h3><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
+        <div class="ol-day"><cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" label="Asleep until 06:52. Coffee 08:40, dose 09:00 active until about 15:00, lunch 12:30. Ring off 16:05 to 16:40. Now 19:40."></cx-dayline><span data-ol="dayB:q"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><i class="cx-ic ol-pl">restaurant</i><div class="cx-row-t"><b>Lunch</b></div><span class="cx-row-v">12:30</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">pill</i><div class="cx-row-t"><b>Dose</b><span>Active until <i class="cx-c">c.</i>15:00</span></div><span class="cx-row-v">09:00</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">coffee</i><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div>
+        </div>
+        <div class="cx-card-f"><span class="cx-body-s cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
+      </section>
+      <p class="ol-cap"><b>Щільний день, вісім записів.</b> Три пари розсунуто; смуга заповнена, але нічого не перекривається.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">Saturday 19 December</h3><span class="cx-body-s cx-sub">8 logged</span></div>
+        <div class="ol-day"><cx-dayline now="24:05" hr spans="asleep 00:00-07:35, asleep 23:20-24:00" label="A day with eight entries"></cx-dayline><span data-ol="dayB:b"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><i class="cx-ic ol-pl">restaurant</i><div class="cx-row-t"><b>Meal</b></div><span class="cx-row-v">20:30</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">wine_bar</i><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-row-v">20:15</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">airline_seat_flat</i><div class="cx-row-t"><b>Nap</b><span>40 min</span></div><span class="cx-row-v">15:30</span></div>
+        </div>
+        <button class="cx-btn text ol-more">5 earlier</button>
+      </section>
+      <p class="ol-cap"><b>3 · Fill in, вибір.</b> Стандартні icon toggle buttons: кругла тиха кнопка — пропозиція, заокруглений квадрат із заливкою — записано. Energy і Mood — п'ять таких самих кнопок у ряд.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">I had</span><span class="cx-body-s cx-sub">at 11:15 · tap again to remove</span></div>
+        <div class="cx-tiles">
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">coffee</i></span>Coffee<small>08:40</small></button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">bolt</i></span>Energy drink</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">wine_bar</i></span>Alcohol</button>
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">restaurant</i></span>Meal<small>12:30</small></button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">cookie</i></span>Snack</button>
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">pill</i></span>Dose<small>09:00</small></button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">smoking_rooms</i></span>Nicotine</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">airline_seat_flat</i></span>Nap</button>
+        </div>
+      </section>
+      <section class="cx-card">
+        <div class="ol-q"><span class="cx-title-s">Energy</span><span class="cx-body-s cx-sub">flat to wired</span></div>
+        <div class="cx-tiles five">
+          <button class="cx-tile" aria-label="Energy 1 of 5"><span class="ol-tg s"><i class="cx-ic">battery_1_bar</i></span></button>
+          <button class="cx-tile" aria-label="Energy 2 of 5"><span class="ol-tg s"><i class="cx-ic">battery_2_bar</i></span></button>
+          <button class="cx-tile on" aria-label="Energy 3 of 5, chosen"><span class="ol-tg s on"><i class="cx-ic">battery_4_bar</i></span></button>
+          <button class="cx-tile" aria-label="Energy 4 of 5"><span class="ol-tg s"><i class="cx-ic">battery_5_bar</i></span></button>
+          <button class="cx-tile" aria-label="Energy 5 of 5"><span class="ol-tg s"><i class="cx-ic">battery_full</i></span></button>
+        </div>
+        <div class="ol-q"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">low to good</span></div>
+        <div class="cx-tiles five">
+          <button class="cx-tile" aria-label="Mood 1 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_very_dissatisfied</i></span></button>
+          <button class="cx-tile" aria-label="Mood 2 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_dissatisfied</i></span></button>
+          <button class="cx-tile" aria-label="Mood 3 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_neutral</i></span></button>
+          <button class="cx-tile on" aria-label="Mood 4 of 5, chosen"><span class="ol-tg s on"><i class="cx-ic">sentiment_satisfied</i></span></button>
+          <button class="cx-tile" aria-label="Mood 5 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_very_satisfied</i></span></button>
+        </div>
+        <div class="cx-tiles three" style="margin-top:18px">
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">blur_on</i></span>Overstimulated</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">mode_standby</i></span>Numb</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">airwave</i></span>Anxious</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">local_fire_department</i></span>Irritable</button>
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">center_focus_strong</i></span>Focused</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">foggy</i></span>Foggy</button>
+        </div>
+      </section>
+    </div>
+    <div class="ol-col">
+      <p class="ol-cap"><b>2 · Fill in, лінія під лінзою.</b> У смузі під іконкою стоїть її час. Плюс у лінзі — місце нового запису. Кава й доза (12 px одна від одної) розсунуті так само, як на Today.</p>
+      <section class="cx-card"><div class="ol-svg" data-ol="tallB"></div></section>
+      <p class="ol-cap"><b>4 · У списках.</b> Звичайна провідна іконка списку Material, без підкладки.</p>
+      <p class="ol-cap">Запис у My day</p>
+      <div class="cx-list"><div class="cx-row"><i class="cx-ic ol-pl">coffee</i><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div></div>
+      <p class="ol-cap">Settings › Today and logging › My day tiles</p>
+      <div class="cx-list"><div class="cx-row"><i class="cx-ic ol-pl">coffee</i><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div></div>
+      <p class="ol-cap">Trends › What affects you</p>
+      <div class="cx-list"><div class="cx-row"><i class="cx-ic ol-pl">wine_bar</i><div class="cx-row-t"><b>Alcohol</b><span>Sleep score <i class="cx-c">c.</i>8 lower</span></div><span class="cx-label-l cx-em">Clear</span><i class="cx-ic">expand_more</i></div></div>
+      <p class="ol-cap"><b>5 · На графіку.</b> Та сама смуга лягає під графік: іконка один раз на початку смуги, далі по рисці на кожен день. Іконка на кожен день не вмістилася б (день має 9 px).</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score</span><span class="cx-body-s cx-sub">23 Nov – 22 Dec</span></div>
+        <div class="ol-svg" data-ol="chartB" role="img" aria-label="Sleep score over 30 days with a lane for alcohol and a lane for a late meal under it"></div>
+        <p class="cx-body-s ol-key"><span><i class="cx-ic">wine_bar</i>alcohol, 3 days</span><span><i class="cx-ic">restaurant</i>late meal, 5 days</span></p>
+      </section>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">3-day average</span></div>
+        <div class="ol-svg" data-ol="moodB" role="img" aria-label="Mood over a month with dose steps to 10 mg and 20 mg"></div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<!-- ===================================================== C ===================================================== -->
+<section class="cx-s">
+  <h2>C · Слова</h2>
+  <p class="ol-idea">Лінія належить лише кільцю і лишається чистою. Щоденник — це слова з часом, зібрані за частинами дня: «Coffee 08:40». Жодних іконок і жодних позначок на лінії; лінія лише показує дужкою, де лежить вибрана частина дня. На графіку показано одну річ за раз, яку обирають чипом.</p>
+  <div class="ol-cols">
+    <div class="ol-col">
+      <p class="ol-cap"><b>1 · Today, картка My day.</b> Стикатися нема чому: кава й доза — два слова в одному рядку, текст просто переноситься. Дотик до рядка показує цю частину дня дужкою над лінією.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">My day</h3><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
+        <div class="ol-day"><cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" label="Asleep until 06:52. Ring off 16:05 to 16:40. Now 19:40. The morning is selected."></cx-dayline><span data-ol="dayC:6:11:Morning"></span></div>
+        <div class="ol-led">
+          <button class="sel"><b>Morning</b><span>Coffee 08:40 · Dose 09:00, active until <i class="cx-c">c.</i>15:00</span></button>
+          <button><b>Midday</b><span>Lunch 12:30</span></button>
+          <button><b>Evening</b><span class="cx-sub">Nothing yet</span></button>
+        </div>
+        <div class="cx-card-f"><span class="cx-body-s cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
+      </section>
+      <p class="ol-cap"><b>Щільний день, вісім записів.</b> Чотири рядки замість трьох, і більше нічого не змінюється.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">Saturday 19 December</h3><span class="cx-body-s cx-sub">8 logged</span></div>
+        <div class="ol-day"><cx-dayline now="24:05" hr spans="asleep 00:00-07:35, asleep 23:20-24:00" label="A day with eight entries. The evening is selected."></cx-dayline><span data-ol="dayC:19:24:Evening"></span></div>
+        <div class="ol-led">
+          <button><b>Morning</b><span>Coffee 08:10 · Dose 08:25, active until <i class="cx-c">c.</i>14:25 · Snack 10:45</span></button>
+          <button><b>Midday</b><span>Lunch 13:00 · Coffee 13:20</span></button>
+          <button><b>Afternoon</b><span>Nap 15:30–16:10</span></button>
+          <button class="sel"><b>Evening</b><span>Alcohol 20:15 · Meal 20:30</span></button>
+        </div>
+      </section>
+      <p class="ol-cap"><b>3 · Fill in, вибір.</b> «I had» — список: назва, записані сьогодні часи як input chips (хрестик прибирає), плюс додає запис на час лінзи. Energy і Mood — з'єднані групи кнопок, відчуття — текстові filter chips.</p>
+      <section class="cx-card">
+        <div class="cx-card-h" style="margin-bottom:4px"><span class="cx-title-s">I had</span><span class="cx-body-s cx-sub">plus adds at 11:30</span></div>
+        <div class="cx-list ol-rows">
+          <div class="cx-row"><div class="cx-row-t"><b>Coffee</b></div><span class="ol-in">08:40<i class="cx-ic">close</i></span><button class="cx-ib ol-add" aria-label="Add coffee"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Dose</b></div><span class="ol-in">09:00<i class="cx-ic">close</i></span><button class="cx-ib ol-add" aria-label="Add dose"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Meal</b></div><span class="ol-in">12:30<i class="cx-ic">close</i></span><button class="cx-ib ol-add" aria-label="Add meal"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Snack</b></div><button class="cx-ib ol-add" aria-label="Add snack"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Energy drink</b></div><button class="cx-ib ol-add" aria-label="Add energy drink"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Alcohol</b></div><button class="cx-ib ol-add" aria-label="Add alcohol"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Nicotine</b></div><button class="cx-ib ol-add" aria-label="Add nicotine"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Nap</b></div><button class="cx-ib ol-add" aria-label="Add nap"><i class="cx-ic">add</i></button></div>
+        </div>
+      </section>
+      <section class="cx-card">
+        <div class="ol-q"><span class="cx-title-s">Energy</span><span class="cx-body-s cx-sub">flat to wired</span></div>
+        <div class="cx-group"><button>1</button><button>2</button><button class="sel">3</button><button>4</button><button>5</button></div>
+        <div class="ol-q"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">low to good</span></div>
+        <div class="cx-group"><button>1</button><button>2</button><button>3</button><button class="sel">4</button><button>5</button></div>
+        <div class="cx-chips" style="margin-top:16px">
+          <button class="cx-chip">Overstimulated</button><button class="cx-chip">Numb</button><button class="cx-chip">Anxious</button>
+          <button class="cx-chip">Irritable</button><button class="cx-chip sel"><i class="cx-ic">check</i>Focused</button><button class="cx-chip">Foggy</button>
+        </div>
+      </section>
+    </div>
+    <div class="ol-col">
+      <p class="ol-cap"><b>2 · Fill in, лінія під лінзою.</b> Лінія чиста; дужка показує частину дня, в якій стоїть лінза. Записи цієї частини — input chips під лінією.</p>
+      <section class="cx-card">
+        <div class="ol-svg" data-ol="tallC"></div>
+        <div class="cx-chips scroll" style="margin-top:12px"><button class="cx-chip">Morning</button><button class="cx-chip sel">Midday</button><button class="cx-chip">Afternoon</button><button class="cx-chip">Evening</button></div>
+        <div class="cx-chips"><span class="ol-in">Lunch 12:30<i class="cx-ic">close</i></span></div>
+      </section>
+      <p class="ol-cap"><b>4 · У списках.</b> Провідного малюнка немає: запис веде його час, решту рядків — саме слово.</p>
+      <p class="ol-cap">Запис у My day (розгорнута частина дня)</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-tm">08:40</span><div class="cx-row-t"><b>Coffee</b></div></div></div>
+      <p class="ol-cap">Settings › Today and logging › My day tiles</p>
+      <div class="cx-list"><div class="cx-row"><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div></div>
+      <p class="ol-cap">Trends › What affects you</p>
+      <div class="cx-list"><div class="cx-row"><div class="cx-row-t"><b>Alcohol</b><span>Sleep score <i class="cx-c">c.</i>8 lower</span></div><span class="cx-label-l cx-em">Clear</span><i class="cx-ic">expand_more</i></div></div>
+      <p class="ol-cap"><b>5 · На графіку.</b> Чипи над графіком обирають одну річ; її дні — волосини з датами словами. Розрізняти дві категорії дрібними значками не треба взагалі, але й побачити обидві одразу не можна.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score</span><span class="cx-body-s cx-sub">23 Nov – 22 Dec</span></div>
+        <div class="cx-chips" style="margin:0 0 12px"><button class="cx-chip sel"><i class="cx-ic">check</i>Alcohol <span class="ol-t">3</span></button><button class="cx-chip">Late meal <span class="ol-t">5</span></button></div>
+        <div class="ol-svg" data-ol="chartC" role="img" aria-label="Sleep score over 30 days with the three days of alcohol marked by date"></div>
+      </section>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">3-day average</span></div>
+        <div class="ol-svg" data-ol="moodC" role="img" aria-label="Mood over a month, split into the days on 10 mg and the days on 20 mg"></div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================= comparison ================================================= -->
+<section class="cx-s">
+  <h2>Порівняння</h2>
+  <p>Що кожен варіант робить найкраще і де він найслабший.</p>
+  <div class="ol-cmp">
+    <div class="h">Варіант</div><div class="h">Найкраще</div><div class="h">Найслабше</div>
+    <div><b>A · Зарубка</b></div>
+    <div>Мова самого застосунку: штрих, проміжок, крапка — і тепер риска. Найтихіший на Today, не перекривається за жодної щільності, однаково читається на лінії дня, на графіку й у слайдері. Найменше нового: решта — стандартні чипи, слайдер і рядки.</div>
+    <div>Компактна лінія каже «коли», але не «що»: це видно лише в списку під нею (або на високій лінії у Fill in). У щільний день зарубку з рядком пов'язує тільки порядок.</div>
+    <div><b>B · Своя доріжка</b></div>
+    <div>Одразу видно і «коли», і «що», без списку. Найзнайоміший вигляд; перехід від нинішнього найменший. Смуга дає щоденнику власне місце, і лінія лишається цілою.</div>
+    <div>Найгучніший: вісім іконок над лінією сперечаються з нею за увагу. Потрібні розсування й згортання «+n», тобто час іконки вже неточний. На графіку іконка не вміщується в день, тож варіант однаково сходить до рисок. Найближчий до того, що відхилили.</div>
+    <div><b>C · Слова</b></div>
+    <div>Найспокійніший і найчесніший: лінія дня ідеально чиста, нічого не треба вчити, точний час завжди написаний. Жодної проблеми зі щільністю; найкраще для читання з екрана вголос.</div>
+    <div>Ритму дня не видно з одного погляду: треба читати. На графіку видно одну річ за раз. Список «I had» у Fill in найдовший (вісім рядків). Найменше характеру.</div>
+  </div>
+  <div class="ol-rec">
+    <p class="cx-title-m cx-em">Рекомендація: A · Зарубка</p>
+    <p>Це єдиний варіант, що додає до мови «дуга, проміжок, крапка» четвертий знак, а не окремий набір малюнків: лежить — виміряно, стоїть — сказано. Він не залежить від кольору, не має перекриттів і на розмірі графіка лишається розбірливим, бо категорію називає слово, а не форма у 9 px.</p>
+    <p>Його слабкість («що» не видно на компактній лінії) закриває список одразу під лінією та підписи на високій лінії. Якщо цього виявиться мало, з C варто взяти одне: у щільні дні згортати список My day за частинами дня.</p>
+  </div>
+</section>
+
+<script>
+(() => {
+  const P = 'var(--md-primary)', T3 = 'var(--md-tertiary)', ON = 'var(--md-on-surface)', SUB = 'var(--md-on-surface-variant)', TR = 'var(--cx-track)',
+    BG = 'var(--cx-bg)', OUT = 'var(--md-outline)', HI = 'var(--md-surface-container-highest)', BAND = 'var(--cx-band)', RC = 'stroke-linecap="round"';
+  const f = n => Math.round(n * 10) / 10;
+  const L = (x1, y1, x2, y2, st, w, ex = '') => `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${st}" stroke-width="${w}" ${ex}/>`;
+  const TX = (x, y, s, a = 'middle', c = '', st = '') => `<text class="cx-t ${c}" x="${f(x)}" y="${f(y)}" text-anchor="${a}" style="${st}">${s}</text>`;
+  const IC = (x, y, n, s, fill = ON) => `<text class="cx-ic" x="${f(x)}" y="${f(y)}" style="font-size:${s}px" text-anchor="middle" dominant-baseline="central" fill="${fill}">${n}</text>`;
+  const SVG = (w, h, b) => `<svg width="${w}" height="${f(h)}" viewBox="0 0 ${w} ${f(h)}" aria-hidden="true">${b}</svg>`;
+  const R = (x, y, w, h, rx, fill, ex = '') => `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${rx}" fill="${fill}" ${ex}/>`;
+  const dots = (x1, x2, y, st, w) => L(x1, y, x2, y, st, w, RC + ' stroke-dasharray="0 3.5"');
+  const spread = (xs, pitch, lo, hi) => { const p = xs.slice();       // neighbours closer than the pitch move apart, evenly
+    for (let n = 0; n < 80; n++) { for (let i = 1; i < p.length; i++) { const d = pitch - (p[i] - p[i - 1]); if (d > 0) { p[i - 1] -= d / 2; p[i] += d / 2; } }
+      p[0] = Math.max(p[0], lo); p[p.length - 1] = Math.min(p[p.length - 1], hi); }
+    return p; };
+
+  const DAYS = {
+    q: [{ h: 8 + 40 / 60, ic: 'coffee', t: 'Coffee', tm: '08:40' }, { h: 9, ic: 'pill', t: 'Dose', tm: '09:00', e: 15, est: 1 }, { h: 12.5, ic: 'restaurant', t: 'Lunch', tm: '12:30' }],
+    b: [{ h: 8 + 10 / 60, ic: 'coffee' }, { h: 8 + 25 / 60, ic: 'pill', e: 14 + 25 / 60, est: 1 }, { h: 10.75, ic: 'cookie' }, { h: 13, ic: 'restaurant' }, { h: 13 + 20 / 60, ic: 'coffee' },
+      { h: 15.5, ic: 'airline_seat_flat', e: 16 + 10 / 60 }, { h: 20.25, ic: 'wine_bar' }, { h: 20.5, ic: 'restaurant' }] };
+  const X = h => 8 + h * 272 / 24;                                    // the kit's compact day line
+
+  /* ---- 1. the compact day line: an overlay on <cx-dayline>, whose stroke is 7 px below its top ---- */
+  const over = (el, pad, body) => { el.parentNode.style.paddingTop = pad + 'px'; return SVG(288, pad + 18, body); };
+  function dayA(el, k) {
+    const PAD = 16, yL = PAD + 7, yB = yL - 13; let cut = '', tick = '', px = -9;
+    const notch = x => { cut += L(x, yL - 7, x, yL + 7, BG, 6); tick += L(x, yL - 9, x, yL + 9, ON, 2, RC); };
+    DAYS[k].forEach(o => { const x = Math.max(X(o.h), px + 4); px = x; notch(x);
+      if (!o.e) return;
+      const xe = X(o.e), d = `M${f(x)} ${yL - 9}V${yB + 3}Q${f(x)} ${yB} ${f(x + 3)} ${yB}H${f(xe - (o.est ? 11 : 3))}` + (o.est ? '' : `Q${f(xe)} ${yB} ${f(xe)} ${yB + 3}V${yL - 9}`);
+      tick += `<path d="${d}" fill="none" stroke="${ON}" stroke-width="1.5" ${RC}/>` + (o.est ? dots(xe - 7, xe, yB, ON, 1.5) : '');
+      if (!o.est) notch(xe); });
+    return over(el, PAD, cut + tick);
+  }
+  function dayB(el, k) {
+    const PAD = 30, yL = PAD + 7, it = DAYS[k], p = spread(it.map(o => X(o.h)), 18, 12, 276);
+    let h = R(0, 0, 288, 22, 11, HI);
+    it.forEach(o => { if (o.e) h += L(X(o.h), 26, X(o.e) - (o.est ? 9 : 0), 26, SUB, 2, RC) + (o.est ? dots(X(o.e) - 5, X(o.e), 26, SUB, 2) : ''); });
+    it.forEach((o, i) => { h += L(p[i], 23, X(o.h), yL - 4, OUT, 1, RC) + IC(p[i], 11, o.ic, 16); });
+    return over(el, PAD, h);
+  }
+  function dayC(el, a, b, word) {
+    const PAD = 22, xa = X(+a), xb = Math.min(X(+b), 280);
+    return over(el, PAD, TX((xa + xb) / 2, 10, word, 'middle', 'b') + `<path d="M${f(xa)} 20V16H${f(xb)}V20" fill="none" stroke="${ON}" stroke-width="1.5" ${RC} stroke-linejoin="round"/>`);
+  }
+
+  /* ---- 2. the tall day line: 08:00–16:00 at 36 px an hour, still, the lens at 11:30 ---- */
+  const TH = h => (h - 8) * 36;
+  function tall(yL, top, body, lens = '11:30') {
+    const yH = yL + 38, HH = 34, yA = yH + HH + 18, lx = TH(+lens.slice(0, 2) + lens.slice(3) / 60); let d = '';
+    for (let x = 0; x <= 288; x += 3) { const t = 8 + x / 36, v = .4 + .1 * Math.sin(t * 1.3 + 1) + .06 * Math.sin(t * 4.1) + .04 * Math.sin(t * 11.7) + .5 * Math.exp(-(((t - 13.37) / .3) ** 2));
+      d += (x ? 'L' : 'M') + x + ' ' + f(yH + HH - Math.min(1, v) * HH); }
+    let h = L(0, yL, 288, yL, P, 5) + L(TH(13 + 10 / 60), yL, TH(13 + 34 / 60), yL, T3, 14) + TX(193, yL + 29, 'Walk') +
+      `<path d="${d}" fill="none" stroke="${P}" stroke-width="1.5" stroke-linejoin="round"/>`;
+    [10, 12, 14].forEach(t => { h += L(TH(t), yA - 15, TH(t), yA - 12, OUT, 1) + TX(TH(t), yA, t); });
+    h += body(lx) + `<rect x="${lx - 26}" y="${top}" width="52" height="${yH + HH + 4 - top}" rx="14" fill="none" stroke="${P}" stroke-width="2"/>` +
+      R(lx - 24, top - 10, 48, 20, 10, P) + TX(lx, top + 4, lens, 'middle', '', 'fill:var(--md-on-primary);font-weight:600;font-size:12px');
+    return SVG(288, yA + 6, h);
+  }
+  function tallA() {
+    const yL = 84, it = DAYS.q; let cut = '', h = '';
+    it.forEach((o, i) => { const x = TH(o.h), up = it[i + 1] && TH(it[i + 1].h) - x < 70, top = up ? 14 : 46;       // the earlier of two neighbours stands taller
+      cut += L(x, yL - 5, x, yL + 5, BG, 6);
+      h += L(x, top, x, yL + 10, ON, 2, RC) + IC(x + 13, top + 6, o.ic, 14) + TX(x + 23, top + 10, o.t, 'start', 'b') + TX(x + 23, top + 23, o.tm, 'start');
+      if (o.e) { const xe = TH(o.e), y = yL + 16;
+        h += `<path d="M${x} ${yL + 10}V${y - 3}Q${x} ${y} ${x + 3} ${y}H${xe - 11}" fill="none" stroke="${ON}" stroke-width="1.5" ${RC}/>` + dots(xe - 7, xe, y, ON, 1.5) + TX(xe + 16, y + 14, 'c. 15:00', 'end'); } });
+    return tall(yL, 12, lx => cut + h + L(lx, yL - 5, lx, yL + 5, BG, 6) + L(lx, yL - 10, lx, yL + 10, SUB, 2, 'stroke-dasharray="3 3"'));
+  }
+  function tallB() {
+    const yL = 84, it = DAYS.q, p = spread(it.map(o => TH(o.h)), 40, 22, 266); let h = R(-12, 28, 312, 38, 19, HI);
+    it.forEach((o, i) => { if (o.e) h += L(TH(o.h), 70, TH(o.e) - 9, 70, SUB, 2, RC) + dots(TH(o.e) - 5, TH(o.e), 70, SUB, 2);
+      h += L(p[i], 67, TH(o.h), yL - 5, OUT, 1, RC) + IC(p[i], 41, o.ic, 18) + TX(p[i], 60, o.tm, 'middle', '', 'font-size:10px'); });
+    return tall(yL, 12, lx => h + IC(lx, 47, 'add', 18, SUB), '11:15');
+  }
+  function tallC() {
+    const yL = 60, xa = TH(11), xb = TH(15);
+    return tall(yL, 12, () => TX(TH(13.4), 36, 'Midday', 'middle', 'b') + `<path d="M${xa} 48V44H${xb}V48" fill="none" stroke="${ON}" stroke-width="1.5" ${RC} stroke-linejoin="round"/>`);
+  }
+
+  /* ---- 5. charts ---- */
+  const SLEEP = [80, 83, 79, 84, 82, 70, 81, 78, 82, 85, 80, 83, 72, 84, null, 79, 82, 84, 81, 80, 83, 85, 79, 81, 84, 82, 71, 80, 78, 82], ALC = [5, 12, 26], MEAL = [2, 9, 16, 21, 26];
+  const MOOD = Array.from({ length: 31 }, (_, i) => 2.7 + i * .034 + .2 * Math.sin(i * 1.1) + .1 * Math.sin(i * 2.7)), STEP = [[2, '10 mg', 14], [16, '20 mg', 15]];
+  function plot(v, x0, x1, y0, y1, mn, mx, lo, hi) {
+    const cx = i => x0 + i * (x1 - x0) / (v.length - 1), cy = a => y1 - (a - mn) / (mx - mn) * (y1 - y0), n = v.length - 1; let d = '', pen = 0;
+    v.forEach((a, i) => { if (a == null) { pen = 0; return; } d += (pen ? 'L' : 'M') + f(cx(i)) + ' ' + f(cy(a)); pen = 1; });
+    return { cx, cy, h: (lo == null ? '' : R(x0 - 4, cy(hi), x1 - x0 + 8, cy(lo) - cy(hi), 8, BAND, 'opacity=".22"')) +
+      `<path d="${d}" fill="none" stroke="${P}" stroke-width="2" stroke-linejoin="round" ${RC}/>`,
+      dot: `<circle cx="${f(cx(n))}" cy="${f(cy(v[n]))}" r="6.5" fill="${BG}"/><circle cx="${f(cx(n))}" cy="${f(cy(v[n]))}" r="4" fill="${P}"/>` };
+  }
+  const ends = (x0, x1, y, a, b, c) => TX(x0, y, a, 'start') + (b ? TX((x0 + x1) / 2, y, b) : '') + TX(x1, y, c, 'end');
+  function chartA() {
+    const p = plot(SLEEP, 6, 282, 8, 98, 62, 92, 74, 88); let g = '', h = '';
+    [...new Set([...ALC, ...MEAL])].forEach(i => g += L(p.cx(i), p.cy(SLEEP[i]) + 5, p.cx(i), 102, TR, 1));
+    [['Alcohol', '3 days', ALC], ['Late meal', '5 days', MEAL]].forEach(([w, c, days], k) => { const y = 148 + k * 32;
+      h += TX(6, y - 12, w, 'start', 'b') + TX(282, y - 12, c, 'end') + L(6, y, 282, y, TR, 2, RC);
+      days.forEach(i => h += L(p.cx(i), y - 4, p.cx(i), y + 4, BG, 6) + L(p.cx(i), y - 6, p.cx(i), y + 6, ON, 2, RC)); });
+    return SVG(288, 190, g + p.h + p.dot + ends(6, 282, 116, '23 Nov', '8 Dec', '22 Dec') + h);
+  }
+  function chartB() {
+    const p = plot(SLEEP, 30, 282, 8, 98, 62, 92, 74, 88); let h = '';
+    [['wine_bar', ALC], ['restaurant', MEAL]].forEach(([ic, days], k) => { const y = 126 + k * 24;
+      h += R(0, y, 288, 18, 9, HI) + IC(13, y + 9, ic, 14); days.forEach(i => h += R(p.cx(i) - 1.5, y + 4, 3, 10, 1.5, ON)); });
+    return SVG(288, 170, p.h + p.dot + ends(30, 282, 116, '23 Nov', '8 Dec', '22 Dec') + h);
+  }
+  function chartC() {
+    const p = plot(SLEEP, 6, 282, 8, 98, 62, 92, 74, 88); let g = '';
+    ALC.forEach((i, k) => g += L(p.cx(i), 4, p.cx(i), 102, OUT, 1) + TX(p.cx(i), 116, ['28 Nov', '5 Dec', '19 Dec'][k], 'middle', 'b'));
+    return SVG(288, 122, g + p.h + p.dot);
+  }
+  function moodA() {
+    const p = plot(MOOD, 6, 282, 28, 80, 1.6, 4.6); let h = '';
+    STEP.forEach(([i, w]) => { const x = p.cx(i), y = p.cy(MOOD[i]); h += L(x, y - 5, x, y + 5, BG, 6) + L(x, 4, x, 86, ON, 2, RC) + TX(x + 6, 13, w, 'start', 'b'); });
+    return SVG(288, 106, p.h + p.dot + h + ends(6, 282, 102, '22 Nov', '', 'today'));
+  }
+  function moodB() {
+    const p = plot(MOOD, 30, 282, 34, 82, 1.6, 4.6); let h = R(0, 0, 288, 18, 9, HI) + IC(13, 9, 'pill', 14), g = '';
+    STEP.forEach(([i, w]) => { const x = p.cx(i); g += L(x, 20, x, 86, TR, 1); h += R(x - 1.5, 4, 3, 10, 1.5, ON) + TX(x + 6, 13, w, 'start', 'b'); });
+    return SVG(288, 106, g + p.h + p.dot + h + ends(30, 282, 102, '22 Nov', '', 'today'));
+  }
+  function moodC() {
+    const p = plot(MOOD, 6, 282, 36, 82, 1.6, 4.6), xa = p.cx(STEP[0][0]), xb = p.cx(STEP[1][0]);
+    let h = R(2, 0, xa - 4, 22, 6, HI, 'opacity=".5"') + R(xa, 0, xb - xa - 2, 22, 6, HI) + R(xb, 0, 286 - xb, 22, 6, HI) + L(xb - 1, 26, xb - 1, 86, TR, 1) + L(xa - 1, 26, xa - 1, 86, TR, 1) +
+      TX((xa + xb) / 2 - 1, 15, '10 mg · 14 days', 'middle', 'b') + TX((xb + 286) / 2, 15, '20 mg · 15 days', 'middle', 'b');
+    return SVG(288, 106, h + p.h + p.dot + ends(6, 282, 102, '22 Nov', '', 'today'));
+  }
+
+  /* ---- 3. the slider with five stops (A): the handle is the notch ---- */
+  function slider(el, v) {
+    const xs = i => 10 + i * 67, hx = xs(+v); let h = R(hx + 6, 14, 288 - hx - 6, 16, 8, 'var(--md-secondary-container)') + (hx > 14 ? R(0, 14, hx - 6, 16, 8, P) : '') + R(hx - 2, 0, 4, 44, 2, P);
+    for (let i = 0; i < 5; i++) if (i != v) h += `<circle cx="${xs(i)}" cy="22" r="2" fill="var(--md-on-${i < v ? 'primary' : 'secondary-container'})"/>`;
+    return SVG(288, 44, h);
+  }
+
+  const draw = { dayA, dayB, dayC, tallA, tallB, tallC, chartA, chartB, chartC, moodA, moodB, moodC, slider };
+  document.querySelectorAll('[data-ol]').forEach(el => { const [k, ...a] = el.dataset.ol.split(':'); el.innerHTML = draw[k](el, ...a); });
+})();
+</script>
+</div>
+<div class="cx-notes"><ul>
+  <li>Аркуш замінює лише фірмовий елемент 3 («фігури — це те, що сказали ви»). Лінія дня, смуга звичного і число circa не змінені; смугу звичного на графіках тут намальовано умовно, нею займається окрема робота.</li>
+  <li>Усі кольори — ролі Material і змінні набору; перемкніть шпалеру й тему вгорі.</li>
+  <li>Висока лінія у Fill in тут нерухома (вікно 08:00–16:00, як у нинішньому макеті: 36 px на годину); у застосунку вона прокручується під лінзою.</li>
+</ul></div>
+</div>
+<script>
+/* Circa mockup kit. A fragment (src/<name>.html) is the content of one phone screen; build.py renders it twice
+   (light, dark), so never use ids. First line of a fragment: <!-- cx: phone · title: Sleep -->  (or "cx: sheet").
+   Reviewer notes: <aside class="cx-notes"><ul><li>…</li></ul></aside> anywhere in the fragment. Times are "HH:MM".
+
+   DRAWINGS (custom elements)
+   <cx-ring size="150" value="78" conf="solid" settle><span class="cx-fig"><i class="cx-c">c.</i>78</span></cx-ring>
+       conf solid | fair | rough = the gap before the dot. Children are the centre content. settle = animate, replay on tap
+       state="loading" | "empty" | "learning" n="4" (learning also takes value) · nodot (a past day) · icon (24 px, currentColor)
+   <cx-band lo="52" hi="57" value="54" min="46" max="64"></cx-band>              row size, 116 wide; w="…" to change
+   <cx-band size="hero" w="140" lo="70" hi="84" value="78" min="50" max="100" labels></cx-band>
+   <cx-dayline now="19:40" hr spans="asleep 00:00-06:52, off 16:05-16:40 ring off, workout 13:10-13:34 Walk"
+       items="drink coffee 08:40 Coffee, dose pill 09:00 Dose, food restaurant 12:30 Lunch"></cx-dayline>
+       compact (w="288"); size="tall" lens="12:30" scrolls under a lens, for a sheet. span = kind from-to [label];
+       kinds asleep | off | workout (awake is everything else up to now). item = family icon time [label]
+   <cx-shape kind="drink" icon="coffee" size="40"></cx-shape>     kind drink | food | dose | rest | feeling | mark
+       (9-sided cookie, 4-sided cookie, pill, oval, flower, gem); on = logged or chosen; text="3" instead of icon
+   <cx-chart type="line" data="55,54,56,53,54" lo="52" hi="57" labels="Thu,,,,,,Wed"></cx-chart>   band behind, dot on the latest
+   <cx-chart type="cols" data="0,120,640,,," usual="100,300,500,400,300,200" mark="2" labels="00,06,12,18,24"></cx-chart>
+   <cx-chart type="spark" data="3,4,3,5,6"></cx-chart>                            64 × 24
+   <cx-chart type="lanes" from="23:00" to="07:00" data="light 23:18-00:10, deep 00:10-01:00, rem 01:00-01:30, awake 03:10-03:20"></cx-chart>
+   <cx-chart type="stack" data="20,240,100,70" scale="stages"></cx-chart>         scale stages | zones
+   <cx-chart type="week" data="55,54,56,53,54,55,54" lo="52" hi="57" labels="W,T,F,S,S,M,T"></cx-chart>
+       every chart takes w and h (default 288 wide) and min, max; an empty item in data is a gap
+   <cx-toolbar tab="today"></cx-toolbar>      today | sleep | activity | body | trends. Last element of a tab's fragment
+
+   COMPONENTS (classes, kit.css)
+   <header class="cx-appbar"><h1>Today</h1><button class="cx-ib tonal"><i class="cx-ic">settings</i></button><p>Tue 22 December · synced 19:32</p></header>
+   <header class="cx-appbar back"><button class="cx-ib"><i class="cx-ic">arrow_back</i></button><h1>Ring</h1></header>
+   <i class="cx-ic">bedtime</i>               Material Symbols Rounded by name; .fill, .s (20), .xs (18)
+   <button class="cx-ib tonal">…</button>     icon button: plain, .tonal, .filled
+   <div class="cx-group"><button class="sel">Heart</button><button>Stress</button><button>Mind</button></div>
+   <nav class="cx-days"><button><cx-ring size="28" value="74" nodot></cx-ring>Mon</button>
+       <button class="sel"><cx-ring size="28" value="82"></cx-ring>Tue</button></nav>      seven; only today has the dot
+   <section class="cx-card">…</section>        .high one tone up · .em primary container · .em2 secondary container · .line = the card is one row (lead, .cx-row-t, chevron)
+       inside: <div class="cx-card-h"><h2 class="cx-title-m cx-em">My day</h2><span class="cx-sub">3 logged</span></div>,
+       <div class="cx-card-f">text + button</div>, a nested .cx-card (raised, 16 corners), a .cx-list (plain rows)
+   <div class="cx-duo"><div class="cx-card">ring + <div>lines</div></div><div class="cx-card">…</div></div>
+   <h2 class="cx-sec">Vitals<span>thick is your usual</span></h2>
+   <div class="cx-hero"><cx-ring …></cx-ring><div class="cx-hero-t"><h2 class="cx-headline-m cx-em">Steady</h2><p>…</p><cx-band size="hero" …></cx-band><span class="cx-label-m cx-sub">usual 70–84</span></div></div>
+   <div class="cx-list"><div class="cx-row"> lead · text · trail </div>…</div>
+       lead:  <span class="cx-lead"><i class="cx-ic">sync</i></span> or a <cx-shape> or nothing
+       text:  <div class="cx-row-t"><b>Resting heart rate</b><span>In your usual · 52–57</span></div>
+       trail: <span class="cx-row-v">54<small>bpm</small></span> · <div class="cx-row-b">value + <cx-band></div> ·
+              <i class="cx-ic">chevron_right</i> · <span class="cx-switch on"></span>
+   <button class="cx-btn filled">Fill in</button>     .filled (one per screen) | .tonal | .text; .wide; may hold a .cx-ic
+   <div class="cx-chips"><button class="cx-chip sel">A walk</button><button class="cx-chip">No</button></div>
+   <span class="cx-tag"><i class="cx-ic">smartphone</i>phone</span>
+   <p class="cx-foot">Ring R09 · synced 19:32 · 14 of 14 nights in your baseline</p>
+   <i class="cx-c">c.</i>78                   the circa prefix, no space after it. Measured values are bare
+   <span class="cx-val">54<small>bpm</small></span>      value with unit
+   <span class="cx-fig">78</span>             hero numeral: .l 57, default 45, .m 32, .s 22, .xs 17
+   <div class="cx-tiles"><button class="cx-tile on"><cx-shape kind="food" icon="restaurant" size="48" on></cx-shape>Meal</button>…</div>   .three, .five
+   <div class="cx-expand"><div data-cx-toggle>…</div><div class="cx-more">opens in place</div></div>   add #open to the URL to open all
+   <div class="cx-group"><button class="sel" data-cx-show="body:0">Heart</button><button data-cx-show="body:1">Stress</button></div>
+       <div data-cx-panel="body:0">…</div><div data-cx-panel="body:1" hidden>…</div>     segments and pushed pages: any element with
+       data-cx-show switches the panels of that name in both frames; #open shows every panel stacked
+   <div class="cx-under">screen behind</div><div class="cx-scrim"></div><section class="cx-sheet"><header class="cx-sheet-h">…</header>…</section>
+   Type: .cx-display-l/m/s .cx-headline-l/m/s .cx-title-l/m/s .cx-body-l/m/s .cx-label-l/m/s, .cx-em (emphasized), .cx-sub (secondary)
+   Colour: var(--md-primary) and every other Material role; --cx-bg (set by each surface), --cx-track, --cx-band,
+   --cx-mid, --cx-z1…4. Never a colour literal: all four wallpapers must work. */
+(() => {
+'use strict';
+const P = 'var(--md-primary)', TR = 'var(--cx-track)', BAND = 'var(--cx-band)', BG = 'var(--cx-bg)', OUT = 'var(--md-outline)';
+const STAGE = { awake: OUT, rem: 'var(--md-tertiary)', light: 'var(--cx-mid)', deep: P };
+const f = n => Math.round(n * 10) / 10;
+const tm = s => { const [h, m] = String(s).split(':').map(Number); return h + (m || 0) / 60; };
+const hm = h => { const t = Math.round(h * 60); return String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+const ss = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+const num = (el, n, d) => el.hasAttribute(n) && el.getAttribute(n) !== '' ? parseFloat(el.getAttribute(n)) : d;
+const list = (el, n) => (el.getAttribute(n) || '').split(',').map(s => s.trim());
+const nums = (el, n) => list(el, n).map(s => s === '' ? null : parseFloat(s));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const svg = (w, h, body, label, cls = '') => `<svg class="${cls}" width="${f(w)}" height="${f(h)}" viewBox="0 0 ${f(w)} ${f(h)}" ${label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"'}>${body}</svg>`;
+const text = (x, y, s, anchor = 'middle', cls = '') => `<text class="cx-t ${cls}" x="${f(x)}" y="${f(y)}" text-anchor="${anchor}">${esc(s)}</text>`;
+const dot = (x, y, r, halo = 2.5) => `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r + halo)}" fill="${BG}"/><circle class="cx-dot" cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${P}"/>`;
+
+/* The usual swell: a hairline that thickens between xa and xb, with tapered ends. */
+function swell(xa, xb, y, th, fill, extra = '') {
+  const e = Math.max(6, th * 1.3), up = [], dn = [];
+  for (let x = xa - e / 2; x <= xb + e / 2 + .01; x += 1) {
+    const h = 1 + (th / 2 - 1) * ss((x - xa + e / 2) / e) * ss((xb + e / 2 - x) / e);
+    up.push(f(x) + ' ' + f(y - h)); dn.unshift(f(x) + ' ' + f(y + h));
+  }
+  return `<path d="M${up.join('L')}L${dn.join('L')}Z" fill="${fill}" ${extra}/>`;
+}
+
+/* ---- The open ring: starts at 1 o'clock, runs anticlockwise over 300°; the upper right 60° never fills. ---- */
+function ring(o) {
+  const s = o.size, W = o.icon ? s * .115 : Math.max(3, s * .09), D = W * (o.icon ? .62 : .58), tw = s < 40 ? 1.5 : 2;
+  const c = s / 2, R = c - Math.max(W / 2, D) - 1, deg = px => px / R * 57.2958, col = o.icon ? 'currentColor' : P;
+  const xy = a => { const t = (30 - a) * Math.PI / 180; return [c + R * Math.sin(t), c - R * Math.cos(t)]; };
+  const arc = (a, b) => `M${xy(a).map(f).join(' ')}A${f(R)} ${f(R)} 0 ${b - a > 180 ? 1 : 0} 0 ${xy(b).map(f).join(' ')}`;
+  const hair = (a, b, stroke, more = '') => b - a > 1 ? `<path d="${arc(a, b)}" fill="none" stroke="${stroke}" stroke-width="${tw}" stroke-linecap="round" ${more}/>` : '';
+  if (o.state === 'empty') return hair(0, 300, OUT);
+  if (o.state === 'loading') {
+    const L = R * 300 / 57.2958, g = Math.max(10, L * .16);
+    return hair(0, 300, OUT, `class="cx-sync" style="--cx-from:${f(L + g)}px" stroke-dasharray="${f(L)} ${f(g)}" stroke-dashoffset="${f(L * .42)}"`);
+  }
+  const aV = Math.max(0, Math.min(100, o.value)) * 3, [dx, dy] = xy(aV);
+  let gap = W * ({ solid: .5, fair: 1.3, rough: 2.4 }[o.conf] || .5);
+  if (o.state === 'learning') gap = W * (4.6 - 2.2 * Math.min(14, o.n || 0) / 14);
+  const aE = o.nodot ? aV : aV - deg(D + gap + W / 2);
+  let h = o.icon ? '' : hair(aV + deg(o.nodot ? W / 2 + 4 : D + 4), 300, TR, 'class="cx-rest"');
+  if (aE > .5) h += `<path class="cx-arc" style="--cx-len:${f(R * aE / 57.2958)}px" d="${arc(0, aE)}" fill="none" stroke="${col}" stroke-width="${f(W)}" stroke-linecap="round"/>`;
+  if (!o.nodot) h += `<circle class="cx-dot" cx="${f(dx)}" cy="${f(dy)}" r="${f(D)}" fill="${col}"/>`;
+  return h;
+}
+class Ring extends HTMLElement {
+  static observedAttributes = ['value', 'conf', 'state', 'n'];
+  connectedCallback() {
+    if (!this._mid) { this._mid = document.createElement('span'); this._mid.className = 'cx-mid'; this._mid.append(...this.childNodes); this.append(this._mid); }
+    this.draw(this.hasAttribute('settle'));
+  }
+  attributeChangedCallback() { if (this._mid) this.draw(false); }
+  draw(settle) {
+    const icon = this.hasAttribute('icon'), size = num(this, 'size', icon ? 24 : 56);
+    this.querySelector(':scope>svg')?.remove();
+    this.insertAdjacentHTML('afterbegin', svg(size, size, ring({ size, icon, value: num(this, 'value', 0), conf: this.getAttribute('conf'),
+      state: this.getAttribute('state'), n: num(this, 'n', 0), nodot: this.hasAttribute('nodot') }), this.getAttribute('label'), settle ? 'cx-settle' : ''));
+  }
+}
+
+/* ---- The usual band ---- */
+class Band extends HTMLElement {
+  connectedCallback() {
+    const hero = this.getAttribute('size') === 'hero', w = num(this, 'w', hero ? 180 : 116), th = hero ? 14 : 9, r = hero ? 6 : 4.5;
+    const lo = num(this, 'lo', 0), hi = num(this, 'hi', 0), span = (hi - lo) || 1, min = num(this, 'min', lo - span * 1.2), max = num(this, 'max', hi + span * 1.2);
+    const pad = r + 3, x = v => pad + (Math.min(max, Math.max(min, v)) - min) / (max - min) * (w - 2 * pad), y = hero ? 13 : 10;
+    let h = `<line x1="${pad - r}" x2="${w - pad + r}" y1="${y}" y2="${y}" stroke="${BAND}" stroke-width="2" stroke-linecap="round"/>` + swell(x(lo), x(hi), y, th, BAND);
+    if (this.hasAttribute('value')) h += dot(x(num(this, 'value', 0)), y, r);
+    const lab = this.hasAttribute('labels');
+    if (lab) h += text(x(lo), y + 24, this.getAttribute('lo')) + text(x(hi), y + 24, this.getAttribute('hi'));
+    this.innerHTML = svg(w, (hero ? 26 : 20) + (lab ? 14 : 0), h, this.getAttribute('label'));
+  }
+}
+
+/* ---- Material shapes ---- */
+function shapePath(kind, cx, cy, r) {
+  const polar = fn => { const p = []; for (let i = 0; i < 144; i++) { const t = i / 144 * 2 * Math.PI, q = r * fn(t); p.push(f(cx + q * Math.sin(t)) + ' ' + f(cy - q * Math.cos(t))); } return 'M' + p.join('L') + 'Z'; };
+  const rot = (a, d) => `<g transform="rotate(${a} ${f(cx)} ${f(cy)})">${d}</g>`;
+  switch (kind) {
+    case 'drink': return `<path d="${polar(t => .945 + .055 * Math.cos(9 * t))}"/>`;                                     // Cookie9Sided
+    case 'food': return `<path d="${polar(t => .87 + .13 * Math.cos(4 * (t - Math.PI / 4)))}"/>`;                          // Cookie4Sided
+    case 'dose': return rot(-45, `<rect x="${f(cx - r)}" y="${f(cy - r * .66)}" width="${f(2 * r)}" height="${f(r * 1.32)}" rx="${f(r * .66)}"/>`);   // Pill
+    case 'rest': return rot(-45, `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(r)}" ry="${f(r * .68)}"/>`);              // Oval
+    case 'feeling': return `<path d="${polar(t => .74 + .26 * Math.pow(Math.abs(Math.cos(4 * t)), .62))}" stroke-linejoin="round"/>`;   // Flower
+    default: {                                                                                                          // Gem
+      const v = [[0, -1], [.82, -.5], [.92, .34], [0, 1], [-.92, .34], [-.82, -.5]].map(([a, b]) => [cx + a * r, cy + b * r]), k = .3;
+      let d = ''; v.forEach((p, i) => { const a = v[(i + 5) % 6], b = v[(i + 1) % 6], p1 = [p[0] + (a[0] - p[0]) * k, p[1] + (a[1] - p[1]) * k], p2 = [p[0] + (b[0] - p[0]) * k, p[1] + (b[1] - p[1]) * k];
+        d += `${i ? 'L' : 'M'}${f(p1[0])} ${f(p1[1])}Q${f(p[0])} ${f(p[1])} ${f(p2[0])} ${f(p2[1])}`; });
+      return `<path d="${d}Z"/>`;
+    }
+  }
+}
+class Shape extends HTMLElement {
+  connectedCallback() {
+    const s = num(this, 'size', 40), ic = this.getAttribute('icon'), tx = this.getAttribute('text');
+    this.style.width = this.style.height = s + 'px';
+    this.innerHTML = svg(s, s, `<g fill="var(--cx-sbg)">${shapePath(this.getAttribute('kind'), s / 2, s / 2, s / 2)}</g>`, this.getAttribute('label')) +
+      (ic ? `<span><i class="cx-ic" style="font-size:${f(s * .5)}px">${esc(ic)}</i></span>` : tx ? `<span style="font-size:${f(s * .36)}px">${esc(tx)}</span>` : '');
+  }
+}
+
+/* ---- The day line ---- */
+class DayLine extends HTMLElement {
+  connectedCallback() {
+    const tall = this.getAttribute('size') === 'tall', now = tm(this.getAttribute('now') || '24:00'), cw = tall ? (this.clientWidth || 288) : num(this, 'w', 288);
+    const spans = list(this, 'spans').map(s => { const m = s.match(/^(\w+)\s+([\d:]+)-([\d:]+)\s*(.*)$/); return m && { k: m[1], a: tm(m[2]), b: Math.min(now, tm(m[3])), t: m[4] }; }).filter(Boolean);
+    const items = list(this, 'items').map(s => { const m = s.match(/^(\w+)\s+(\w+)\s+([\d:]+)\s*(.*)$/); return m && { k: m[1], ic: m[2], h: tm(m[3]), time: m[3], t: m[4] }; }).filter(Boolean).sort((a, b) => a.h - b.h);
+    const of = k => spans.filter(s => s.k === k), asleep = of('asleep'), off = of('off'), work = of('workout');
+    const pxh = tall ? 36 : (cw - 16) / 24, x0 = tall ? cw / 2 : 8, X = h => x0 + h * pxh, W = tall ? 24 * pxh + cw : cw;
+    const r = tall ? 16 : 13, W1 = tall ? 14 : 10, W2 = tall ? 5 : 4, rd = tall ? 7 : 6, step = 2 * r + 4;
+
+    // items that crowd each other climb: the earliest of a cluster sits highest, so its stem passes left of the others
+    let maxLv = 0, cl = [];
+    const close = () => { cl.forEach((it, i) => { it.lv = Math.min(2, cl.length - 1 - i); maxLv = Math.max(maxLv, it.lv); }); cl = []; };
+    items.forEach(it => { it.x = X(it.h); const p = cl[cl.length - 1]; if (p && it.x - p.x < (tall ? 2 * r + 62 : 2 * r + 2)) it.x = Math.max(it.x, p.x + 7); else close(); cl.push(it); });
+    close();
+    const yL = (items.length ? 2 + 2 * r + maxLv * step + 10 : 2) + W1 / 2, lab = spans.some(s => s.t);
+    const yT = yL + W1 / 2 + 14, hr = this.hasAttribute('hr'), yH = (lab ? yT + 10 : yL + W1 / 2 + 8), HH = hr ? (tall ? 52 : 30) : 0, yA = yH + HH + 15, H = yA + 5;
+    let h = '';
+
+    // the hours ahead, the waking day (thin, cut where the ring was off), the night, workouts
+    if (now < 24) h += `<line x1="${f(X(now) + rd + 5)}" x2="${f(X(24))}" y1="${f(yL)}" y2="${f(yL)}" stroke="${TR}" stroke-width="2" stroke-linecap="round"/>`;
+    let seg = [[X(0), X(now)]];
+    off.forEach(o => { let a = X(o.a), b = X(o.b); if (b - a < 8) { const m = (a + b) / 2; a = m - 4; b = m + 4; } o.xa = a; o.xb = b;
+      seg = seg.flatMap(([p, q]) => b <= p || a >= q ? [[p, q]] : [[p, a], [b, q]]).filter(([p, q]) => q - p > .5); });
+    seg.forEach(([p, q]) => h += `<line x1="${f(p)}" x2="${f(q)}" y1="${f(yL)}" y2="${f(yL)}" stroke="${P}" stroke-width="${W2}"/>`);
+    asleep.forEach(s => h += `<line x1="${f(X(s.a) + W1 / 2)}" x2="${f(X(s.b) - W1 / 2)}" y1="${f(yL)}" y2="${f(yL)}" stroke="${P}" stroke-width="${W1}" stroke-linecap="round"/>`);
+    work.forEach(s => { let a = X(s.a), b = X(s.b); if (b - a < 8) { const m = (a + b) / 2; a = m - 4; b = m + 4; }
+      h += `<line x1="${f(a)}" x2="${f(b)}" y1="${f(yL)}" y2="${f(yL)}" stroke="var(--md-tertiary)" stroke-width="${W1}"/>`; });
+    spans.forEach(s => { if (s.t) h += text((X(s.a) + X(s.b)) / 2, yT, s.t); });
+
+    // heart rate: low and even asleep, higher awake, a rise on each workout; broken where the ring was off
+    if (hr) {
+      const sw = t => Math.max(0, ...asleep.map(s => (s.a <= 0 ? 1 : ss((t - s.a + .25) / .5)) * ss((s.b + .25 - t) / .5)));
+      const bpm = t => { const k = sw(t); let v = k * (53 + 2.5 * Math.sin(t * 1.7) + 1.5 * Math.sin(t * 5.3)) + (1 - k) * (71 + 5 * Math.sin(t * 1.3 + 1) + 3 * Math.sin(t * 4.1) + 2 * Math.sin(t * 11.7));
+        work.forEach(w => { const m = (w.a + w.b) / 2, d = (w.b - w.a) / 2 + .1; v += 36 * Math.exp(-(((t - m) / d) ** 2)); }); return v; };
+      let d = '', pen = false;
+      for (let t = 0; t <= now + 1e-6; t += tall ? .08 : .14) {
+        if (off.some(o => t > o.a && t < o.b)) { pen = false; continue; }
+        d += (pen ? 'L' : 'M') + f(X(t)) + ' ' + f(yH + HH - Math.min(1, Math.max(0, (bpm(t) - 46) / 74)) * HH); pen = true;
+      }
+      h += `<path d="${d}" fill="none" stroke="${P}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }
+
+    // what you told it: shapes on stems
+    items.forEach(it => {
+      const cy = yL - W1 / 2 - 10 - r - it.lv * step, cx = it.x + r - 5, feel = it.k === 'feeling', thick = asleep.some(s => it.h >= s.a && it.h <= s.b);
+      h += `<line x1="${f(it.x)}" x2="${f(it.x)}" y1="${f(cy)}" y2="${f(yL - (thick ? W1 : W2) / 2 - 2)}" stroke="${OUT}" stroke-width="1.5" stroke-linecap="round"/>` +
+        `<g fill="var(--md-${feel ? 'tertiary' : 'secondary'})">${shapePath(it.k, cx, cy, r)}</g>` +
+        `<text class="cx-ic" x="${f(cx)}" y="${f(cy)}" font-size="${f(r * 1.04)}" text-anchor="middle" dominant-baseline="central" fill="var(--md-on-${feel ? 'tertiary' : 'secondary'})">${esc(it.ic)}</text>`;
+      if (tall) h += text(cx + r + 6, cy - 2, it.t, 'start', 'b') + text(cx + r + 6, cy + 12, it.time, 'start');
+    });
+
+    // now, and the hours
+    if (now < 24.01) h += dot(X(now), yL, rd);
+    for (let t = 0; t <= 24; t += tall ? 2 : 6) h += text(X(t), yA, String(t).padStart(2, '0'));
+    if (tall) for (let t = 0; t <= 24; t++) h += `<line x1="${f(X(t))}" x2="${f(X(t))}" y1="${f(yA - 15)}" y2="${f(yA - 12)}" stroke="${OUT}" stroke-width="1"/>`;
+
+    const label = this.getAttribute('label') || 'The day, midnight to now';
+    if (!tall) { this.innerHTML = svg(W, H, h, label); return; }
+    const lens = tm(this.getAttribute('lens') || this.getAttribute('now') || '12:00');
+    this.innerHTML = `<div class="cx-dl-scroll" tabindex="0">${svg(W, H, h, label)}</div><div class="cx-lens" style="height:${f(yA - 14)}px"><b>${hm(lens)}</b></div>`;
+    this.style.paddingTop = '14px';
+    const sc = this.firstChild, pill = this.querySelector('.cx-lens b');
+    this.querySelector('.cx-lens').style.top = '14px';
+    sc.scrollLeft = lens * pxh;
+    sc.addEventListener('scroll', () => { pill.textContent = hm(Math.min(24, Math.round(sc.scrollLeft / pxh * 12) / 12)); });
+  }
+}
+
+/* ---- Small charts, drawn with the same stroke ---- */
+class Chart extends HTMLElement {
+  connectedCallback() {
+    const type = this.getAttribute('type') || 'line', el = this, d = nums(this, 'data'), vals = d.filter(v => v != null);
+    const labels = this.hasAttribute('labels') ? list(this, 'labels') : null, lb = labels ? 18 : 0;
+    const lo = num(this, 'lo', null), hi = num(this, 'hi', null), all = vals.concat(lo ?? [], hi ?? []);
+    const range = (pad = .12) => { const a = Math.min(...all), b = Math.max(...all), p = ((b - a) || 1) * pad; return [num(el, 'min', a - p), num(el, 'max', b + p)]; };
+    const axis = (w, y, xa, xb) => labels ? labels.map((t, i) => t ? text(xa + i * (xb - xa) / Math.max(1, labels.length - 1), y, t, i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle') : '').join('') : '';
+    const line = (pts, wd) => { let s = '', pen = false; pts.forEach(p => { if (!p) { pen = false; return; } s += (pen ? 'L' : 'M') + f(p[0]) + ' ' + f(p[1]); pen = true; });
+      return `<path d="${s}" fill="none" stroke="${P}" stroke-width="${wd}" stroke-linejoin="round" stroke-linecap="round"/>`; };
+    const last = pts => pts.filter(Boolean).pop();
+    let w = num(this, 'w', 288), h, b = '';
+
+    if (type === 'spark') {
+      w = num(this, 'w', 64); h = num(this, 'h', 24); const [mn, mx] = range(.05);
+      const pts = d.map((v, i) => v == null ? null : [3 + i * (w - 10) / Math.max(1, d.length - 1), 5 + (1 - (v - mn) / (mx - mn)) * (h - 10)]), e = last(pts);
+      b = line(pts, 2) + (e ? dot(e[0], e[1], 3, 2) : '');
+    } else if (type === 'line') {
+      h = num(this, 'h', 96); const [mn, mx] = range(), xa = 8, xb = w - 10, yb = h - lb - 6, y = v => 8 + (1 - (v - mn) / (mx - mn)) * (yb - 8);
+      const pts = d.map((v, i) => v == null ? null : [xa + i * (xb - xa) / Math.max(1, d.length - 1), y(v)]), e = last(pts);
+      if (lo != null && hi != null) { const th = Math.max(6, y(lo) - y(hi)), yc = (y(lo) + y(hi)) / 2, t = Math.max(6, th * 1.3) / 2;
+        b += `<g opacity=".38"><line x1="2" x2="${w - 2}" y1="${f(yc)}" y2="${f(yc)}" stroke="${BAND}" stroke-width="2" stroke-linecap="round"/>${swell(2 + t + 4, w - 2 - t - 4, yc, th, BAND)}</g>`; }
+      b += line(pts, 2.5) + (e ? dot(e[0], e[1], 4.5) : '') + axis(w, h - 4, 2, w - 2);
+    } else if (type === 'cols') {
+      h = num(this, 'h', 96); const u = this.hasAttribute('usual') ? nums(this, 'usual') : null, mark = num(this, 'mark', -1);
+      const mx = num(this, 'max', Math.max(...vals, ...(u || [])) || 1), n = d.length, slot = (w - 8) / n, cwd = Math.min(12, Math.max(4, slot * .62)), yb = h - lb - 4, top = 6;
+      const x = i => 4 + slot * (i + .5), y = v => yb - v / mx * (yb - top);
+      if (u) u.forEach((v, i) => { if (v > 0) { const hh = Math.max(cwd + 4, yb - y(v));   // the usual for this hour: a pale, wider column behind
+        b += `<rect x="${f(x(i) - cwd / 2 - 2)}" y="${f(yb - hh)}" width="${f(cwd + 4)}" height="${f(hh)}" rx="${f(cwd / 2 + 2)}" fill="${BAND}" opacity=".38"/>`; } });
+      d.forEach((v, i) => { if (v == null) return; const hh = Math.max(cwd, yb - y(v));
+        b += v > 0 ? `<rect x="${f(x(i) - cwd / 2)}" y="${f(yb - hh)}" width="${f(cwd)}" height="${f(hh)}" rx="${f(cwd / 2)}" fill="${i === mark ? 'var(--md-tertiary)' : P}"/>`
+          : `<circle cx="${f(x(i))}" cy="${f(yb - 2)}" r="2" fill="${OUT}"/>`; });
+      b += axis(w, h - 4, 2, w - 2);
+    } else if (type === 'lanes') {
+      const names = ['awake', 'rem', 'light', 'deep'], lh = 18, from = tm(this.getAttribute('from') || '0'), to0 = tm(this.getAttribute('to') || '24'), to = to0 <= from ? to0 + 24 : to0;
+      h = num(this, 'h', names.length * lh + 6 + lb); const xa = 44, xb = w - 4, x = t => xa + ((t < from ? t + 24 : t) - from) / (to - from) * (xb - xa);
+      names.forEach((nm, i) => b += text(0, i * lh + lh / 2 + 6, nm === 'rem' ? 'REM' : nm[0].toUpperCase() + nm.slice(1), 'start') +
+        `<line x1="${xa}" x2="${xb}" y1="${i * lh + lh / 2 + 2}" y2="${i * lh + lh / 2 + 2}" stroke="${TR}" stroke-width="1"/>`);
+      list(this, 'data').forEach(s => { const m = s.match(/^(\w+)\s+([\d:]+)-([\d:]+)/); if (!m) return; const i = names.indexOf(m[1]), a = x(tm(m[2])), e = Math.max(a + 4, x(tm(m[3])));
+        b += `<rect x="${f(a)}" y="${i * lh + lh / 2 - 3}" width="${f(e - a)}" height="10" rx="5" fill="${STAGE[m[1]]}"/>`; });
+      b += axis(w, h - 4, xa, xb);
+    } else if (type === 'stack') {
+      h = num(this, 'h', 12 + lb); const zones = this.getAttribute('scale') === 'zones', fills = zones ? [1, 2, 3, 4].map(i => `var(--cx-z${i})`) : Object.values(STAGE);
+      const sum = vals.reduce((a, v) => a + v, 0) || 1, gaps = (vals.length - 1) * 2; let x = 0;
+      vals.forEach((v, i) => { const sw = Math.max(4, v / sum * (w - gaps)); b += `<rect x="${f(x)}" y="0" width="${f(sw)}" height="12" rx="${i === 0 || i === vals.length - 1 ? 6 : 3}" fill="${fills[i % 4]}"/>`; x += sw + 2; });
+    } else if (type === 'week') {
+      h = num(this, 'h', 48 + lb); const [mn, mx] = range(.25), yb = h - lb - 6, y = v => 6 + (1 - (v - mn) / (mx - mn)) * (yb - 6), n = d.length, x = i => 14 + i * (w - 28) / Math.max(1, n - 1);
+      if (lo != null && hi != null) { const th = Math.max(8, y(lo) - y(hi)), yc = (y(lo) + y(hi)) / 2;
+        b += `<line x1="2" x2="${w - 2}" y1="${f(yc)}" y2="${f(yc)}" stroke="${BAND}" stroke-width="2" stroke-linecap="round" opacity=".5"/>` + swell(14, w - 14, yc, th, BAND, 'opacity=".5"'); }
+      d.forEach((v, i) => { if (v == null) return; b += i === n - 1 ? dot(x(i), y(v), 5) : `<circle cx="${f(x(i))}" cy="${f(y(v))}" r="4.5" fill="${BG}"/><circle cx="${f(x(i))}" cy="${f(y(v))}" r="3" fill="${P}"/>`; });
+      b += axis(w, h - 4, 14, w - 14);
+    }
+    this.innerHTML = svg(w, h, b, this.getAttribute('label'));
+  }
+}
+
+/* ---- Floating toolbar ---- */
+class Toolbar extends HTMLElement {
+  connectedCallback() {
+    const tab = this.getAttribute('tab') || 'today';
+    this.setAttribute('role', 'navigation');
+    this.innerHTML = [['today', 'Today'], ['sleep', 'Sleep', 'bedtime'], ['activity', 'Activity', 'directions_walk'], ['body', 'Body', 'ecg_heart'], ['trends', 'Trends', 'show_chart']]
+      .map(([k, l, ic]) => `<button ${k === tab ? 'aria-current="page"' : `aria-label="${l}"`}>${ic ? `<i class="cx-ic">${ic}</i>` : '<cx-ring icon value="100"></cx-ring>'}${k === tab ? l : ''}</button>`).join('');
+  }
+}
+
+[['cx-ring', Ring], ['cx-band', Band], ['cx-shape', Shape], ['cx-dayline', DayLine], ['cx-chart', Chart], ['cx-toolbar', Toolbar]].forEach(([n, c]) => customElements.get(n) || customElements.define(n, c));
+
+/* ---- Behaviour: expand in place, replay the settle ---- */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-cx-toggle]'), box = t && t.closest('.cx-expand');
+  if (box) box.classList.toggle('open');
+  e.target.closest('cx-ring[settle]')?.draw(true);
+  const go = e.target.closest('[data-cx-show]');
+  if (go) {   // panels: data-cx-show="body:1" shows every data-cx-panel="body:1" and hides the other "body:" panels, in both frames
+    const show = go.dataset.cxShow, name = show.split(':')[0];
+    document.querySelectorAll(`[data-cx-panel^="${name}:"]`).forEach(p => { p.hidden = p.dataset.cxPanel !== show; });
+    document.querySelectorAll(`.cx-group > [data-cx-show^="${name}:"]`).forEach(b => b.classList.toggle('sel', b.dataset.cxShow === show));
+    if (!go.closest('.cx-group')) document.querySelectorAll('.cx-scroll').forEach(s => { s.scrollTop = 0; });   // a new page starts at its top
+  }
+});
+if (location.hash === '#open') document.querySelectorAll('.cx-expand').forEach(b => b.classList.add('open'));
+if (location.hash === '#open') document.querySelectorAll('[data-cx-panel]').forEach(p => { p.hidden = false; });   // every panel, stacked, for a screenshot
+
+/* self-check: the ring keeps its opening at 100, and an empty ring has no dot */
+console.assert(ring({ size: 150, value: 100 }).includes('cx-dot') && !ring({ size: 150, state: 'empty' }).includes('cx-dot'), 'cx-ring');
+})();
+
+(() => {
+  const page = document.querySelector('.cx-page');
+  const set = (k, v) => {
+    if (k === 'pal' || k === 'len') page.dataset[k] = v;
+    if (k === 'mode') page.querySelectorAll('.cx-sysframe').forEach(s => { s.classList.remove('light', 'dark'); s.classList.add(v); });
+    page.querySelectorAll('.cx-ctl button').forEach(b => { if (b.value.startsWith(k + '=')) b.setAttribute('aria-pressed', b.value === k + '=' + v); });
+  };
+  page.querySelectorAll('.cx-ctl button').forEach(b => b.addEventListener('click', () => set(...b.value.split('='))));
+  new URLSearchParams(location.search).forEach((v, k) => { if (/^(pal|len|mode)$/.test(k) && /^[a-z]+$/.test(v)) set(k, v); });
+  const sc = [...page.querySelectorAll('.cx-scroll')]; let lock = false;      // scrolling one frame scrolls the other
+  sc.forEach(a => a.addEventListener('scroll', () => { if (lock) return; lock = true; sc.forEach(b => { if (b !== a) b.scrollTop = a.scrollTop; }); requestAnimationFrame(() => { lock = false; }); }));
+})();
+</script>
+</body></html>

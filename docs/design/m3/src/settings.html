@@ -1,0 +1,164 @@
+<!-- cx: phone · title: Settings -->
+<style>
+.se-ring{display:flex;align-items:center;gap:14px}
+.se-ring>div{flex:1;min-width:0}
+.se-ring p{color:var(--md-on-surface-variant);font-size:13px;letter-spacing:0;white-space:nowrap;margin:2px 0 10px}
+.se-ring .cx-btn{height:40px;padding:0 18px;font-size:14px}
+.se-stack{flex-wrap:wrap;padding-top:14px;padding-bottom:16px}      /* a row that holds a control under its text */
+.se-stack>.cx-row-t{flex-basis:200px}
+.se-stack>.cx-group{flex:0 0 100%;margin:4px 0 0}
+.se-tight>.cx-row{min-height:56px;padding-top:8px;padding-bottom:8px}
+.se-cap{flex:0 0 100%;display:grid;grid-template-columns:1fr 1fr;gap:2px;margin-top:-4px;text-align:center;font-size:12px;line-height:16px;color:var(--md-on-surface-variant)}
+.se-prev{display:block;padding:16px}
+.se-prev>div{display:flex;align-items:center;gap:14px}
+.se-prev-t{flex:1;min-width:0}
+.se-prev-t>b{display:block;margin-bottom:4px}
+.se-sw{gap:2px!important;margin-top:14px}
+.se-sw>span{flex:1;height:36px;border-radius:4px;display:grid;place-items:center;font-size:11px;font-weight:500}
+.se-sw>span:first-child{border-radius:18px 4px 4px 18px}
+.se-sw>span:last-child{border-radius:4px 18px 18px 4px}
+.se-empty{--cx-sbg:var(--md-surface-container-highest);--cx-sfg:var(--md-on-surface-variant)}
+.se-draw{margin:36px auto 0;width:200px;color:var(--md-on-surface-variant)}
+.se-page{padding-bottom:28px}
+.se-nw{white-space:nowrap}                                          /* a line breaks between facts, not inside one */
+/* the page's own wallpaper switch stands in for the choice: "Circa" above the frames is "Circa" here */
+.se-own,[data-pal="circa"] .se-wall{display:none!important}
+[data-pal="circa"] .se-own{display:flex!important}
+[data-pal="circa"] span.se-own{display:block!important}
+</style>
+
+<!-- Root -->
+<div class="se-page" data-cx-panel="settings:0">
+  <header class="cx-appbar back"><button class="cx-ib" aria-label="Back"><i class="cx-ic">arrow_back</i></button><h1>Settings</h1></header>
+
+  <section class="cx-card se-ring">
+    <cx-ring size="92" value="64" label="Ring battery 64 %"><span class="cx-fig s">64<small class="cx-body-s cx-sub"> %</small></span><span class="cx-label-s cx-sub">battery</span></cx-ring>
+    <div>
+      <h2 class="cx-headline-s cx-em">R09</h2>
+      <p>Synced 19:32 · every 15 min</p>
+      <button class="cx-btn tonal"><i class="cx-ic">sync</i>Sync now</button>
+    </div>
+  </section>
+
+  <h2 class="cx-sec">Ring and phone</h2>
+  <div class="cx-list">
+    <button class="cx-row"><cx-ring size="40" value="64"></cx-ring><div class="cx-row-t"><b>Ring</b><span><span class="se-nw">Every 15 min ·</span> <span class="se-nw">stress readings on</span></span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">smartphone</i></span><div class="cx-row-t"><b>Phone sensors</b><span>2 on</span></div><i class="cx-ic">chevron_right</i></button>
+  </div>
+
+  <h2 class="cx-sec">You and your day</h2>
+  <div class="cx-list">
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">person</i></span><div class="cx-row-t"><b>You</b><span><span class="se-nw">Step goal 8,000 ·</span> <span class="se-nw">sleep need 7 h 30</span></span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row" data-cx-show="settings:2"><cx-shape kind="drink" icon="edit_note"></cx-shape><div class="cx-row-t"><b>Today and logging</b><span>8 tiles · 2 things to mark</span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><cx-shape kind="dose" icon="pill"></cx-shape><div class="cx-row-t"><b>Medication and mind</b><span><span class="se-nw">One dose, 09:00 ·</span> <span class="se-nw">questionnaire on</span></span></div><i class="cx-ic">chevron_right</i></button>
+  </div>
+
+  <h2 class="cx-sec">What Circa tells you</h2>
+  <div class="cx-list">
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">description</i></span><div class="cx-row-t"><b>Reports</b><span>Written on this phone</span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">notifications</i></span><div class="cx-row-t"><b>Notifications</b><span>12 on</span></div><i class="cx-ic">chevron_right</i></button>
+  </div>
+
+  <h2 class="cx-sec">The app</h2>
+  <div class="cx-list">
+    <button class="cx-row" data-cx-show="settings:1"><span class="cx-lead"><i class="cx-ic s">palette</i></span><div class="cx-row-t"><b>Appearance</b><span class="se-wall"><span class="se-nw">Colour from your wallpaper ·</span> <span class="se-nw">system theme</span></span><span class="se-own"><span class="se-nw">Circa's own colour ·</span> <span class="se-nw">system theme</span></span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">cloud</i></span><div class="cx-row-t"><b>Server and data</b><span>Connected · last upload 19:32</span></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><span class="cx-lead"><i class="cx-ic s">info</i></span><div class="cx-row-t"><b>About</b><span>Circa 5.10.0</span></div><i class="cx-ic">chevron_right</i></button>
+  </div>
+
+  <!-- the ring lying on a table: its rim is open at the upper right, like the logo -->
+  <svg class="se-draw" width="200" height="66" viewBox="0 0 200 66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M122.5 13.1A48 18 0 1 0 143.5 21.4"/>
+    <path d="M120.2 16.2A43 14.5 0 1 0 139 22.9"/>
+    <path d="M52 29V44A48 18 0 0 0 148 44V29"/>
+    <path d="M62.3 36A43 14.5 0 0 1 137.7 36"/>
+    <path d="M86 21.5h4M98 20.8h4M110 21.5h4"/>
+    <path d="M8 54H43M157 54H178M187 54H192"/>
+  </svg>
+  <p class="cx-foot" style="margin-top:12px">Circa 5.10.0</p>
+</div>
+
+<!-- Appearance -->
+<div class="se-page" data-cx-panel="settings:1" hidden>
+  <header class="cx-appbar back"><button class="cx-ib" data-cx-show="settings:0" aria-label="Back to Settings"><i class="cx-ic">arrow_back</i></button><h1>Appearance</h1></header>
+
+  <h2 class="cx-sec" style="margin-top:4px">Colour</h2>
+  <div class="cx-list">
+    <div class="cx-row se-stack">
+      <span class="cx-lead"><i class="cx-ic s">palette</i></span>
+      <div class="cx-row-t"><b>Colour source</b><span>Every screen and widget follows it</span></div>
+      <div class="cx-group se-wall"><button class="sel" aria-pressed="true">Wallpaper</button><button aria-pressed="false">Circa</button></div>
+      <div class="cx-group se-own"><button aria-pressed="false">Wallpaper</button><button class="sel" aria-pressed="true">Circa</button></div>
+      <div class="se-cap"><span>Colours from<br>your wallpaper</span><span>Circa's own<br>indigo</span></div>
+    </div>
+    <div class="cx-row se-prev" role="img" aria-label="Preview of the current colours">
+      <div>
+        <cx-ring size="64" value="78"><span class="cx-fig xs"><i class="cx-c">c.</i>78</span></cx-ring>
+        <div class="se-prev-t"><b class="cx-title-m cx-em">Steady</b><cx-band w="112" lo="70" hi="84" value="78" min="50" max="100"></cx-band></div>
+        <cx-shape kind="drink" icon="coffee" size="36" on></cx-shape>
+      </div>
+      <div class="se-sw">
+        <span style="background:var(--md-primary);color:var(--md-on-primary)">Measured</span>
+        <span style="background:var(--md-secondary);color:var(--md-on-secondary)">Logged</span>
+        <span style="background:var(--md-tertiary);color:var(--md-on-tertiary)">Feelings</span>
+        <span style="background:var(--md-secondary-container);color:var(--md-on-secondary-container)">Accents</span>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="cx-sec">Theme</h2>
+  <div class="cx-list">
+    <div class="cx-row se-stack">
+      <span class="cx-lead"><i class="cx-ic s">contrast</i></span>
+      <div class="cx-row-t"><b>Theme</b><span>Light or dark, as the phone is</span></div>
+      <div class="cx-group"><button class="sel" aria-pressed="true">System</button><button aria-pressed="false">Light</button><button aria-pressed="false">Dark</button></div>
+    </div>
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic s">dark_mode</i></span><div class="cx-row-t"><b>Pure black</b><span>Black page in the dark theme, saves battery</span></div><span class="cx-switch" role="switch" aria-checked="false" aria-label="Pure black"></span></div>
+  </div>
+
+  <h2 class="cx-sec">Numbers and motion</h2>
+  <div class="cx-list">
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic s">match_case</i></span><div class="cx-row-t"><b>Calm mode</b><span>Words instead of numbers on the scores</span></div><span class="cx-switch" role="switch" aria-checked="false" aria-label="Calm mode"></span></div>
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic s">animation</i></span><div class="cx-row-t"><b>Motion</b><span>Follows the system setting</span></div></div>
+  </div>
+</div>
+
+<!-- Today and logging -->
+<div class="se-page" data-cx-panel="settings:2" hidden>
+  <header class="cx-appbar back"><button class="cx-ib" data-cx-show="settings:0" aria-label="Back to Settings"><i class="cx-ic">arrow_back</i></button><h1>Today and logging</h1></header>
+
+  <h2 class="cx-sec" style="margin-top:4px">My day tiles<span>shown in Fill in</span></h2>
+  <div class="cx-list se-tight">
+    <div class="cx-row"><cx-shape kind="drink" icon="coffee"></cx-shape><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div>
+    <div class="cx-row"><cx-shape kind="drink" icon="wine_bar"></cx-shape><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Alcohol"></span></div>
+    <div class="cx-row"><cx-shape kind="food" icon="restaurant"></cx-shape><div class="cx-row-t"><b>Meal</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Meal"></span></div>
+    <div class="cx-row"><cx-shape kind="dose" icon="pill"></cx-shape><div class="cx-row-t"><b>Dose</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Dose"></span></div>
+    <div class="cx-row"><cx-shape kind="food" icon="cookie"></cx-shape><div class="cx-row-t"><b>Snack</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Snack"></span></div>
+    <div class="cx-row"><cx-shape kind="drink" icon="bolt"></cx-shape><div class="cx-row-t"><b>Energy drink</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Energy drink"></span></div>
+    <div class="cx-row"><cx-shape kind="dose" icon="smoking_rooms"></cx-shape><div class="cx-row-t"><b>Nicotine</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Nicotine"></span></div>
+    <div class="cx-row"><cx-shape kind="rest" icon="airline_seat_flat"></cx-shape><div class="cx-row-t"><b>Nap</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Nap"></span></div>
+  </div>
+
+  <h2 class="cx-sec">Things to mark<span>your own, up to three</span></h2>
+  <div class="cx-list se-tight">
+    <button class="cx-row"><cx-shape kind="mark" icon="headphones"></cx-shape><div class="cx-row-t"><b>Headphones on</b></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><cx-shape kind="mark" icon="groups"></cx-shape><div class="cx-row-t"><b>Long meeting</b></div><i class="cx-ic">chevron_right</i></button>
+    <button class="cx-row"><cx-shape class="se-empty" kind="mark" icon="add"></cx-shape><div class="cx-row-t"><b class="cx-sub">Add a third</b></div></button>
+  </div>
+
+  <h2 class="cx-sec">Morning</h2>
+  <div class="cx-list">
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic s">question_mark</i></span><div class="cx-row-t"><b>Guess first</b><span>Guess your readiness before you see it</span></div><span class="cx-switch" role="switch" aria-checked="false" aria-label="Guess first"></span></div>
+  </div>
+</div>
+
+<aside class="cx-notes"><ul>
+  <li>Відкриваються тапом два рядки: «Appearance» і «Today and logging»; стрілка назад повертає до списку. Решта рядків у макеті сторінок не мають.</li>
+  <li>Десять рядків зібрано в чотири групи за питанням, а не за будовою застосунку: кільце і телефон, ви і ваш день, що Circa вам каже, сам застосунок. Кожен рядок показує поточне значення.</li>
+  <li>Картка кільця: заряд — відкрите кільце, а «Sync now» тепер тут; раніше ця кнопка була на сторінці Ring.</li>
+  <li>Нова сторінка «Appearance»: кольори зі шпалер або власний індиго Circa, тема, чистий чорний. Перемкніть «Wallpaper» над макетом: зразок під вибором і весь екран змінять кольори.</li>
+  <li>«Calm mode» переїхав з «You» в «Appearance», бо змінює лише вигляд оцінок. Тому в рядку «Today and logging» його немає.</li>
+  <li>«Today and logging» збирає те, що було розкидано: плитки «My day» і «Guess first» із «You», «Things to mark» із «Mind».</li>
+  <li>Адреса сервера і токен пішли зі сторінки Ring до «Server and data», журнал синхронізації та Ring lab — до «About». Medication і Mind стали одним рядком.</li>
+  <li>Фігура біля рядка лише там, де йдеться про ваші записи: печиво — журнал, пігулка — ліки, гема — власні позначки. Решта — звичайні кола.</li>
+</ul></aside>

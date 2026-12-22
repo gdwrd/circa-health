@@ -1,0 +1,175 @@
+<!-- cx: sheet · title: The design language -->
+<section class="cx-s">
+  <h1 class="cx-headline-l cx-em">Circa: дуга, проміжок, крапка</h1>
+  <p style="margin-top:6px">Колір дає шпалера, тож застосунок впізнають не за кольором, а за однією звичкою малювати. Штрих — те, що відомо. Проміжок — те, що ще не відомо. Крапка — сьогодні або зараз.</p>
+</section>
+
+<section class="cx-s">
+  <h2>1. Відкритий штрих</h2>
+  <p>Один штрих із чотирьох частин, у будь-якому розмірі. Кільце починається на першій годині й іде проти годинникової стрілки; верхні праві 60° не заповнюються ніколи, тому навіть 100 лишається відкритим, як логотип.</p>
+  <div class="cx-s-grid" style="align-items:center">
+    <cx-ring size="168" value="60" conf="fair" settle label="Приклад кільця: 60, оцінка середньої впевненості"><span class="cx-fig"><i class="cx-c">c.</i>60</span></cx-ring>
+    <div class="cx-list" style="flex:1;min-width:260px;margin:0">
+      <div class="cx-row"><div class="cx-row-t"><b>Доріжка</b><span>волосина 2 dp, outlineVariant: шкала або години доби</span></div></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Штрих</b><span>товстий, круглі кінці, primary: те, що відомо</span></div></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Проміжок</b><span>нічого: те, що не відомо; перед крапкою — впевненість оцінки</span></div></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Крапка</b><span>primary, сідає останньою: сьогоднішнє значення або «зараз»</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>Кільце: значення</h2>
+  <p>Довжина штриха — оцінка. Цифри ніколи не «біжать»; рухається лише штрих, один раз, коли приходять нові дані (торкніться кільця вище).</p>
+  <div class="cx-s-grid">
+    <div class="cx-s-item"><cx-ring size="96" value="35"><span class="cx-fig s"><i class="cx-c">c.</i>35</span></cx-ring>35</div>
+    <div class="cx-s-item"><cx-ring size="96" value="60"><span class="cx-fig s"><i class="cx-c">c.</i>60</span></cx-ring>60</div>
+    <div class="cx-s-item"><cx-ring size="96" value="78"><span class="cx-fig s"><i class="cx-c">c.</i>78</span></cx-ring>78</div>
+    <div class="cx-s-item"><cx-ring size="96" value="100"><span class="cx-fig s"><i class="cx-c">c.</i>100</span></cx-ring>100: усе одно відкрите</div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>Кільце: стани</h2>
+  <p>Проміжок між кінцем штриха і крапкою — це впевненість: вузький, середній, широкий. Завантаження — проміжок, що один раз проходить колом; порожньо — волосина без крапки.</p>
+  <div class="cx-s-grid six">
+    <div class="cx-s-item"><cx-ring size="80" state="loading"></cx-ring><span><b>Синхронізація</b>проміжок обходить коло</span></div>
+    <div class="cx-s-item"><cx-ring size="80" state="empty"></cx-ring><span><b>Немає даних</b>волосина, без крапки</span></div>
+    <div class="cx-s-item"><cx-ring size="80" state="learning" n="4" value="70"><span class="cx-label-m cx-sub">4 of 14</span></cx-ring><span><b>Вчиться</b>4 ночі з 14</span></div>
+    <div class="cx-s-item"><cx-ring size="80" value="70" conf="rough"><span class="cx-fig s"><i class="cx-c">c.</i>70</span></cx-ring><span><b>Rough</b>широкий проміжок</span></div>
+    <div class="cx-s-item"><cx-ring size="80" value="70" conf="fair"><span class="cx-fig s"><i class="cx-c">c.</i>70</span></cx-ring><span><b>Fair</b>середній</span></div>
+    <div class="cx-s-item"><cx-ring size="80" value="70" conf="solid"><span class="cx-fig s"><i class="cx-c">c.</i>70</span></cx-ring><span><b>Solid</b>вузький</span></div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>2. Смуга звичного</h2>
+  <p>Кожне значення, що має особисту базу, малюється однаково: волосина, м'яке потовщення там, де лежать останні 14 днів («товсте — це ваше звичне»), і крапка сьогодні. Положення читає слово, цифра стоїть поруч.</p>
+  <div class="cx-s-grid top">
+    <div class="cx-s-item left"><cx-band size="hero" w="180" lo="46" hi="58" value="41" min="34" max="70" labels></cx-band><span><b>Below your usual</b>нижче звичного</span></div>
+    <div class="cx-s-item left"><cx-band size="hero" w="180" lo="46" hi="58" value="52" min="34" max="70" labels></cx-band><span><b>In your usual</b>у звичному</span></div>
+    <div class="cx-s-item left"><cx-band size="hero" w="180" lo="46" hi="58" value="62" min="34" max="70" labels></cx-band><span><b>A little above</b>трохи вище</span></div>
+  </div>
+  <div class="cx-list cx-s-phone" style="margin-top:20px">
+    <div class="cx-row"><div class="cx-row-t"><b>Resting heart rate</b><span>In your usual · 52–57</span></div><div class="cx-row-b"><span class="cx-row-v">54<small>bpm</small></span><cx-band lo="52" hi="57" value="54" min="46" max="64"></cx-band></div></div>
+    <div class="cx-row"><div class="cx-row-t"><b>HRV</b><span>A little above · 46–58</span></div><div class="cx-row-b"><span class="cx-row-v">62<small>ms</small></span><cx-band lo="46" hi="58" value="62" min="36" max="68"></cx-band></div></div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>Лінія дня</h2>
+  <p>Той самий штрих, покладений рівно: 24 години зліва направо. Ніч — товстий штрих, день — тонший, тренування — короткий чіткий штрих, час без кільця — проміжок, «зараз» — крапка, години попереду — відкрита волосина. Під лінією — пульс; над нею — те, що записали ви.</p>
+  <div class="cx-card cx-s-phone">
+    <cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" items="drink coffee 08:40 Coffee, dose pill 09:00 Dose, food restaurant 12:30 Lunch"></cx-dayline>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>3. Фігури — це те, що сказали ви</h2>
+  <p>Бібліотека фігур Material має одну роботу: те, що походить від вас, — фігура; те, що виміряло кільце, — штрих. Так щоденник відрізняється від сенсора без кольору. Бліда фігура — пропозиція, залита — записано.</p>
+  <div class="cx-s-grid six">
+    <div class="cx-s-item"><cx-shape kind="drink" icon="coffee" size="56" on></cx-shape><span><b>Напій</b>Cookie9Sided<br>кава, енергетик, алкоголь</span></div>
+    <div class="cx-s-item"><cx-shape kind="food" icon="restaurant" size="56" on></cx-shape><span><b>Їжа</b>Cookie4Sided<br>обід, перекус</span></div>
+    <div class="cx-s-item"><cx-shape kind="dose" icon="pill" size="56" on></cx-shape><span><b>Доза</b>Pill<br>ліки, нікотин</span></div>
+    <div class="cx-s-item"><cx-shape kind="rest" icon="airline_seat_flat" size="56"></cx-shape><span><b>Відпочинок</b>Oval<br>денний сон</span></div>
+    <div class="cx-s-item"><cx-shape kind="feeling" icon="sentiment_satisfied" size="56"></cx-shape><span><b>Відчуття</b>Flower<br>енергія, настрій</span></div>
+    <div class="cx-s-item"><cx-shape kind="mark" icon="flag" size="56"></cx-shape><span><b>Власна позначка</b>Gem<br>«things to mark»</span></div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>4. Число circa</h2>
+  <p>Оцінка каже, що вона оцінка: мале «c.» перед числом. Виміряне, пораховане чи введене рукою значення стоїть без нього. Оцінки округлені до того, що справді відомо.</p>
+  <div class="cx-s-grid">
+    <div class="cx-s-item left"><span class="cx-fig l"><i class="cx-c">c.</i>78</span><span><b>Оцінка</b>readiness, sleep score, «c. 7 h 10», «in bed by c. 22:45»</span></div>
+    <div class="cx-s-item left"><span class="cx-fig l">54<small class="cx-title-m cx-sub" style="margin-left:6px">bpm</small></span><span><b>Виміряне</b>пульс, кроки, кисень: «6,340 steps»</span></div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>Шрифт</h2>
+  <p>Google Sans Flex (запасний Roboto Flex). Заголовки екранів і головні числа — emphasized; числа завжди табличні; головні числа мають заокруглені кінці (вісь ROND).</p>
+  <div class="cx-s-type">
+    <div><span>hero figure · 45/600</span><span class="cx-fig"><i class="cx-c">c.</i>78</span></div>
+    <div><span>headline-large em · 32</span><span class="cx-headline-l cx-em">Today</span></div>
+    <div><span>headline-medium em · 28</span><span class="cx-headline-m cx-em">Steady</span></div>
+    <div><span>title-large · 22</span><span class="cx-title-l">In bed by c. 22:45</span></div>
+    <div><span>title-medium em · 16</span><span class="cx-title-m cx-em">My day</span></div>
+    <div><span>body-large · 16</span><span class="cx-body-l">Resting heart rate</span></div>
+    <div><span>body-medium · 14</span><span class="cx-body-m">About your usual. Sleep a little short, heart calm.</span></div>
+    <div><span>label-large · 14</span><span class="cx-label-l">Why this score</span></div>
+    <div><span>label-medium · 12</span><span class="cx-label-m cx-sub">usual 70–84</span></div>
+    <div><span>label-small · 11</span><span class="cx-label-s cx-sub">00 · 06 · 12 · 18 · 24</span></div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>Ролі кольору</h2>
+  <p>Лише ролі Material, жодного власного відтінку: перемкніть шпалеру вгорі. Значення тримають форма, положення і слова; error — тільки для збоїв, ніколи для низької оцінки.</p>
+  <div class="cx-s-sw">
+    <div style="background:var(--md-primary);color:var(--md-on-primary)">primary · штрихи, крапки, головна кнопка</div>
+    <div style="background:var(--md-primary-container);color:var(--md-on-primary-container)">primaryContainer</div>
+    <div style="background:var(--md-secondary);color:var(--md-on-secondary)">secondary · записана фігура</div>
+    <div style="background:var(--md-secondary-container);color:var(--md-on-secondary-container)">secondaryContainer · фігури, обраний чип</div>
+    <div style="background:var(--md-tertiary);color:var(--md-on-tertiary)">tertiary · тренування, REM</div>
+    <div style="background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)">tertiaryContainer · відчуття</div>
+    <div style="background:var(--md-surface);color:var(--md-on-surface);box-shadow:inset 0 0 0 1px var(--md-outline-variant)">surface · сторінка</div>
+    <div style="background:var(--md-surface-container-low);color:var(--md-on-surface)">surfaceContainerLow · аркуш</div>
+    <div style="background:var(--md-surface-container);color:var(--md-on-surface)">surfaceContainer · картка</div>
+    <div style="background:var(--md-surface-container-high);color:var(--md-on-surface)">surfaceContainerHigh · піднята картка</div>
+    <div style="background:var(--md-surface-container-highest);color:var(--md-on-surface-variant)">surfaceContainerHighest · панель</div>
+    <div style="background:var(--md-outline);color:var(--md-surface)">outline · смуга звичного</div>
+    <div style="background:var(--md-outline-variant);color:var(--md-on-surface)">outlineVariant · волосини</div>
+    <div style="background:var(--cx-mid);color:var(--md-on-primary)">primary, середній тон · легкий сон</div>
+    <div style="background:var(--md-error);color:var(--md-on-error)">error · лише збої</div>
+    <div style="background:var(--md-error-container);color:var(--md-on-error-container)">errorContainer</div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2>Компоненти</h2>
+  <p>Усе інше — стандартний Material 3 Expressive: плаваюча панель, з'єднана група кнопок, згрупований список, одна заповнена кнопка на екран, чипи однієї висоти.</p>
+  <div class="cx-s-grid top">
+    <div class="cx-s-phone">
+      <div class="cx-group"><button class="sel">Heart</button><button>Stress</button><button>Mind</button></div>
+      <nav class="cx-days" aria-label="Останні сім днів">
+        <button><cx-ring size="28" value="71" nodot></cx-ring>Wed</button><button><cx-ring size="28" value="64" nodot></cx-ring>Thu</button>
+        <button><cx-ring size="28" value="80" nodot></cx-ring>Fri</button><button><cx-ring size="28" value="86" nodot></cx-ring>Sat</button>
+        <button><cx-ring size="28" value="58" nodot></cx-ring>Sun</button><button><cx-ring size="28" value="75" nodot></cx-ring>Mon</button>
+        <button class="sel"><cx-ring size="28" value="82"></cx-ring>Tue</button>
+      </nav>
+      <div class="cx-list">
+        <div class="cx-row"><span class="cx-lead"><i class="cx-ic">sync</i></span><div class="cx-row-t"><b>Background sync</b><span>Every 30 min</span></div><span class="cx-switch on"></span></div>
+        <div class="cx-row"><cx-shape kind="dose" icon="pill" size="40"></cx-shape><div class="cx-row-t"><b>Medication</b><span>One dose, 09:00</span></div><span class="cx-switch"></span></div>
+        <div class="cx-row"><span class="cx-lead"><i class="cx-ic">palette</i></span><div class="cx-row-t"><b>Appearance</b><span>Colour from wallpaper</span></div><i class="cx-ic">chevron_right</i></div>
+      </div>
+      <div style="display:flex;justify-content:center"><cx-toolbar tab="today" style="position:relative;bottom:0;margin:12px 0 0"></cx-toolbar></div>
+    </div>
+    <div class="cx-s-phone">
+      <div class="cx-chips" style="margin-bottom:16px"><button class="cx-btn filled">Fill in</button><button class="cx-btn tonal">Add workout</button><button class="cx-btn text">Skip</button></div>
+      <div class="cx-chips" style="margin-bottom:16px"><button class="cx-chip sel"><i class="cx-ic">check</i>30 D</button><button class="cx-chip">90 D</button><button class="cx-chip"><i class="cx-ic">directions_walk</i>A walk</button><span class="cx-tag"><i class="cx-ic">smartphone</i>phone</span></div>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Resting heart rate, 14 days</span><span class="cx-val">54<small>bpm</small></span></div>
+        <cx-chart type="line" w="288" h="84" data="55,54,56,53,55,57,56,54,53,55,56,54,55,54" lo="52" hi="57" min="49" max="60" labels="9 Dec,,,,,,,,,,,,,22 Dec"></cx-chart>
+      </div>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Steps by hour</span><span class="cx-val">6,340</span></div>
+        <cx-chart type="cols" w="288" h="84" data="0,0,0,0,0,0,0,310,620,480,220,150,540,1620,380,260,90,410,720,540,,,," usual="0,0,0,0,0,0,80,350,600,450,300,300,500,600,400,300,300,450,600,450,300,200,80,0" mark="13" labels="00,06,12,18,24"></cx-chart>
+      </div>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">The night</span><span class="cx-val"><i class="cx-c">c.</i>7 h 10</span></div>
+        <cx-chart type="lanes" from="23:00" to="07:00" labels="23,01,03,05,07" data="light 23:18-00:05, deep 00:05-00:50, light 00:50-01:40, rem 01:40-02:10, light 02:10-03:20, awake 03:20-03:30, deep 03:30-03:55, light 03:55-05:00, rem 05:00-05:45, light 05:45-06:20, rem 06:20-06:45, awake 06:45-06:52"></cx-chart>
+        <cx-chart type="stack" data="20,100,240,70" style="margin-top:12px"></cx-chart>
+      </div>
+      <div class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">HRV, last 7 days</span><cx-chart type="spark" data="50,54,49,57,55,58,62"></cx-chart></div>
+        <cx-chart type="week" data="50,54,49,57,55,58,62" lo="46" hi="58" labels="W,T,F,S,S,M,T"></cx-chart>
+      </div>
+    </div>
+  </div>
+</section>
+
+<aside class="cx-notes"><ul>
+  <li>Це аркуш мови дизайну, не екран: чотири фірмові елементи (відкритий штрих, смуга звичного, фігури, число circa) і стандартні компоненти Material 3 Expressive, якими зібрані всі макети.</li>
+  <li>Перемикач «Wallpaper» показує, що все тримається на ролях кольору: жоден елемент не має власного відтінку.</li>
+</ul></aside>

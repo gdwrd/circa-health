@@ -1,0 +1,224 @@
+<!-- cx: sheet · title: Options: the usual range on a chart -->
+<style>
+.or-set{display:grid;grid-template-columns:repeat(auto-fill,320px);gap:20px 24px;align-items:start}
+.or-set .cx-card,.or-set .cx-list{margin:0 0 8px}
+.or-h{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px}
+.or-h>div>*{display:block}
+.or-h .cx-val{font-size:16px;line-height:24px}
+.or-key{margin-top:6px;font-size:12px;line-height:16px;color:var(--md-on-surface-variant)}
+.or-cap{font-size:12px;line-height:17px;color:var(--md-on-surface-variant);padding:0 4px}
+.or-set svg{display:block}
+.or-name{display:flex;align-items:center;gap:12px}
+.or-name i{flex:none;width:40px;height:40px;border-radius:20px;display:grid;place-items:center;font-style:normal;background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.or-cmp{--cx-bg:var(--md-surface-container);background:var(--cx-bg);border-radius:4px;padding:16px;display:grid;grid-template-columns:200px 1fr;gap:4px 20px;align-items:center}
+.or-cmp+.or-cmp{margin-top:2px}
+.or-cmp:first-of-type{border-radius:24px 24px 4px 4px}
+.or-cmp:last-of-type{border-radius:4px 4px 24px 24px}
+.or-cmp svg{width:200px;height:auto;display:block}
+.or-cmp b{display:block;font-size:16px;line-height:24px}
+.or-cmp p{font-size:13px;line-height:19px;color:var(--md-on-surface-variant)}
+.or-cmp p strong{color:var(--md-on-surface);font-weight:600}
+.or-rec{--cx-bg:var(--md-primary-container);background:var(--cx-bg);color:var(--md-on-primary-container);border-radius:28px;padding:20px}
+.or-rec p{margin-top:8px}
+@media(max-width:560px){.or-cmp{grid-template-columns:1fr}}
+</style>
+
+<section class="cx-s">
+  <h1 class="cx-headline-l cx-em">Звичне на графіку</h1>
+  <p style="margin-top:6px">Смуга на прямій лінії лишається такою, як є. Тут чотири різні способи показати той самий діапазон там, де є графік. У кожному — ті самі шість графіків з тими самими даними.</p>
+</section>
+
+<section class="cx-s">
+  <h2>Зразок: смуга на лінії</h2>
+  <p>Вона вам подобається і не змінюється. Волосина, потовщення там, де ваше звичне, крапка сьогодні.</p>
+  <div class="cx-list cx-s-phone">
+    <div class="cx-row"><div class="cx-row-t"><b>Resting heart rate</b><span>In your usual · 52–57</span></div><div class="cx-row-b"><span class="cx-row-v">54<small>bpm</small></span><cx-band lo="52" hi="57" value="54" min="46" max="64"></cx-band></div></div>
+    <div class="cx-row"><div class="cx-row-t"><b>HRV</b><span>A little above · 46–58</span></div><div class="cx-row-b"><span class="cx-row-v">62<small>ms</small></span><cx-band lo="46" hi="58" value="62" min="36" max="68"></cx-band></div></div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <h2 class="or-name"><i>A</i>Стояча смуга</h2>
+  <p style="margin-top:8px">Та сама смуга, що в зразку, поставлена вертикально біля правого краю. Лінія приходить до неї, і крапка сьогодні сідає просто на смугу. Під лінією немає жодної заливки.</p>
+  <div class="or-set" data-or="A"></div>
+</section>
+
+<section class="cx-s">
+  <h2 class="or-name"><i>B</i>Товсте — ваше звичне</h2>
+  <p style="margin-top:8px">Окремої смуги немає: товщає сама лінія. Поки значення у звичному, вона товста; щойно виходить за межі — тонка. Те саме правило, що в зразку, але його несуть самі дані.</p>
+  <div class="or-set" data-or="B"></div>
+</section>
+
+<section class="cx-s">
+  <h2 class="or-name"><i>C</i>Дві рейки</h2>
+  <p style="margin-top:8px">Дві волосини позначають верхню й нижню межу звичного, числа стоять праворуч. Коли день виходить за межу, від рейки до нього йде короткий штрих: видно, на скільки.</p>
+  <div class="or-set" data-or="C"></div>
+</section>
+
+<section class="cx-s">
+  <h2 class="or-name"><i>D</i>Рівно, поки звично</h2>
+  <p style="margin-top:8px">Графік показує лише відхилення. Поки все у звичному, лінія пряма; вона піднімається або опускається рівно на стільки, на скільки ви вийшли за межу. Спокійний місяць виглядає як пряма з крапкою.</p>
+  <div class="or-set" data-or="D"></div>
+</section>
+
+<section class="cx-s">
+  <h2>Порівняння</h2>
+  <p>Той самий місяць сну чотирма способами.</p>
+  <div>
+    <div class="or-cmp"><div data-or-mini="A"></div><div><b>A. Стояча смуга</b><p><strong>Найкраще:</strong> де я сьогодні. Це буквально ваш зразок, а лінія лишається чистою.</p><p><strong>Найгірше:</strong> звичне за кожну годину. На графіку дня є лише ніч і «зараз», без переходу між ними.</p></div></div>
+    <div class="or-cmp"><div data-or-mini="B"></div><div><b>B. Товсте — ваше звичне</b><p><strong>Найкраще:</strong> пульс за день. Звичне може мінятися щогодини, а малюнок не ускладнюється.</p><p><strong>Найгірше:</strong> не видно, де межа і чи близько до неї. Незвичні дні найтонші, хоча саме вони цікаві.</p></div></div>
+    <div class="or-cmp"><div data-or-mini="C"></div><div><b>C. Дві рейки</b><p><strong>Найкраще:</strong> точність. Межі видно на кожному дні, і видно, на скільки день вийшов.</p><p><strong>Найгірше:</strong> найменш схоже на зразок. На графіку дня рейки стають ще двома лініями поруч із пульсом.</p></div></div>
+    <div class="or-cmp"><div data-or-mini="D"></div><div><b>D. Рівно, поки звично</b><p><strong>Найкраще:</strong> знайти незвичні дні за секунду, навіть за рік.</p><p><strong>Найгірше:</strong> ховає рух усередині звичного: 52 і 57 виглядають однаково. Повільного зсуву не видно, доки він не вийде за межу.</p></div></div>
+  </div>
+</section>
+
+<section class="cx-s">
+  <div class="or-rec">
+    <h2 class="cx-title-l cx-em">Моя рекомендація: A</h2>
+    <p>Вона бере саме те, що вам сподобалося, і нічого не заливає під лінією. Сьогодні читається так само, як у рядках: крапка на потовщенні або поза ним.</p>
+    <p>Правило одне: до 14 днів — тільки стояча смуга; на 30 днях і більше від неї назад ідуть дві ледь помітні волосини, бо там питання вже про минулі дні. На графіку дня смуг дві: ніч ліворуч і «зараз» праворуч.</p>
+    <p>Якщо для пульсу за день вам важлива кожна година, візьміть там B: саме там A каже помітно менше, ніж теперішній графік.</p>
+  </div>
+</section>
+
+<script>
+(() => {
+  const P = 'var(--md-primary)', BAND = 'var(--cx-band)', TR = 'var(--cx-track)', BG = 'var(--cx-bg)', MID = 'var(--cx-mid)';
+  const f = n => Math.round(n * 10) / 10, ss = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+  const ln = (x1, y1, x2, y2, s, w, more = '') => `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${s}" stroke-width="${w}" stroke-linecap="round" ${more}/>`;
+  const tx = (x, y, s, a = 'middle', c = '') => `<text class="cx-t ${c}" x="${f(x)}" y="${f(y)}" text-anchor="${a}">${s}</text>`;
+  const dot = (x, y, r = 4.5, halo = 2.5) => `<circle cx="${f(x)}" cy="${f(y)}" r="${r + halo}" fill="${BG}"/><circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="${P}"/>`;
+  const svg = (w, h, b, l) => `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${l}">${b}</svg>`;
+  // the kit's swell(); up = standing
+  const swell = (a, b, c, th, up) => {
+    const e = Math.max(6, th * 1.3), p = [], q = [], pt = (s, o) => up ? f(c + o) + ' ' + f(s) : f(s) + ' ' + f(c + o);
+    for (let s = a - e / 2; s <= b + e / 2 + .01; s += .5) { const h = 1 + (th / 2 - 1) * ss((s - a + e / 2) / e) * ss((b + e / 2 - s) / e); p.push(pt(s, -h)); q.unshift(pt(s, h)); }
+    return `<path d="M${p.join('L')}L${q.join('L')}Z" fill="${BAND}"/>`;
+  };
+  const path = (pts, w) => { let d = '', pen = 0; pts.forEach(p => { if (!p) { pen = 0; return; } d += (pen ? 'L' : 'M') + f(p[0]) + ' ' + f(p[1]); pen = 1; });
+    return `<path d="${d}" fill="none" stroke="${P}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`; };
+  // B: the line is thick inside the usual and thin outside. pts = [x, y, yHi, yLo]; the width eases over about 6 px
+  const thick = (pts, W, w) => {
+    const runs = [[]]; pts.forEach(p => p ? runs[runs.length - 1].push(p) : runs.push([]));
+    return runs.map(r => {
+      const s = []; for (let i = 1; i < r.length; i++) { const a = r[i - 1], b = r[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); for (let k = i > 1 ? 1 : 0; k <= n; k++) s.push(a.map((v, j) => v + (b[j] - v) * k / n)); }
+      const ins = s.map(p => p[1] >= p[2] - .3 && p[1] <= p[3] + .3 ? 1 : 0), wd = ins.map((_, i) => { let t = 0, n = 0; for (let k = -3; k <= 3; k++) if (i + k in ins) { t += ins[i + k]; n++; } return w + (W - w) * ss(t / n); });
+      let h = '', d = '', cur = null;   // neighbours of equal width become one path
+      s.forEach((p, i) => { const q = Math.round(wd[i] * 2) / 2, xy = f(p[0]) + ' ' + f(p[1]); if (q !== cur) { if (d) h += d + 'L' + xy + `" fill="none" stroke="${P}" stroke-width="${cur}" stroke-linecap="round" stroke-linejoin="round"/>`; d = '<path d="M' + xy; cur = q; } else d += 'L' + xy; });
+      return h + (d ? d + `" fill="none" stroke="${P}" stroke-width="${cur}" stroke-linecap="round" stroke-linejoin="round"/>` : '');
+    }).join('');
+  };
+
+  const RHR = [55, 54, 56, 53, 55, 57, 56, 54, 53, 55, 56, 54, 55, 54], HRV = [50, 54, 49, 55, 51, 57, 53, 52, 55, 57, 44, 49, 56, 62];
+  const SLEEP = [83, 86, 84, 79, 85, 65, 80, 86, 88, 72, 82, 85, 63, 84, null, 86, 83, 87, 84, 81, 88, 85, 80, 87, 83, 85, 62, 78, 86, 82], JOURNAL = [3, 5, 9, 12, 17, 23, 26];
+  // heart rate every 10 minutes to 19:40, and the usual for each hour
+  const day = t => ss((t - 6.4) / 1.2) * (1 - ss((t - 21.8) / 1.4)), US = t => [46 + 16 * day(t), 56 + 28 * day(t)];
+  const HR = Array.from({ length: 119 }, (_, i) => { const t = i / 6, k = day(t); if (t > 16.05 && t < 16.7) return [t, null];
+    const walk = { 79: 104, 80: 128, 81: 109, 82: 90 }[i];
+    return [t, walk || (i === 118 ? 72 : (1 - k) * (50.5 + 1.6 * Math.sin(t * 1.7) + 1.1 * Math.sin(t * 5.3)) + k * (73 + 4 * Math.sin(t * 1.3 + 1) + 3 * Math.sin(t * 4.1) + 2.2 * Math.sin(t * 11.7)))]; });
+  const NIGHTS = [['Wed', 22.8, 30.4], ['Thu', 23.1, 30.75], ['Fri', 23.85, 30.75], ['Sat', 23.5, 31.7], ['Sun', 23.2, 31.35], ['Mon', 23.75, 30.6], ['Tue', 23.3, 30.87]];
+  const out = (v, lo, hi) => v > hi ? v - hi : v < lo ? v - lo : 0;
+
+  // charts 1, 2 and 3: one range for the whole chart
+  function days(k, o) {
+    const { d, lo, hi, min, max, labels, long } = o, H = long ? 118 : 96, yb = long ? 80 : 72, xa = 6, xb = k === 'A' || k === 'C' ? 260 : 280, n = d.length;
+    const x = i => xa + i * (xb - xa) / (n - 1), y = v => 6 + (max - v) / (max - min) * (yb - 6), t = d[n - 1];
+    let b = '', pts = d.map((v, i) => v == null ? null : [x(i), y(v), y(hi), y(lo)]);
+    const avg = long && k !== 'D' ? ln(xa, y(81), xb - (k === 'A' ? 8 : 0), y(81), BAND, 1.5, 'stroke-dasharray="0 5"') : '';
+    if (k === 'A') {
+      if (long) b += ln(xa, y(hi), xb - 8, y(hi), TR, 1) + ln(xa, y(lo), xb - 8, y(lo), TR, 1);
+      b += avg + ln(xb, 3, xb, yb + 3, BAND, 2) + swell(y(hi), y(lo), xb, 9, true) + path(pts, 2.5) + dot(xb, y(t)) + tx(xb + 11, y(hi) + 4, hi, 'start') + tx(xb + 11, y(lo) + 4, lo, 'start');
+    } else if (k === 'B') b += avg + thick(pts, 5, 1.5) + dot(xb, y(t));
+    else if (k === 'C') {
+      b += ln(xa, y(hi), xb + 7, y(hi), BAND, 1) + ln(xa, y(lo), xb + 7, y(lo), BAND, 1) + avg;
+      d.forEach((v, i) => { if (v != null && out(v, lo, hi)) b += ln(x(i), y(v > hi ? hi : lo), x(i), y(v), BAND, 1.5); });
+      b += path(pts, 2.5) + dot(xb, y(t)) + tx(xb + 11, y(hi) + 4, hi, 'start') + tx(xb + 11, y(lo) + 4, lo, 'start');
+    } else {
+      const y0 = long ? 26 : 40, s = (yb - 6) / (max - min) * 1.3, yy = v => y0 - out(v, lo, hi) * s;
+      b += path(d.map((v, i) => v == null ? null : [x(i), yy(v)]), 2.5) + dot(xb, yy(t));
+      d.forEach((v, i) => { const e = v == null ? 0 : out(v, lo, hi); if (e) b += tx(i === n - 1 ? x(i) - 11 : x(i), i === n - 1 ? yy(v) + 2 : yy(v) + (e > 0 ? -8 : 15), (e > 0 ? '+' : '−') + Math.abs(e), i === n - 1 ? 'end' : 'middle'); });
+    }
+    if (long) JOURNAL.forEach(i => b += ln(x(i), 90, x(i), 96, 'var(--md-on-surface-variant)', 2));
+    labels.forEach(([i, s]) => b += tx(i ? (i === n - 1 ? (xb === 260 ? xb : 286) : x(i)) : 2, H - 3, s, i ? (i === n - 1 && xb !== 260 ? 'end' : 'middle') : 'start'));
+    return svg(288, H, b, `${o.name}, usual ${lo} to ${hi}, today ${t}`);
+  }
+
+  // chart 4: the usual differs by hour
+  function hours(k) {
+    const xa = 16, xb = 278, x = t => xa + t / 24 * (xb - xa), y = v => 14 + (130 - v) * 1.3, now = 118 / 6, H = 156, ya = 153;
+    const pts = HR.map(([t, v]) => v == null ? null : [x(t), y(v), y(US(t)[1]), y(US(t)[0])]);
+    let b = '';
+    if (k === 'A') {
+      const [lo, hi] = US(now), [nl, nh] = US(2), X = x(now);
+      b += ln(6, y(67), 6, y(35), BAND, 2) + swell(y(nh), y(nl), 6, 9, true) + tx(16, y(nh) - 2, nh, 'start') + tx(16, y(nl) + 9, nl, 'start');
+      b += ln(X, y(104), X, y(42), BAND, 2) + swell(y(hi), y(lo), X, 9, true) + path(pts, 2) + dot(X, y(72)) + tx(X + 11, y(hi) + 4, hi, 'start') + tx(X + 11, y(lo) + 4, lo, 'start');
+    } else if (k === 'B') b += thick(pts, 4, 1.25) + dot(x(now), y(72));
+    else if (k === 'C') {
+      [1, 0].forEach(j => { let d = ''; for (let t = 0; t <= 24.01; t += .2) d += (t ? 'L' : 'M') + f(x(t)) + ' ' + f(y(US(t)[j])); b += `<path d="${d}" fill="none" stroke="${BAND}" stroke-width="1"/>`; });
+      b += path(pts, 2) + dot(x(now), y(72)) + tx(x(20.6), y(84) - 5, 84) + tx(x(20.6), y(62) + 13, 62) + tx(x(1), y(56) - 5, 56) + tx(x(1), y(46) + 13, 46);
+    } else {
+      const yy = (t, v) => 88 - out(v, ...US(t)) * 1.3;
+      b += path(HR.map(([t, v]) => v == null ? null : [x(t), yy(t, v)]), 2.5) + dot(x(now), 88);
+    }
+    b += k === 'D' ? tx(x(80 / 6) + 7, 40, '128, walk', 'start') : tx(x(80 / 6) + 7, 22, '128, walk', 'start');
+    b += tx(x(16.37), k === 'D' ? 110 : 134, 'ring off');
+    [0, 6, 12, 18, 24].forEach(t => b += tx(x(t), ya, String(t).padStart(2, '0')));
+    return svg(288, H, b, 'Heart rate from midnight to 19:40, 72 bpm now, usual for this hour 62 to 84');
+  }
+
+  // chart 5: seven nights against the usual night
+  function nights(k) {
+    const x = t => 40 + (t - 22) * 24, U = [x(23 + 1 / 6), x(30 + 11 / 12)], H = k === 'A' ? 164 : 152;
+    let b = '';
+    if (k === 'C' || k === 'D') U.forEach(u => b += ln(u, 4, u, 132, BAND, 1));
+    NIGHTS.forEach(([n, s, e], i) => {
+      const yy = 12 + i * 18, a = x(s), z = x(e), c = i === 6 ? P : MID; b += tx(0, yy + 4, n, 'start', i === 6 ? 'b' : '');
+      const bar = (p, q, w) => `<line x1="${f(p + w / 2)}" x2="${f(q - w / 2)}" y1="${yy}" y2="${yy}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+      if (k === 'A' || k === 'C') b += bar(a, z, 8);
+      else if (k === 'B') b += ln(U[0], yy, U[1], yy, TR, 1) + bar(a, z, 2) + bar(Math.max(a, U[0]), Math.min(z, U[1]), 9);
+      else b += `<line x1="${f(a)}" x2="${f(z)}" y1="${yy}" y2="${yy}" stroke="${c}" stroke-width="1.5"/>` + [[a, U[0]], [z, U[1]]].map(([p, q]) => Math.abs(p - q) < 3 ? '' : `<line x1="${f(p)}" x2="${f(q)}" y1="${yy}" y2="${yy}" stroke="${c}" stroke-width="7"/>`).join('');
+    });
+    if (k === 'A') b += ln(40, 140, 284, 140, BAND, 2) + swell(U[0], U[1], 140, 9, false);
+    b += tx(U[0], H - 3, '23:10') + tx(U[1], H - 3, '06:55');
+    return svg(288, H, b, 'Seven nights in bed against your usual 23:10 to 06:55. Last night 23:18 to 06:52');
+  }
+
+  function spark(k, d, lo, hi, min, max) {
+    const xb = k === 'A' ? 57 : 58, x = i => 3 + i * (xb - 3) / 13, y = v => 3.5 + (max - v) / (max - min) * 17, t = d[13], pts = d.map((v, i) => [x(i), y(v), y(hi), y(lo)]);
+    let b = '';
+    if (k === 'A') b = ln(xb, 1, xb, 23, BAND, 1.5) + swell(y(hi), y(lo), xb, 7, true) + path(pts, 2) + dot(xb, y(t), 2.75, 1.25);
+    else if (k === 'B') b = thick(pts, 3.5, 1) + dot(xb, y(t), 3, 1.75);
+    else if (k === 'C') b = path(pts, 2) + dot(xb, y(t), 3, 1.75);
+    else { const yy = v => 12 - out(v, lo, hi) * 1.6; b = path(d.map((v, i) => [x(i), yy(v)]), 2) + dot(xb, yy(t), 3, 1.75); }
+    return svg(64, 24, b, 'Last 14 days');
+  }
+
+  const S = { name: 'Sleep score', d: SLEEP, lo: 74, hi: 88, min: 60, max: 92, long: 1, labels: [[0, '23 Nov'], [15, '8 Dec'], [29, '22 Dec']] }, D14 = [[0, '9 Dec'], [13, '22 Dec']];
+  const KEY = { A: 'Dotted is your average, <i class="cx-c">c.</i>81. No data on 7 Dec.', D: 'Flat is your usual. No data on 7 Dec.' }; KEY.B = KEY.C = KEY.A;
+  const CAP = {
+    A: ['Крапка на потовщенні: у звичному. Те саме читання, що й у рядку.', 'Крапка стоїть вище потовщення, на самій волосині: вище звичного. Що 19 грудня було нижче, лінія сама не каже — це ціна чистого графіка.', 'За місяць питають і про минулі дні, тому від смуги назад ідуть дві тонкі волосини.', 'Дві смуги: ліворуч звичне вночі, праворуч звичне о цій годині. Проміжні години не показано — це слабке місце A.', 'Тут шкала — години, тому смуга лежить унизу, як у зразку: товсте — ваша звична ніч.', 'Смуга ледь вміщається в 64 px: «поза звичним» видно добре, «у звичному» крапка майже закриває.'],
+    B: ['Усі 14 днів у звичному, тож лінія товста вся. Де самі межі, каже лише підпис.', 'Лінія тоншає перед крапкою: сьогодні вже поза звичним. Вище чи нижче, каже її напрям.', 'Чотири провали тонкі. Це чесно, але найцікавіші дні стають найтихішими.', 'Найсильніший графік B: кожна година порівняна зі своїм звичним, і нічого не додано.', 'Ніч товста в межах звичної, тонка до й після неї. Волосина — звичний час, коли вас не було в ліжку.', 'Працює, але різниця товщини на 64 px уже дрібна.'],
+    C: ['Лінія йде між рейками. Чотирнадцять днів і обидві межі читаються точно.', 'Крапка над верхньою рейкою, штрих показує відстань.', 'Для місяця дуже ясно: штрихи вниз — ночі, нижчі за звичне.', 'Рейки йдуть за годинами, зокрема й попереду. Точно, але тепер на графіку три лінії.', 'Рейки стають двома вертикалями: звичний час лягти і звичний час встати.', 'На 64 px рейки злилися б із лінією, тому діапазону тут немає: його каже слово.'],
+    D: ['Усе у звичному, тож лінія пряма. Щоденних змін між 53 і 57 не видно — це ціна D.', 'Лінія піднялася в кінці: сьогодні на 4 вище верхньої межі.', 'Рівний місяць і чотири провали з величиною.', 'Звична різниця дня й ночі зникла, лишилася тільки прогулянка. Але де пульс нижчий, а де вищий, уже не видно.', 'Товсте тут — відхилення: на скільки раніше чи пізніше за звичне. Рівна ніч — тонка лінія.', 'Найчитабельніше на 64 px: пряма або не пряма.'],
+  };
+  const card = (h, sub, v, u, c, key) => `<div class="cx-card"><div class="or-h"><div><span class="cx-title-s">${h}</span><span class="cx-body-s cx-sub">${sub}</span></div><span class="cx-val">${v}${u ? `<small>${u}</small>` : ''}</span></div>${c}${key ? `<p class="or-key">${key}</p>` : ''}</div>`;
+  const row = (h, sub, v, u, c) => `<div class="cx-row"><div class="cx-row-t"><b>${h}</b><span>${sub}</span></div><div class="cx-row-b"><span class="cx-row-v">${v}<small>${u}</small></span>${c}</div></div>`;
+  document.querySelectorAll('[data-or]').forEach(el => {
+    const k = el.dataset.or;
+    el.innerHTML = [
+      card('Resting heart rate, 14 days', 'In your usual · 52–57', 54, 'bpm', days(k, { name: 'Resting heart rate', d: RHR, lo: 52, hi: 57, min: 50, max: 59, labels: D14 })),
+      card('HRV, 14 days', 'A little above · 46–58', 62, 'ms', days(k, { name: 'HRV', d: HRV, lo: 46, hi: 58, min: 42, max: 64, labels: D14 })),
+      card('Sleep score, 30 days', 'In your usual · 74–88', '<i class="cx-c">c.</i>82', '', days(k, S), KEY[k] + ' Ticks are days in your journal.'),
+      card('Through the day', 'In your usual for this hour · 62–84', 72, 'bpm', hours(k)),
+      card('Regularity', 'In your usual · 76–88', '<i class="cx-c">c.</i>82', '', nights(k)),
+      `<div class="cx-list">${row('Resting heart rate', 'In your usual · 52–57', 54, 'bpm', spark(k, RHR, 52, 57, 50.5, 58.5))}${row('HRV', 'A little above · 46–58', 62, 'ms', spark(k, HRV, 46, 58, 42, 63))}</div>`,
+    ].map((c, i) => `<div>${c}<p class="or-cap">${CAP[k][i]}</p></div>`).join('');
+  });
+  document.querySelectorAll('[data-or-mini]').forEach(el => { el.innerHTML = days(el.dataset.orMini, S); });
+  const v = SLEEP.filter(Boolean); console.assert(Math.round(v.reduce((a, b) => a + b) / v.length) === 81, 'sleep average is not 81');
+})();
+</script>
+
+<aside class="cx-notes"><ul>
+  <li>Дані на графіках вигадані для макета і однакові в усіх чотирьох варіантах. Позначки журналу намальовані простими рисками: їх переробляють окремо.</li>
+</ul></aside>

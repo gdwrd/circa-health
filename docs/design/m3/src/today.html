@@ -1,0 +1,111 @@
+<!-- cx: phone · title: Today -->
+<header class="cx-appbar">
+  <h1>Today</h1>
+  <button class="cx-ib tonal" aria-label="Reports"><i class="cx-ic">description</i></button>
+  <button class="cx-ib tonal" aria-label="Settings"><i class="cx-ic">settings</i></button>
+  <p>Tuesday 22 December · synced 19:32</p>
+</header>
+
+<!-- Readiness: the word, the sentence, the band. A tap opens "why this score" in place. -->
+<section class="cx-expand">
+  <div class="cx-hero" data-cx-toggle role="button" tabindex="0" aria-label="Readiness about 78, steady. Why this score">
+    <cx-ring size="150" value="78" conf="solid" settle label="Readiness about 78 of 100, a solid estimate">
+      <span class="cx-fig"><i class="cx-c">c.</i>78</span>
+      <span class="cx-label-m cx-sub">Readiness</span>
+    </cx-ring>
+    <div class="cx-hero-t">
+      <h2 class="cx-headline-m cx-em">Steady</h2>
+      <p>About your usual. Sleep a little short, heart calm.</p>
+      <cx-band size="hero" w="138" lo="70" hi="84" value="78" min="50" max="100" label="78, inside your usual 70 to 84"></cx-band>
+      <span class="cx-label-m cx-sub">usual 70–84</span>
+    </div>
+  </div>
+  <div class="cx-chips">
+    <button class="cx-chip" data-cx-toggle><i class="cx-ic cx-turn">expand_more</i>Why this score</button>
+  </div>
+  <div class="cx-more">
+    <h2 class="cx-sec">Why this score<span>furthest from usual first</span></h2>
+    <div class="cx-list">
+      <div class="cx-row"><div class="cx-row-t"><b>HRV balance</b><span>A little above</span></div><cx-band lo="46" hi="58" value="62" min="36" max="68"></cx-band></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Sleep</b><span>A little short</span></div><cx-band lo="74" hi="88" value="71" min="50" max="100"></cx-band></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Resting heart rate</b><span>In your usual</span></div><cx-band lo="52" hi="57" value="54" min="46" max="64"></cx-band></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Recovery index</b><span>In your usual</span></div><cx-band lo="62" hi="86" value="78" min="40" max="100"></cx-band></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Sleep balance</b><span>In your usual</span></div><cx-band lo="68" hi="88" value="76" min="40" max="100"></cx-band></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Previous day activity</b><span>In your usual</span></div><cx-band lo="55" hi="80" value="70" min="30" max="100"></cx-band></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Activity balance</b><span>In your usual</span></div><cx-band lo="60" hi="84" value="73" min="30" max="100"></cx-band></div>
+      <button class="cx-row"><span class="cx-lead"><i class="cx-ic">description</i></span><div class="cx-row-t"><b>Read today's report</b><span>Written at 07:10</span></div><i class="cx-ic">chevron_right</i></button>
+    </div>
+  </div>
+</section>
+
+<!-- Sleep and Activity: one fact each -->
+<div class="cx-duo">
+  <button class="cx-card" aria-label="Sleep score about 82, asleep about 7 h 10">
+    <cx-ring size="56" value="82"><span class="cx-fig xs"><i class="cx-c">c.</i>82</span></cx-ring>
+    <div><span class="cx-label-m cx-sub">Sleep</span><b class="cx-title-m cx-em"><i class="cx-c">c.</i>7 h 10</b><span class="cx-body-s cx-sub">asleep</span></div>
+  </button>
+  <button class="cx-card" aria-label="Activity score about 64, 6,340 steps">
+    <cx-ring size="56" value="64"><span class="cx-fig xs"><i class="cx-c">c.</i>64</span></cx-ring>
+    <div><span class="cx-label-m cx-sub">Activity</span><b class="cx-title-m cx-em">6,340</b><span class="cx-body-s cx-sub">steps</span></div>
+  </button>
+</div>
+
+<!-- My day: from 18:00 it sits here, under the scores -->
+<section class="cx-card">
+  <div class="cx-card-h"><h2 class="cx-title-m cx-em">My day</h2><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
+  <cx-dayline now="19:40" hr
+    spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off"
+    items="drink coffee 08:40 Coffee, dose pill 09:00 Dose, food restaurant 12:30 Lunch"
+    label="Asleep until 06:52. Coffee 08:40, dose 09:00, lunch 12:30. Heart rate up 13:10 to 13:34. Ring off 16:05 to 16:40. Now 19:40."></cx-dayline>
+  <div class="cx-card">
+    <p><b>13:10</b>, heart rate up for 24 min.<br>A walk?</p>
+    <div class="cx-chips">
+      <button class="cx-chip"><i class="cx-ic">directions_walk</i>A walk</button>
+      <button class="cx-chip">Other</button>
+      <button class="cx-chip">No</button>
+    </div>
+  </div>
+  <div class="cx-list">
+    <div class="cx-row"><cx-shape kind="food" icon="restaurant" size="36" on></cx-shape><div class="cx-row-t"><b>Lunch</b></div><span class="cx-row-v">12:30</span></div>
+    <div class="cx-row"><cx-shape kind="dose" icon="pill" size="36" on></cx-shape><div class="cx-row-t"><b>Dose</b><span>Active until <i class="cx-c">c.</i>15:00</span></div><span class="cx-row-v">09:00</span></div>
+    <div class="cx-row"><cx-shape kind="drink" icon="coffee" size="36" on></cx-shape><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div>
+  </div>
+  <div class="cx-card-f"><span class="cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
+</section>
+
+<!-- Next: tonight -->
+<button class="cx-card em2 line">
+  <span class="cx-lead"><i class="cx-ic">bedtime</i></span>
+  <div class="cx-row-t"><span class="cx-label-m">Tonight</span><b class="cx-title-l cx-em">In bed by <i class="cx-c">c.</i>22:45</b><span>Alarm 07:00 · <i class="cx-c">c.</i>8 h 15</span></div>
+  <i class="cx-ic">chevron_right</i>
+</button>
+
+<h2 class="cx-sec">Vitals<span>thick is your usual</span></h2>
+<div class="cx-list">
+  <div class="cx-row"><div class="cx-row-t"><b>Resting heart rate</b><span>In your usual · 52–57</span></div>
+    <div class="cx-row-b"><span class="cx-row-v">54<small>bpm</small></span><cx-band lo="52" hi="57" value="54" min="46" max="64"></cx-band></div></div>
+  <div class="cx-row"><div class="cx-row-t"><b>HRV</b><span>A little above · 46–58</span></div>
+    <div class="cx-row-b"><span class="cx-row-v">62<small>ms</small></span><cx-band lo="46" hi="58" value="62" min="36" max="68"></cx-band></div></div>
+  <div class="cx-row"><div class="cx-row-t"><b>Blood oxygen</b><span>In your usual · 96–98</span></div>
+    <div class="cx-row-b"><span class="cx-row-v">97<small>%</small></span><cx-band lo="96" hi="98" value="97" min="92" max="100"></cx-band></div></div>
+  <div class="cx-row"><div class="cx-row-t"><b>Skin temperature</b><span>In your usual · ±0.3</span></div>
+    <div class="cx-row-b"><span class="cx-row-v">+0.1<small>°C</small></span><cx-band lo="-0.3" hi="0.3" value="0.1" min="-1" max="1"></cx-band></div></div>
+  <div class="cx-row"><div class="cx-row-t"><b>Stress</b><span>Mostly calm</span></div>
+    <div class="cx-row-b"><span class="cx-row-v"><i class="cx-c">c.</i>low</span><cx-chart type="stack" scale="zones" w="116" data="210,310,120,45" label="Restored 3 h 30, relaxed 5 h 10, engaged 2 h, stressed 45 min"></cx-chart></div></div>
+  <div class="cx-row"><div class="cx-row-t"><b>Heart rate</b><span>Today 49–128</span></div>
+    <div class="cx-row-b"><span class="cx-row-v">72<small>bpm</small></span><cx-chart type="spark" w="116" data="53,52,51,54,58,70,74,72,69,96,128,84,73,71,70,74,76,72" label="Heart rate through the day"></cx-chart></div></div>
+</div>
+
+<p class="cx-foot">Ring R09 · synced 19:32 · 14 of 14 nights in your baseline</p>
+<cx-toolbar tab="today"></cx-toolbar>
+
+<aside class="cx-notes"><ul>
+  <li>Кільце готовності тепер відкрите: штрих — це те, що відомо, проміжок перед крапкою — наскільки оцінка впевнена, крапка — сьогодні. Замість кольору вердикту — слово «Steady» і смуга «звичного» 70–84.</li>
+  <li>Оцінки мають «c.» (circa), виміряні значення — ні: «c. 78», але «54 bpm» і «6,340 steps».</li>
+  <li>«Чому така оцінка» відкривається на місці (тап по кільцю або по чипу): складники на своїх смугах, спершу ті, що відхилились найбільше; там само рядок «Read today's report». Звіти також мають кнопку у верхній панелі.</li>
+  <li>Sleep і Activity — два малі кільця з одним фактом, без розгортання до 168 dp.</li>
+  <li>My day — одна картка замість двох: лінія дня (сон товстим штрихом, день тонким, прогалина там, де кільце було зняте, крапка «зараз»), записане вами — фігурами на ніжках, останні записи і одна кнопка «Fill in». Після 18:00 картка стоїть одразу під оцінками й пропонує те, що помітило кільце.</li>
+  <li>Вечірнє питання і Check-in прибрані з Today: усе це тепер у спільному аркуші «Fill in».</li>
+  <li>Vitals — згрупований список: кожен показник на своїй смузі зі словом («In your usual», «A little above»); примітка про температуру шкіри стала рядком.</li>
+  <li>Навігація — плаваюча панель унизу; значок Today — відкрите кільце.</li>
+</ul></aside>

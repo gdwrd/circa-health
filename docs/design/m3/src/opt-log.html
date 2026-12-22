@@ -1,0 +1,472 @@
+<!-- cx: sheet · title: Options: things you logged -->
+<style>
+.ol-cols{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-start}
+.ol-col{width:320px;max-width:100%}
+.ol-cap{font-size:12px;line-height:16px;color:var(--md-on-surface-variant);margin:14px 4px 8px}
+.ol-cap b{color:var(--md-on-surface);font-weight:600}
+.ol-col>.ol-cap:first-child{margin-top:0}
+.ol-idea{border-left:2px solid var(--md-on-surface);padding-left:12px}
+.ol-day{position:relative}
+.ol-day>span>svg{position:absolute;left:0;top:0;pointer-events:none}
+.ol-svg svg{display:block}
+.ol-t{font-weight:400;opacity:.8;font-variant-numeric:tabular-nums}
+.ol-more{height:36px;margin:2px 0 -6px -12px}
+/* A: the notch as a list lead, and the slider whose handle is the same bar */
+.ol-nl{display:inline-flex;align-items:center;gap:10px;flex:none;color:var(--md-on-surface)}
+.ol-nl::before{content:"";width:2px;height:24px;border-radius:1px;background:currentColor}
+.ol-q{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 6px}
+.ol-q:first-child{margin-top:0}
+/* B: plain icon lead, icon toggle buttons */
+.ol-pl{color:var(--md-on-surface-variant);margin:0 4px}
+.ol-tg{width:48px;height:48px;border-radius:24px;display:grid;place-items:center;background:var(--md-surface-container-highest);color:var(--md-on-surface-variant)}
+.ol-tg.on{border-radius:14px;background:var(--md-secondary);color:var(--md-on-secondary)}
+.ol-tg.s{width:44px;height:44px;border-radius:22px}.ol-tg.s.on{border-radius:13px}
+.cx-tile small{display:block;font-size:11px;line-height:12px;font-weight:400;margin-top:-4px;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.ol-key{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:8px;color:var(--md-on-surface-variant)}
+.ol-key span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.ol-key .cx-ic{font-size:14px;color:var(--md-on-surface)}
+/* C: words only */
+.ol-led{margin:10px -12px 0;display:grid;gap:2px}
+.ol-led>button{display:flex;gap:12px;align-items:baseline;width:100%;padding:8px 12px;border-radius:12px;text-align:left}
+.ol-led>button>b{flex:none;width:72px;font-weight:600}
+.ol-led>button.sel{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.ol-tm{flex:none;width:48px;font-size:16px;line-height:24px;font-weight:600;font-variant-numeric:tabular-nums}
+.ol-in{display:inline-flex;align-items:center;gap:2px;height:32px;padding:0 6px 0 12px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--md-outline);font-size:14px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ol-in .cx-ic{font-size:18px;color:var(--md-on-surface-variant)}
+.ol-add{width:32px;height:32px;margin-left:-4px}
+.ol-rows .cx-row{min-height:44px!important;padding:4px 0!important;gap:8px}
+.cx-card .ol-rows{margin-top:0}
+/* the comparison */
+.ol-cmp{display:grid;grid-template-columns:120px 1fr 1fr;gap:2px;border-radius:24px;overflow:hidden;max-width:664px}
+.ol-cmp>div{background:var(--md-surface-container);padding:12px 14px;font-size:13px;line-height:19px}
+.ol-cmp>.h{font-size:12px;font-weight:600;color:var(--md-on-surface-variant);padding:8px 14px}
+.ol-cmp b{font-weight:600}
+.ol-rec{margin-top:16px;max-width:664px;padding:16px 20px;border-radius:24px;background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.ol-rec p+p{margin-top:8px}
+</style>
+
+<section class="cx-s">
+  <h1 class="cx-headline-l cx-em">Те, що записали ви: три варіанти</h1>
+  <p style="margin-top:6px">Сімейство фігур (печиво, пігулка, квітка, самоцвіт на ніжках) прибрано повністю. Нижче три різні відповіді на одне питання: як показати те, що сказали ви, поруч із тим, що виміряло кільце. Лінія дня, штрих, проміжок і крапка не змінюються. Кожен варіант намальовано в п'яти місцях у справжньому розмірі; категорії ніде не розрізняються кольором.</p>
+</section>
+
+<!-- ===================================================== A ===================================================== -->
+<section class="cx-s">
+  <h2>A · Зарубка</h2>
+  <p class="ol-idea">Запис — це слід вашої руки впоперек штриха: коротка вертикальна риска, що розрізає лінію. Штрих лежить — це виміряло кільце; риска стоїть — це сказали ви. Що саме це було, кажуть слово й проста іконка в списку поруч, на лінії іконок немає. Те, що триває (дія дози, денний сон), — тонка дужка від зарубки.</p>
+  <div class="ol-cols">
+    <div class="ol-col">
+      <p class="ol-cap"><b>1 · Today, картка My day.</b> Кава 08:40 і доза 09:00 стоять поруч як подвійна зарубка: риска має 2 px, найменший крок 4 px, тож перекриття не буває за жодної щільності. Дужка дози закінчується крапками, бо «до c. 15:00» — оцінка. Рядки йдуть у порядку часу, як зарубки зліва направо.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">My day</h3><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
+        <div class="ol-day"><cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" label="Asleep until 06:52. Coffee 08:40, dose 09:00 active until about 15:00, lunch 12:30. Ring off 16:05 to 16:40. Now 19:40."></cx-dayline><span data-ol="dayA:q"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">pill</i></span><div class="cx-row-t"><b>Dose</b><span>Active until <i class="cx-c">c.</i>15:00</span></div><span class="cx-row-v">09:00</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">restaurant</i></span><div class="cx-row-t"><b>Lunch</b></div><span class="cx-row-v">12:30</span></div>
+        </div>
+        <div class="cx-card-f"><span class="cx-body-s cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
+      </section>
+      <p class="ol-cap"><b>Щільний день, вісім записів.</b> Три пари ближчі за 20 хв; денний сон має обидва кінці, тому його дужка закрита.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">Saturday 19 December</h3><span class="cx-body-s cx-sub">8 logged</span></div>
+        <div class="ol-day"><cx-dayline now="24:05" hr spans="asleep 00:00-07:35, asleep 23:20-24:00" label="A day with eight entries"></cx-dayline><span data-ol="dayA:b"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">airline_seat_flat</i></span><div class="cx-row-t"><b>Nap</b><span>40 min</span></div><span class="cx-row-v">15:30</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">wine_bar</i></span><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-row-v">20:15</span></div>
+          <div class="cx-row"><span class="ol-nl"><i class="cx-ic">restaurant</i></span><div class="cx-row-t"><b>Meal</b></div><span class="cx-row-v">20:30</span></div>
+        </div>
+        <button class="cx-btn text ol-more">5 earlier</button>
+      </section>
+      <p class="ol-cap"><b>3 · Fill in, вибір.</b> «I had» — стандартні filter chips із іконкою; записане сьогодні позначене й показує час. Energy і Mood — стандартний слайдер із п'ятьма зупинками: його ручка — та сама вертикальна риска.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">I had</span><span class="cx-body-s cx-sub">at 11:30 · tap again to remove</span></div>
+        <div class="cx-chips">
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Coffee <span class="ol-t">08:40</span></button>
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Dose <span class="ol-t">09:00</span></button>
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Meal <span class="ol-t">12:30</span></button>
+          <button class="cx-chip"><i class="cx-ic">cookie</i>Snack</button>
+          <button class="cx-chip"><i class="cx-ic">bolt</i>Energy drink</button>
+          <button class="cx-chip"><i class="cx-ic">wine_bar</i>Alcohol</button>
+          <button class="cx-chip"><i class="cx-ic">smoking_rooms</i>Nicotine</button>
+          <button class="cx-chip"><i class="cx-ic">airline_seat_flat</i>Nap</button>
+        </div>
+      </section>
+      <section class="cx-card">
+        <div class="ol-q"><span class="cx-title-s">Energy <span class="cx-sub">· 3 of 5</span></span><span class="cx-body-s cx-sub">flat to wired</span></div>
+        <div class="ol-svg" data-ol="slider:2" role="slider" aria-label="Energy" aria-valuemin="1" aria-valuemax="5" aria-valuenow="3"></div>
+        <div class="ol-q"><span class="cx-title-s">Mood <span class="cx-sub">· 4 of 5</span></span><span class="cx-body-s cx-sub">low to good</span></div>
+        <div class="ol-svg" data-ol="slider:3" role="slider" aria-label="Mood" aria-valuemin="1" aria-valuemax="5" aria-valuenow="4"></div>
+        <div class="cx-chips" style="margin-top:16px">
+          <button class="cx-chip"><i class="cx-ic">blur_on</i>Overstimulated</button>
+          <button class="cx-chip"><i class="cx-ic">mode_standby</i>Numb</button>
+          <button class="cx-chip"><i class="cx-ic">airwave</i>Anxious</button>
+          <button class="cx-chip"><i class="cx-ic">local_fire_department</i>Irritable</button>
+          <button class="cx-chip sel"><i class="cx-ic">check</i>Focused</button>
+          <button class="cx-chip"><i class="cx-ic">foggy</i>Foggy</button>
+        </div>
+      </section>
+    </div>
+    <div class="ol-col">
+      <p class="ol-cap"><b>2 · Fill in, лінія під лінзою.</b> Тут є місце, тому зарубка підписана словом і часом; сусідні підписи стають на два рівні, і зарубка раннього запису вища. Пунктирна риска в лінзі — місце, куди стане новий запис. Дужка дози йде під лінією.</p>
+      <section class="cx-card"><div class="ol-svg" data-ol="tallA"></div></section>
+      <p class="ol-cap"><b>4 · У списках.</b> Та сама риска веде рядок, іконка проста, без підкладки.</p>
+      <p class="ol-cap">Запис у My day</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div></div>
+      <p class="ol-cap">Settings › Today and logging › My day tiles</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-nl"><i class="cx-ic">coffee</i></span><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div></div>
+      <p class="ol-cap">Trends › What affects you</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-nl"><i class="cx-ic">wine_bar</i></span><div class="cx-row-t"><b>Alcohol</b><span>Sleep score <i class="cx-c">c.</i>8 lower</span></div><span class="cx-label-l cx-em">Clear</span><i class="cx-ic">expand_more</i></div></div>
+      <p class="ol-cap"><b>5 · На графіку.</b> Під графіком — по одній волосині на кожну річ із зарубками в її дні, підписаній словом. Це та сама граматика, що й лінія дня, і вона читається за будь-якого розміру. 19 грудня є в обох рядках.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score</span><span class="cx-body-s cx-sub">23 Nov – 22 Dec</span></div>
+        <div class="ol-svg" data-ol="chartA" role="img" aria-label="Sleep score over 30 days with the days of alcohol and of a late meal marked under it"></div>
+      </section>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">3-day average</span></div>
+        <div class="ol-svg" data-ol="moodA" role="img" aria-label="Mood over a month with dose steps to 10 mg and 20 mg"></div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<!-- ===================================================== B ===================================================== -->
+<section class="cx-s">
+  <h2>B · Своя доріжка</h2>
+  <p class="ol-idea">У дня дві паралельні доріжки. Штрих — це кільце. Тиха смуга над ним — це ви: прості іконки без фігур і без заливки, кожна у своєму місці за часом, тонка волосина веде до точної хвилини. Лінії ніхто не торкається; щоденник і сенсор розділені місцем, а не кольором.</p>
+  <div class="ol-cols">
+    <div class="ol-col">
+      <p class="ol-cap"><b>1 · Today, картка My day.</b> Іконці потрібно 18 px. Кава й доза розсуваються в боки, а волосини показують їхній справжній час. Понад три записи за годину згортаються в першу іконку та «+2». Тривалість — тонка лінія під смугою.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">My day</h3><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
+        <div class="ol-day"><cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" label="Asleep until 06:52. Coffee 08:40, dose 09:00 active until about 15:00, lunch 12:30. Ring off 16:05 to 16:40. Now 19:40."></cx-dayline><span data-ol="dayB:q"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><i class="cx-ic ol-pl">restaurant</i><div class="cx-row-t"><b>Lunch</b></div><span class="cx-row-v">12:30</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">pill</i><div class="cx-row-t"><b>Dose</b><span>Active until <i class="cx-c">c.</i>15:00</span></div><span class="cx-row-v">09:00</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">coffee</i><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div>
+        </div>
+        <div class="cx-card-f"><span class="cx-body-s cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
+      </section>
+      <p class="ol-cap"><b>Щільний день, вісім записів.</b> Три пари розсунуто; смуга заповнена, але нічого не перекривається.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">Saturday 19 December</h3><span class="cx-body-s cx-sub">8 logged</span></div>
+        <div class="ol-day"><cx-dayline now="24:05" hr spans="asleep 00:00-07:35, asleep 23:20-24:00" label="A day with eight entries"></cx-dayline><span data-ol="dayB:b"></span></div>
+        <div class="cx-list">
+          <div class="cx-row"><i class="cx-ic ol-pl">restaurant</i><div class="cx-row-t"><b>Meal</b></div><span class="cx-row-v">20:30</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">wine_bar</i><div class="cx-row-t"><b>Alcohol</b></div><span class="cx-row-v">20:15</span></div>
+          <div class="cx-row"><i class="cx-ic ol-pl">airline_seat_flat</i><div class="cx-row-t"><b>Nap</b><span>40 min</span></div><span class="cx-row-v">15:30</span></div>
+        </div>
+        <button class="cx-btn text ol-more">5 earlier</button>
+      </section>
+      <p class="ol-cap"><b>3 · Fill in, вибір.</b> Стандартні icon toggle buttons: кругла тиха кнопка — пропозиція, заокруглений квадрат із заливкою — записано. Energy і Mood — п'ять таких самих кнопок у ряд.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">I had</span><span class="cx-body-s cx-sub">at 11:15 · tap again to remove</span></div>
+        <div class="cx-tiles">
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">coffee</i></span>Coffee<small>08:40</small></button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">bolt</i></span>Energy drink</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">wine_bar</i></span>Alcohol</button>
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">restaurant</i></span>Meal<small>12:30</small></button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">cookie</i></span>Snack</button>
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">pill</i></span>Dose<small>09:00</small></button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">smoking_rooms</i></span>Nicotine</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">airline_seat_flat</i></span>Nap</button>
+        </div>
+      </section>
+      <section class="cx-card">
+        <div class="ol-q"><span class="cx-title-s">Energy</span><span class="cx-body-s cx-sub">flat to wired</span></div>
+        <div class="cx-tiles five">
+          <button class="cx-tile" aria-label="Energy 1 of 5"><span class="ol-tg s"><i class="cx-ic">battery_1_bar</i></span></button>
+          <button class="cx-tile" aria-label="Energy 2 of 5"><span class="ol-tg s"><i class="cx-ic">battery_2_bar</i></span></button>
+          <button class="cx-tile on" aria-label="Energy 3 of 5, chosen"><span class="ol-tg s on"><i class="cx-ic">battery_4_bar</i></span></button>
+          <button class="cx-tile" aria-label="Energy 4 of 5"><span class="ol-tg s"><i class="cx-ic">battery_5_bar</i></span></button>
+          <button class="cx-tile" aria-label="Energy 5 of 5"><span class="ol-tg s"><i class="cx-ic">battery_full</i></span></button>
+        </div>
+        <div class="ol-q"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">low to good</span></div>
+        <div class="cx-tiles five">
+          <button class="cx-tile" aria-label="Mood 1 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_very_dissatisfied</i></span></button>
+          <button class="cx-tile" aria-label="Mood 2 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_dissatisfied</i></span></button>
+          <button class="cx-tile" aria-label="Mood 3 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_neutral</i></span></button>
+          <button class="cx-tile on" aria-label="Mood 4 of 5, chosen"><span class="ol-tg s on"><i class="cx-ic">sentiment_satisfied</i></span></button>
+          <button class="cx-tile" aria-label="Mood 5 of 5"><span class="ol-tg s"><i class="cx-ic">sentiment_very_satisfied</i></span></button>
+        </div>
+        <div class="cx-tiles three" style="margin-top:18px">
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">blur_on</i></span>Overstimulated</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">mode_standby</i></span>Numb</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">airwave</i></span>Anxious</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">local_fire_department</i></span>Irritable</button>
+          <button class="cx-tile on"><span class="ol-tg on"><i class="cx-ic">center_focus_strong</i></span>Focused</button>
+          <button class="cx-tile"><span class="ol-tg"><i class="cx-ic">foggy</i></span>Foggy</button>
+        </div>
+      </section>
+    </div>
+    <div class="ol-col">
+      <p class="ol-cap"><b>2 · Fill in, лінія під лінзою.</b> У смузі під іконкою стоїть її час. Плюс у лінзі — місце нового запису. Кава й доза (12 px одна від одної) розсунуті так само, як на Today.</p>
+      <section class="cx-card"><div class="ol-svg" data-ol="tallB"></div></section>
+      <p class="ol-cap"><b>4 · У списках.</b> Звичайна провідна іконка списку Material, без підкладки.</p>
+      <p class="ol-cap">Запис у My day</p>
+      <div class="cx-list"><div class="cx-row"><i class="cx-ic ol-pl">coffee</i><div class="cx-row-t"><b>Coffee</b></div><span class="cx-row-v">08:40</span></div></div>
+      <p class="ol-cap">Settings › Today and logging › My day tiles</p>
+      <div class="cx-list"><div class="cx-row"><i class="cx-ic ol-pl">coffee</i><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div></div>
+      <p class="ol-cap">Trends › What affects you</p>
+      <div class="cx-list"><div class="cx-row"><i class="cx-ic ol-pl">wine_bar</i><div class="cx-row-t"><b>Alcohol</b><span>Sleep score <i class="cx-c">c.</i>8 lower</span></div><span class="cx-label-l cx-em">Clear</span><i class="cx-ic">expand_more</i></div></div>
+      <p class="ol-cap"><b>5 · На графіку.</b> Та сама смуга лягає під графік: іконка один раз на початку смуги, далі по рисці на кожен день. Іконка на кожен день не вмістилася б (день має 9 px).</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score</span><span class="cx-body-s cx-sub">23 Nov – 22 Dec</span></div>
+        <div class="ol-svg" data-ol="chartB" role="img" aria-label="Sleep score over 30 days with a lane for alcohol and a lane for a late meal under it"></div>
+        <p class="cx-body-s ol-key"><span><i class="cx-ic">wine_bar</i>alcohol, 3 days</span><span><i class="cx-ic">restaurant</i>late meal, 5 days</span></p>
+      </section>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">3-day average</span></div>
+        <div class="ol-svg" data-ol="moodB" role="img" aria-label="Mood over a month with dose steps to 10 mg and 20 mg"></div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<!-- ===================================================== C ===================================================== -->
+<section class="cx-s">
+  <h2>C · Слова</h2>
+  <p class="ol-idea">Лінія належить лише кільцю і лишається чистою. Щоденник — це слова з часом, зібрані за частинами дня: «Coffee 08:40». Жодних іконок і жодних позначок на лінії; лінія лише показує дужкою, де лежить вибрана частина дня. На графіку показано одну річ за раз, яку обирають чипом.</p>
+  <div class="ol-cols">
+    <div class="ol-col">
+      <p class="ol-cap"><b>1 · Today, картка My day.</b> Стикатися нема чому: кава й доза — два слова в одному рядку, текст просто переноситься. Дотик до рядка показує цю частину дня дужкою над лінією.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">My day</h3><span class="cx-body-s cx-sub">3 logged · ring off 35 min</span></div>
+        <div class="ol-day"><cx-dayline now="19:40" hr spans="asleep 00:00-06:52, workout 13:10-13:34, off 16:05-16:40 ring off" label="Asleep until 06:52. Ring off 16:05 to 16:40. Now 19:40. The morning is selected."></cx-dayline><span data-ol="dayC:6:11:Morning"></span></div>
+        <div class="ol-led">
+          <button class="sel"><b>Morning</b><span>Coffee 08:40 · Dose 09:00, active until <i class="cx-c">c.</i>15:00</span></button>
+          <button><b>Midday</b><span>Lunch 12:30</span></button>
+          <button><b>Evening</b><span class="cx-sub">Nothing yet</span></button>
+        </div>
+        <div class="cx-card-f"><span class="cx-body-s cx-sub">Add the rest any time.</span><button class="cx-btn filled"><i class="cx-ic">edit_note</i>Fill in</button></div>
+      </section>
+      <p class="ol-cap"><b>Щільний день, вісім записів.</b> Чотири рядки замість трьох, і більше нічого не змінюється.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><h3 class="cx-title-m cx-em">Saturday 19 December</h3><span class="cx-body-s cx-sub">8 logged</span></div>
+        <div class="ol-day"><cx-dayline now="24:05" hr spans="asleep 00:00-07:35, asleep 23:20-24:00" label="A day with eight entries. The evening is selected."></cx-dayline><span data-ol="dayC:19:24:Evening"></span></div>
+        <div class="ol-led">
+          <button><b>Morning</b><span>Coffee 08:10 · Dose 08:25, active until <i class="cx-c">c.</i>14:25 · Snack 10:45</span></button>
+          <button><b>Midday</b><span>Lunch 13:00 · Coffee 13:20</span></button>
+          <button><b>Afternoon</b><span>Nap 15:30–16:10</span></button>
+          <button class="sel"><b>Evening</b><span>Alcohol 20:15 · Meal 20:30</span></button>
+        </div>
+      </section>
+      <p class="ol-cap"><b>3 · Fill in, вибір.</b> «I had» — список: назва, записані сьогодні часи як input chips (хрестик прибирає), плюс додає запис на час лінзи. Energy і Mood — з'єднані групи кнопок, відчуття — текстові filter chips.</p>
+      <section class="cx-card">
+        <div class="cx-card-h" style="margin-bottom:4px"><span class="cx-title-s">I had</span><span class="cx-body-s cx-sub">plus adds at 11:30</span></div>
+        <div class="cx-list ol-rows">
+          <div class="cx-row"><div class="cx-row-t"><b>Coffee</b></div><span class="ol-in">08:40<i class="cx-ic">close</i></span><button class="cx-ib ol-add" aria-label="Add coffee"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Dose</b></div><span class="ol-in">09:00<i class="cx-ic">close</i></span><button class="cx-ib ol-add" aria-label="Add dose"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Meal</b></div><span class="ol-in">12:30<i class="cx-ic">close</i></span><button class="cx-ib ol-add" aria-label="Add meal"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Snack</b></div><button class="cx-ib ol-add" aria-label="Add snack"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Energy drink</b></div><button class="cx-ib ol-add" aria-label="Add energy drink"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Alcohol</b></div><button class="cx-ib ol-add" aria-label="Add alcohol"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Nicotine</b></div><button class="cx-ib ol-add" aria-label="Add nicotine"><i class="cx-ic">add</i></button></div>
+          <div class="cx-row"><div class="cx-row-t"><b>Nap</b></div><button class="cx-ib ol-add" aria-label="Add nap"><i class="cx-ic">add</i></button></div>
+        </div>
+      </section>
+      <section class="cx-card">
+        <div class="ol-q"><span class="cx-title-s">Energy</span><span class="cx-body-s cx-sub">flat to wired</span></div>
+        <div class="cx-group"><button>1</button><button>2</button><button class="sel">3</button><button>4</button><button>5</button></div>
+        <div class="ol-q"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">low to good</span></div>
+        <div class="cx-group"><button>1</button><button>2</button><button>3</button><button class="sel">4</button><button>5</button></div>
+        <div class="cx-chips" style="margin-top:16px">
+          <button class="cx-chip">Overstimulated</button><button class="cx-chip">Numb</button><button class="cx-chip">Anxious</button>
+          <button class="cx-chip">Irritable</button><button class="cx-chip sel"><i class="cx-ic">check</i>Focused</button><button class="cx-chip">Foggy</button>
+        </div>
+      </section>
+    </div>
+    <div class="ol-col">
+      <p class="ol-cap"><b>2 · Fill in, лінія під лінзою.</b> Лінія чиста; дужка показує частину дня, в якій стоїть лінза. Записи цієї частини — input chips під лінією.</p>
+      <section class="cx-card">
+        <div class="ol-svg" data-ol="tallC"></div>
+        <div class="cx-chips scroll" style="margin-top:12px"><button class="cx-chip">Morning</button><button class="cx-chip sel">Midday</button><button class="cx-chip">Afternoon</button><button class="cx-chip">Evening</button></div>
+        <div class="cx-chips"><span class="ol-in">Lunch 12:30<i class="cx-ic">close</i></span></div>
+      </section>
+      <p class="ol-cap"><b>4 · У списках.</b> Провідного малюнка немає: запис веде його час, решту рядків — саме слово.</p>
+      <p class="ol-cap">Запис у My day (розгорнута частина дня)</p>
+      <div class="cx-list"><div class="cx-row"><span class="ol-tm">08:40</span><div class="cx-row-t"><b>Coffee</b></div></div></div>
+      <p class="ol-cap">Settings › Today and logging › My day tiles</p>
+      <div class="cx-list"><div class="cx-row"><div class="cx-row-t"><b>Coffee</b></div><span class="cx-switch on" role="switch" aria-checked="true" aria-label="Coffee"></span></div></div>
+      <p class="ol-cap">Trends › What affects you</p>
+      <div class="cx-list"><div class="cx-row"><div class="cx-row-t"><b>Alcohol</b><span>Sleep score <i class="cx-c">c.</i>8 lower</span></div><span class="cx-label-l cx-em">Clear</span><i class="cx-ic">expand_more</i></div></div>
+      <p class="ol-cap"><b>5 · На графіку.</b> Чипи над графіком обирають одну річ; її дні — волосини з датами словами. Розрізняти дві категорії дрібними значками не треба взагалі, але й побачити обидві одразу не можна.</p>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Sleep score</span><span class="cx-body-s cx-sub">23 Nov – 22 Dec</span></div>
+        <div class="cx-chips" style="margin:0 0 12px"><button class="cx-chip sel"><i class="cx-ic">check</i>Alcohol <span class="ol-t">3</span></button><button class="cx-chip">Late meal <span class="ol-t">5</span></button></div>
+        <div class="ol-svg" data-ol="chartC" role="img" aria-label="Sleep score over 30 days with the three days of alcohol marked by date"></div>
+      </section>
+      <section class="cx-card">
+        <div class="cx-card-h"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">3-day average</span></div>
+        <div class="ol-svg" data-ol="moodC" role="img" aria-label="Mood over a month, split into the days on 10 mg and the days on 20 mg"></div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================= comparison ================================================= -->
+<section class="cx-s">
+  <h2>Порівняння</h2>
+  <p>Що кожен варіант робить найкраще і де він найслабший.</p>
+  <div class="ol-cmp">
+    <div class="h">Варіант</div><div class="h">Найкраще</div><div class="h">Найслабше</div>
+    <div><b>A · Зарубка</b></div>
+    <div>Мова самого застосунку: штрих, проміжок, крапка — і тепер риска. Найтихіший на Today, не перекривається за жодної щільності, однаково читається на лінії дня, на графіку й у слайдері. Найменше нового: решта — стандартні чипи, слайдер і рядки.</div>
+    <div>Компактна лінія каже «коли», але не «що»: це видно лише в списку під нею (або на високій лінії у Fill in). У щільний день зарубку з рядком пов'язує тільки порядок.</div>
+    <div><b>B · Своя доріжка</b></div>
+    <div>Одразу видно і «коли», і «що», без списку. Найзнайоміший вигляд; перехід від нинішнього найменший. Смуга дає щоденнику власне місце, і лінія лишається цілою.</div>
+    <div>Найгучніший: вісім іконок над лінією сперечаються з нею за увагу. Потрібні розсування й згортання «+n», тобто час іконки вже неточний. На графіку іконка не вміщується в день, тож варіант однаково сходить до рисок. Найближчий до того, що відхилили.</div>
+    <div><b>C · Слова</b></div>
+    <div>Найспокійніший і найчесніший: лінія дня ідеально чиста, нічого не треба вчити, точний час завжди написаний. Жодної проблеми зі щільністю; найкраще для читання з екрана вголос.</div>
+    <div>Ритму дня не видно з одного погляду: треба читати. На графіку видно одну річ за раз. Список «I had» у Fill in найдовший (вісім рядків). Найменше характеру.</div>
+  </div>
+  <div class="ol-rec">
+    <p class="cx-title-m cx-em">Рекомендація: A · Зарубка</p>
+    <p>Це єдиний варіант, що додає до мови «дуга, проміжок, крапка» четвертий знак, а не окремий набір малюнків: лежить — виміряно, стоїть — сказано. Він не залежить від кольору, не має перекриттів і на розмірі графіка лишається розбірливим, бо категорію називає слово, а не форма у 9 px.</p>
+    <p>Його слабкість («що» не видно на компактній лінії) закриває список одразу під лінією та підписи на високій лінії. Якщо цього виявиться мало, з C варто взяти одне: у щільні дні згортати список My day за частинами дня.</p>
+  </div>
+</section>
+
+<aside class="cx-notes"><ul>
+  <li>Аркуш замінює лише фірмовий елемент 3 («фігури — це те, що сказали ви»). Лінія дня, смуга звичного і число circa не змінені; смугу звичного на графіках тут намальовано умовно, нею займається окрема робота.</li>
+  <li>Усі кольори — ролі Material і змінні набору; перемкніть шпалеру й тему вгорі.</li>
+  <li>Висока лінія у Fill in тут нерухома (вікно 08:00–16:00, як у нинішньому макеті: 36 px на годину); у застосунку вона прокручується під лінзою.</li>
+</ul></aside>
+
+<script>
+(() => {
+  const P = 'var(--md-primary)', T3 = 'var(--md-tertiary)', ON = 'var(--md-on-surface)', SUB = 'var(--md-on-surface-variant)', TR = 'var(--cx-track)',
+    BG = 'var(--cx-bg)', OUT = 'var(--md-outline)', HI = 'var(--md-surface-container-highest)', BAND = 'var(--cx-band)', RC = 'stroke-linecap="round"';
+  const f = n => Math.round(n * 10) / 10;
+  const L = (x1, y1, x2, y2, st, w, ex = '') => `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${st}" stroke-width="${w}" ${ex}/>`;
+  const TX = (x, y, s, a = 'middle', c = '', st = '') => `<text class="cx-t ${c}" x="${f(x)}" y="${f(y)}" text-anchor="${a}" style="${st}">${s}</text>`;
+  const IC = (x, y, n, s, fill = ON) => `<text class="cx-ic" x="${f(x)}" y="${f(y)}" style="font-size:${s}px" text-anchor="middle" dominant-baseline="central" fill="${fill}">${n}</text>`;
+  const SVG = (w, h, b) => `<svg width="${w}" height="${f(h)}" viewBox="0 0 ${w} ${f(h)}" aria-hidden="true">${b}</svg>`;
+  const R = (x, y, w, h, rx, fill, ex = '') => `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${rx}" fill="${fill}" ${ex}/>`;
+  const dots = (x1, x2, y, st, w) => L(x1, y, x2, y, st, w, RC + ' stroke-dasharray="0 3.5"');
+  const spread = (xs, pitch, lo, hi) => { const p = xs.slice();       // neighbours closer than the pitch move apart, evenly
+    for (let n = 0; n < 80; n++) { for (let i = 1; i < p.length; i++) { const d = pitch - (p[i] - p[i - 1]); if (d > 0) { p[i - 1] -= d / 2; p[i] += d / 2; } }
+      p[0] = Math.max(p[0], lo); p[p.length - 1] = Math.min(p[p.length - 1], hi); }
+    return p; };
+
+  const DAYS = {
+    q: [{ h: 8 + 40 / 60, ic: 'coffee', t: 'Coffee', tm: '08:40' }, { h: 9, ic: 'pill', t: 'Dose', tm: '09:00', e: 15, est: 1 }, { h: 12.5, ic: 'restaurant', t: 'Lunch', tm: '12:30' }],
+    b: [{ h: 8 + 10 / 60, ic: 'coffee' }, { h: 8 + 25 / 60, ic: 'pill', e: 14 + 25 / 60, est: 1 }, { h: 10.75, ic: 'cookie' }, { h: 13, ic: 'restaurant' }, { h: 13 + 20 / 60, ic: 'coffee' },
+      { h: 15.5, ic: 'airline_seat_flat', e: 16 + 10 / 60 }, { h: 20.25, ic: 'wine_bar' }, { h: 20.5, ic: 'restaurant' }] };
+  const X = h => 8 + h * 272 / 24;                                    // the kit's compact day line
+
+  /* ---- 1. the compact day line: an overlay on <cx-dayline>, whose stroke is 7 px below its top ---- */
+  const over = (el, pad, body) => { el.parentNode.style.paddingTop = pad + 'px'; return SVG(288, pad + 18, body); };
+  function dayA(el, k) {
+    const PAD = 16, yL = PAD + 7, yB = yL - 13; let cut = '', tick = '', px = -9;
+    const notch = x => { cut += L(x, yL - 7, x, yL + 7, BG, 6); tick += L(x, yL - 9, x, yL + 9, ON, 2, RC); };
+    DAYS[k].forEach(o => { const x = Math.max(X(o.h), px + 4); px = x; notch(x);
+      if (!o.e) return;
+      const xe = X(o.e), d = `M${f(x)} ${yL - 9}V${yB + 3}Q${f(x)} ${yB} ${f(x + 3)} ${yB}H${f(xe - (o.est ? 11 : 3))}` + (o.est ? '' : `Q${f(xe)} ${yB} ${f(xe)} ${yB + 3}V${yL - 9}`);
+      tick += `<path d="${d}" fill="none" stroke="${ON}" stroke-width="1.5" ${RC}/>` + (o.est ? dots(xe - 7, xe, yB, ON, 1.5) : '');
+      if (!o.est) notch(xe); });
+    return over(el, PAD, cut + tick);
+  }
+  function dayB(el, k) {
+    const PAD = 30, yL = PAD + 7, it = DAYS[k], p = spread(it.map(o => X(o.h)), 18, 12, 276);
+    let h = R(0, 0, 288, 22, 11, HI);
+    it.forEach(o => { if (o.e) h += L(X(o.h), 26, X(o.e) - (o.est ? 9 : 0), 26, SUB, 2, RC) + (o.est ? dots(X(o.e) - 5, X(o.e), 26, SUB, 2) : ''); });
+    it.forEach((o, i) => { h += L(p[i], 23, X(o.h), yL - 4, OUT, 1, RC) + IC(p[i], 11, o.ic, 16); });
+    return over(el, PAD, h);
+  }
+  function dayC(el, a, b, word) {
+    const PAD = 22, xa = X(+a), xb = Math.min(X(+b), 280);
+    return over(el, PAD, TX((xa + xb) / 2, 10, word, 'middle', 'b') + `<path d="M${f(xa)} 20V16H${f(xb)}V20" fill="none" stroke="${ON}" stroke-width="1.5" ${RC} stroke-linejoin="round"/>`);
+  }
+
+  /* ---- 2. the tall day line: 08:00–16:00 at 36 px an hour, still, the lens at 11:30 ---- */
+  const TH = h => (h - 8) * 36;
+  function tall(yL, top, body, lens = '11:30') {
+    const yH = yL + 38, HH = 34, yA = yH + HH + 18, lx = TH(+lens.slice(0, 2) + lens.slice(3) / 60); let d = '';
+    for (let x = 0; x <= 288; x += 3) { const t = 8 + x / 36, v = .4 + .1 * Math.sin(t * 1.3 + 1) + .06 * Math.sin(t * 4.1) + .04 * Math.sin(t * 11.7) + .5 * Math.exp(-(((t - 13.37) / .3) ** 2));
+      d += (x ? 'L' : 'M') + x + ' ' + f(yH + HH - Math.min(1, v) * HH); }
+    let h = L(0, yL, 288, yL, P, 5) + L(TH(13 + 10 / 60), yL, TH(13 + 34 / 60), yL, T3, 14) + TX(193, yL + 29, 'Walk') +
+      `<path d="${d}" fill="none" stroke="${P}" stroke-width="1.5" stroke-linejoin="round"/>`;
+    [10, 12, 14].forEach(t => { h += L(TH(t), yA - 15, TH(t), yA - 12, OUT, 1) + TX(TH(t), yA, t); });
+    h += body(lx) + `<rect x="${lx - 26}" y="${top}" width="52" height="${yH + HH + 4 - top}" rx="14" fill="none" stroke="${P}" stroke-width="2"/>` +
+      R(lx - 24, top - 10, 48, 20, 10, P) + TX(lx, top + 4, lens, 'middle', '', 'fill:var(--md-on-primary);font-weight:600;font-size:12px');
+    return SVG(288, yA + 6, h);
+  }
+  function tallA() {
+    const yL = 84, it = DAYS.q; let cut = '', h = '';
+    it.forEach((o, i) => { const x = TH(o.h), up = it[i + 1] && TH(it[i + 1].h) - x < 70, top = up ? 14 : 46;       // the earlier of two neighbours stands taller
+      cut += L(x, yL - 5, x, yL + 5, BG, 6);
+      h += L(x, top, x, yL + 10, ON, 2, RC) + IC(x + 13, top + 6, o.ic, 14) + TX(x + 23, top + 10, o.t, 'start', 'b') + TX(x + 23, top + 23, o.tm, 'start');
+      if (o.e) { const xe = TH(o.e), y = yL + 16;
+        h += `<path d="M${x} ${yL + 10}V${y - 3}Q${x} ${y} ${x + 3} ${y}H${xe - 11}" fill="none" stroke="${ON}" stroke-width="1.5" ${RC}/>` + dots(xe - 7, xe, y, ON, 1.5) + TX(xe + 16, y + 14, 'c. 15:00', 'end'); } });
+    return tall(yL, 12, lx => cut + h + L(lx, yL - 5, lx, yL + 5, BG, 6) + L(lx, yL - 10, lx, yL + 10, SUB, 2, 'stroke-dasharray="3 3"'));
+  }
+  function tallB() {
+    const yL = 84, it = DAYS.q, p = spread(it.map(o => TH(o.h)), 40, 22, 266); let h = R(-12, 28, 312, 38, 19, HI);
+    it.forEach((o, i) => { if (o.e) h += L(TH(o.h), 70, TH(o.e) - 9, 70, SUB, 2, RC) + dots(TH(o.e) - 5, TH(o.e), 70, SUB, 2);
+      h += L(p[i], 67, TH(o.h), yL - 5, OUT, 1, RC) + IC(p[i], 41, o.ic, 18) + TX(p[i], 60, o.tm, 'middle', '', 'font-size:10px'); });
+    return tall(yL, 12, lx => h + IC(lx, 47, 'add', 18, SUB), '11:15');
+  }
+  function tallC() {
+    const yL = 60, xa = TH(11), xb = TH(15);
+    return tall(yL, 12, () => TX(TH(13.4), 36, 'Midday', 'middle', 'b') + `<path d="M${xa} 48V44H${xb}V48" fill="none" stroke="${ON}" stroke-width="1.5" ${RC} stroke-linejoin="round"/>`);
+  }
+
+  /* ---- 5. charts ---- */
+  const SLEEP = [80, 83, 79, 84, 82, 70, 81, 78, 82, 85, 80, 83, 72, 84, null, 79, 82, 84, 81, 80, 83, 85, 79, 81, 84, 82, 71, 80, 78, 82], ALC = [5, 12, 26], MEAL = [2, 9, 16, 21, 26];
+  const MOOD = Array.from({ length: 31 }, (_, i) => 2.7 + i * .034 + .2 * Math.sin(i * 1.1) + .1 * Math.sin(i * 2.7)), STEP = [[2, '10 mg', 14], [16, '20 mg', 15]];
+  function plot(v, x0, x1, y0, y1, mn, mx, lo, hi) {
+    const cx = i => x0 + i * (x1 - x0) / (v.length - 1), cy = a => y1 - (a - mn) / (mx - mn) * (y1 - y0), n = v.length - 1; let d = '', pen = 0;
+    v.forEach((a, i) => { if (a == null) { pen = 0; return; } d += (pen ? 'L' : 'M') + f(cx(i)) + ' ' + f(cy(a)); pen = 1; });
+    return { cx, cy, h: (lo == null ? '' : R(x0 - 4, cy(hi), x1 - x0 + 8, cy(lo) - cy(hi), 8, BAND, 'opacity=".22"')) +
+      `<path d="${d}" fill="none" stroke="${P}" stroke-width="2" stroke-linejoin="round" ${RC}/>`,
+      dot: `<circle cx="${f(cx(n))}" cy="${f(cy(v[n]))}" r="6.5" fill="${BG}"/><circle cx="${f(cx(n))}" cy="${f(cy(v[n]))}" r="4" fill="${P}"/>` };
+  }
+  const ends = (x0, x1, y, a, b, c) => TX(x0, y, a, 'start') + (b ? TX((x0 + x1) / 2, y, b) : '') + TX(x1, y, c, 'end');
+  function chartA() {
+    const p = plot(SLEEP, 6, 282, 8, 98, 62, 92, 74, 88); let g = '', h = '';
+    [...new Set([...ALC, ...MEAL])].forEach(i => g += L(p.cx(i), p.cy(SLEEP[i]) + 5, p.cx(i), 102, TR, 1));
+    [['Alcohol', '3 days', ALC], ['Late meal', '5 days', MEAL]].forEach(([w, c, days], k) => { const y = 148 + k * 32;
+      h += TX(6, y - 12, w, 'start', 'b') + TX(282, y - 12, c, 'end') + L(6, y, 282, y, TR, 2, RC);
+      days.forEach(i => h += L(p.cx(i), y - 4, p.cx(i), y + 4, BG, 6) + L(p.cx(i), y - 6, p.cx(i), y + 6, ON, 2, RC)); });
+    return SVG(288, 190, g + p.h + p.dot + ends(6, 282, 116, '23 Nov', '8 Dec', '22 Dec') + h);
+  }
+  function chartB() {
+    const p = plot(SLEEP, 30, 282, 8, 98, 62, 92, 74, 88); let h = '';
+    [['wine_bar', ALC], ['restaurant', MEAL]].forEach(([ic, days], k) => { const y = 126 + k * 24;
+      h += R(0, y, 288, 18, 9, HI) + IC(13, y + 9, ic, 14); days.forEach(i => h += R(p.cx(i) - 1.5, y + 4, 3, 10, 1.5, ON)); });
+    return SVG(288, 170, p.h + p.dot + ends(30, 282, 116, '23 Nov', '8 Dec', '22 Dec') + h);
+  }
+  function chartC() {
+    const p = plot(SLEEP, 6, 282, 8, 98, 62, 92, 74, 88); let g = '';
+    ALC.forEach((i, k) => g += L(p.cx(i), 4, p.cx(i), 102, OUT, 1) + TX(p.cx(i), 116, ['28 Nov', '5 Dec', '19 Dec'][k], 'middle', 'b'));
+    return SVG(288, 122, g + p.h + p.dot);
+  }
+  function moodA() {
+    const p = plot(MOOD, 6, 282, 28, 80, 1.6, 4.6); let h = '';
+    STEP.forEach(([i, w]) => { const x = p.cx(i), y = p.cy(MOOD[i]); h += L(x, y - 5, x, y + 5, BG, 6) + L(x, 4, x, 86, ON, 2, RC) + TX(x + 6, 13, w, 'start', 'b'); });
+    return SVG(288, 106, p.h + p.dot + h + ends(6, 282, 102, '22 Nov', '', 'today'));
+  }
+  function moodB() {
+    const p = plot(MOOD, 30, 282, 34, 82, 1.6, 4.6); let h = R(0, 0, 288, 18, 9, HI) + IC(13, 9, 'pill', 14), g = '';
+    STEP.forEach(([i, w]) => { const x = p.cx(i); g += L(x, 20, x, 86, TR, 1); h += R(x - 1.5, 4, 3, 10, 1.5, ON) + TX(x + 6, 13, w, 'start', 'b'); });
+    return SVG(288, 106, g + p.h + p.dot + h + ends(30, 282, 102, '22 Nov', '', 'today'));
+  }
+  function moodC() {
+    const p = plot(MOOD, 6, 282, 36, 82, 1.6, 4.6), xa = p.cx(STEP[0][0]), xb = p.cx(STEP[1][0]);
+    let h = R(2, 0, xa - 4, 22, 6, HI, 'opacity=".5"') + R(xa, 0, xb - xa - 2, 22, 6, HI) + R(xb, 0, 286 - xb, 22, 6, HI) + L(xb - 1, 26, xb - 1, 86, TR, 1) + L(xa - 1, 26, xa - 1, 86, TR, 1) +
+      TX((xa + xb) / 2 - 1, 15, '10 mg · 14 days', 'middle', 'b') + TX((xb + 286) / 2, 15, '20 mg · 15 days', 'middle', 'b');
+    return SVG(288, 106, h + p.h + p.dot + ends(6, 282, 102, '22 Nov', '', 'today'));
+  }
+
+  /* ---- 3. the slider with five stops (A): the handle is the notch ---- */
+  function slider(el, v) {
+    const xs = i => 10 + i * 67, hx = xs(+v); let h = R(hx + 6, 14, 288 - hx - 6, 16, 8, 'var(--md-secondary-container)') + (hx > 14 ? R(0, 14, hx - 6, 16, 8, P) : '') + R(hx - 2, 0, 4, 44, 2, P);
+    for (let i = 0; i < 5; i++) if (i != v) h += `<circle cx="${xs(i)}" cy="22" r="2" fill="var(--md-on-${i < v ? 'primary' : 'secondary-container'})"/>`;
+    return SVG(288, 44, h);
+  }
+
+  const draw = { dayA, dayB, dayC, tallA, tallB, tallC, chartA, chartB, chartC, moodA, moodB, moodC, slider };
+  document.querySelectorAll('[data-ol]').forEach(el => { const [k, ...a] = el.dataset.ol.split(':'); el.innerHTML = draw[k](el, ...a); });
+})();
+</script>

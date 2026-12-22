@@ -1,0 +1,91 @@
+<!-- cx: phone · title: Fill in -->
+<!-- Today, behind the sheet -->
+<div class="cx-under">
+  <header class="cx-appbar">
+    <h1>Today</h1>
+    <button class="cx-ib tonal" aria-label="Reports"><i class="cx-ic">description</i></button>
+    <button class="cx-ib tonal" aria-label="Settings"><i class="cx-ic">settings</i></button>
+    <p>Tuesday 22 December · synced 19:32</p>
+  </header>
+</div>
+<div class="cx-scrim"></div>
+
+<section class="cx-sheet" aria-label="Fill in my day">
+  <header class="cx-sheet-h">
+    <h2 class="cx-title-l cx-em">My day</h2>
+    <div class="cx-group"><button>Yesterday</button><button class="sel">Today</button></div>
+  </header>
+
+  <!-- The day line, tall: drag it under the lens to choose the time -->
+  <div class="cx-card">
+    <cx-dayline size="tall" now="19:40" lens="12:30" hr
+      spans="asleep 00:00-06:52 Asleep c. 7 h 10, workout 13:10-13:34 Walk, off 16:05-16:40 ring off"
+      items="drink coffee 08:40 Coffee, dose pill 09:00 Dose, food restaurant 12:30 Lunch"></cx-dayline>
+    <div class="cx-chips scroll">
+      <button class="cx-chip">Morning</button><button class="cx-chip sel">Midday</button><button class="cx-chip">Afternoon</button><button class="cx-chip">Evening</button><button class="cx-chip">Now</button>
+    </div>
+  </div>
+
+  <h3 class="cx-sec">I felt<span>around 12:30</span></h3>
+  <div class="cx-card">
+    <div class="cx-card-h"><span class="cx-title-s">Energy</span><span class="cx-body-s cx-sub">flat to wired</span></div>
+    <div class="cx-tiles five">
+      <button class="cx-tile" aria-label="Energy 1 of 5"><cx-shape kind="feeling" text="1" size="44"></cx-shape></button>
+      <button class="cx-tile" aria-label="Energy 2 of 5"><cx-shape kind="feeling" text="2" size="44"></cx-shape></button>
+      <button class="cx-tile on" aria-label="Energy 3 of 5, chosen"><cx-shape kind="feeling" text="3" size="44" on></cx-shape></button>
+      <button class="cx-tile" aria-label="Energy 4 of 5"><cx-shape kind="feeling" text="4" size="44"></cx-shape></button>
+      <button class="cx-tile" aria-label="Energy 5 of 5"><cx-shape kind="feeling" text="5" size="44"></cx-shape></button>
+    </div>
+    <div class="cx-card-h" style="margin-top:16px"><span class="cx-title-s">Mood</span><span class="cx-body-s cx-sub">low to good</span></div>
+    <div class="cx-tiles five">
+      <button class="cx-tile" aria-label="Mood 1 of 5"><cx-shape kind="feeling" icon="sentiment_very_dissatisfied" size="44"></cx-shape></button>
+      <button class="cx-tile" aria-label="Mood 2 of 5"><cx-shape kind="feeling" icon="sentiment_dissatisfied" size="44"></cx-shape></button>
+      <button class="cx-tile" aria-label="Mood 3 of 5"><cx-shape kind="feeling" icon="sentiment_neutral" size="44"></cx-shape></button>
+      <button class="cx-tile" aria-label="Mood 4 of 5"><cx-shape kind="feeling" icon="sentiment_satisfied" size="44"></cx-shape></button>
+      <button class="cx-tile" aria-label="Mood 5 of 5"><cx-shape kind="feeling" icon="sentiment_very_satisfied" size="44"></cx-shape></button>
+    </div>
+    <div class="cx-tiles three" style="margin-top:20px">
+      <button class="cx-tile"><cx-shape kind="feeling" icon="blur_on" size="48"></cx-shape>Overstimulated</button>
+      <button class="cx-tile"><cx-shape kind="feeling" icon="mode_standby" size="48"></cx-shape>Numb</button>
+      <button class="cx-tile"><cx-shape kind="feeling" icon="airwave" size="48"></cx-shape>Anxious</button>
+      <button class="cx-tile"><cx-shape kind="feeling" icon="local_fire_department" size="48"></cx-shape>Irritable</button>
+      <button class="cx-tile on"><cx-shape kind="feeling" icon="center_focus_strong" size="48" on></cx-shape>Focused</button>
+      <button class="cx-tile"><cx-shape kind="feeling" icon="foggy" size="48"></cx-shape>Foggy</button>
+      <button class="cx-tile"><cx-shape kind="mark" icon="headphones" size="48"></cx-shape>Headphones on</button>
+      <button class="cx-tile"><cx-shape kind="mark" icon="groups" size="48"></cx-shape>Long meeting</button>
+      <button class="cx-tile"><cx-shape kind="mark" icon="add" size="48"></cx-shape>Your own</button>
+    </div>
+  </div>
+
+  <h3 class="cx-sec">I had<span>at 12:30 · tap again to remove</span></h3>
+  <div class="cx-card">
+    <div class="cx-tiles">
+      <button class="cx-tile"><cx-shape kind="drink" icon="coffee" size="48"></cx-shape>Coffee</button>
+      <button class="cx-tile"><cx-shape kind="drink" icon="bolt" size="48"></cx-shape>Energy drink</button>
+      <button class="cx-tile"><cx-shape kind="drink" icon="wine_bar" size="48"></cx-shape>Alcohol</button>
+      <button class="cx-tile on"><cx-shape kind="food" icon="restaurant" size="48" on></cx-shape>Meal</button>
+      <button class="cx-tile"><cx-shape kind="food" icon="cookie" size="48"></cx-shape>Snack</button>
+      <button class="cx-tile"><cx-shape kind="dose" icon="pill" size="48"></cx-shape>Dose</button>
+      <button class="cx-tile"><cx-shape kind="dose" icon="smoking_rooms" size="48"></cx-shape>Nicotine</button>
+      <button class="cx-tile"><cx-shape kind="rest" icon="airline_seat_flat" size="48"></cx-shape>Nap</button>
+    </div>
+  </div>
+
+  <h3 class="cx-sec">The whole day<span>no time needed</span></h3>
+  <div class="cx-list">
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic">sick</i></span><div class="cx-row-t"><b>Felt sick</b></div><span class="cx-switch" role="switch" aria-checked="false"></span></div>
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic">flight</i></span><div class="cx-row-t"><b>Travelled</b></div><span class="cx-switch" role="switch" aria-checked="false"></span></div>
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic">bolt</i></span><div class="cx-row-t"><b>Stressful day</b></div><span class="cx-switch on" role="switch" aria-checked="true"></span></div>
+    <div class="cx-row"><span class="cx-lead"><i class="cx-ic">edit</i></span><div class="cx-row-t"><b>A note</b><span>Long review in the afternoon, skipped the gym.</span></div></div>
+  </div>
+  <p class="cx-foot">Saved as you go. The ring was off 16:05–16:40: that part of the day is blank, not zero.</p>
+</section>
+
+<aside class="cx-notes"><ul>
+  <li>Один аркуш замість двох («Fill in» і «Check-in»): час, відчуття, спожите і «весь день» — в одному місці, під однією кнопкою.</li>
+  <li>Стрічка дня — та сама лінія, що на Today, тільки висока: сон товстим штрихом, день тонким, тренування коротким чітким штрихом, прогалина «ring off», пульс під лінією. Вона їде під нерухомою лінзою; лінза показує час, на який піде запис.</li>
+  <li>Те, що сказали ви, — фігури: напої — 9-кутне «печиво», їжа — 4-кутне, доза — пігулка, сон удень — овал, відчуття — квітка, власні позначки — самоцвіт. Обране і вже записане — залите, решта — бліде. Кольором категорії більше не розрізняються.</li>
+  <li>Energy і Mood — п'ять квіток замість кольорових крапок.</li>
+  <li>З Check-in сюди перейшли «Felt sick», «Travelled», «Stressful day» і нотатка. Алкоголь, пізня їжа і доза більше не дублюються перемикачами: вони є плитками. Тиск додається там, де його читають (Body › Heart).</li>
+  <li>Кнопки «Save» немає: зберігається одразу, про це каже рядок унизу.</li>
+</ul></aside>

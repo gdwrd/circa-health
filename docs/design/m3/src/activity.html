@@ -1,0 +1,214 @@
+<!-- cx: phone · title: Activity -->
+<style>
+  /* Outside the kit, for later: steps-first hero, three figures in a row, a stroke as a row's lead, zone rows, a quiet line. */
+  .ac-hero{display:flex;align-items:center;gap:12px;margin:4px 20px 14px}
+  .ac-hero-t{flex:1;min-width:0}
+  .ac-steps{display:flex;align-items:baseline;gap:8px;margin:2px 0 6px}
+  .ac-hero-t cx-band+*{display:block;margin-top:2px}
+  .ac-ax{margin-top:-8px}
+  .ac-quiet{display:flex;justify-content:space-between;gap:12px;margin-top:10px;color:var(--md-on-surface-variant);font-size:12px;line-height:16px}
+  .ac-trio{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin:0 12px 12px}
+  .ac-trio>div{--cx-bg:var(--md-surface-container);background:var(--cx-bg);border-radius:4px;padding:14px 8px 14px 16px}
+  .ac-trio>div:first-child{border-radius:24px 4px 4px 24px}
+  .ac-trio>div:last-child{border-radius:4px 24px 24px 4px}
+  .ac-trio>div>*{display:block;white-space:nowrap}
+  .ac-col{flex-direction:column;align-items:stretch;gap:0;padding-top:12px;padding-bottom:12px}
+  .ac-wo{display:flex;align-items:center;gap:12px}
+  .ac-lead{width:40px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--md-tertiary)}
+  .ac-lead::after{content:"";width:28px;height:6px;background:var(--md-tertiary)}      /* a measured span: a stroke with crisp ends */
+  .ac-wo .cx-turn{color:var(--md-on-surface-variant);margin-right:-6px}
+  .ac-more{padding-top:14px}
+  .ac-act{margin:0 12px 12px}
+  .ac-load{display:flex;align-items:center;gap:16px}
+  .ac-tog{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;margin:8px 0 -8px;text-align:left}
+  .ac-tog .cx-ic{color:var(--md-on-surface-variant)}
+  .ac-zones{padding-top:10px}
+  .ac-z{display:grid;grid-template-columns:72px 1fr 52px;align-items:center;gap:12px;min-height:32px}
+  .ac-z>i{position:relative;height:8px}
+  .ac-z>i::before{content:"";position:absolute;left:0;right:0;top:3px;height:2px;border-radius:1px;background:var(--cx-track)}
+  .ac-z>i>b{position:absolute;left:0;top:0;height:8px;border-radius:4px;background:var(--ac-z,var(--md-primary))}
+  .ac-z>span:last-child{text-align:right;font-weight:600}
+  .ac-move{display:flex;gap:28px;margin-bottom:14px}
+  .ac-move>div>*{display:block}
+  .ac-key{display:flex!important;align-items:center;gap:6px}
+  .ac-key::before{content:"";width:14px;height:4px;background:var(--cx-z2)}
+  .ac-key.on::before{height:12px;width:6px;background:var(--md-primary)}
+</style>
+
+<header class="cx-appbar">
+  <h1>Activity</h1>
+  <button class="cx-ib tonal" aria-label="Settings"><i class="cx-ic">settings</i></button>
+  <p>Tuesday 22 December · synced 19:32</p>
+</header>
+
+<nav class="cx-days" aria-label="Last seven days, activity score">
+  <button><cx-ring size="28" value="58" nodot></cx-ring>Wed</button>
+  <button><cx-ring size="28" value="71" nodot></cx-ring>Thu</button>
+  <button><cx-ring size="28" value="66" nodot></cx-ring>Fri</button>
+  <button><cx-ring size="28" value="49" nodot></cx-ring>Sat</button>
+  <button><cx-ring size="28" value="62" nodot></cx-ring>Sun</button>
+  <button><cx-ring size="28" value="77" nodot></cx-ring>Mon</button>
+  <button class="sel"><cx-ring size="28" value="64"></cx-ring>Tue</button>
+</nav>
+
+<!-- Hero: steps read against the usual by this hour; the score ring is the second thing -->
+<section class="cx-expand">
+  <div class="ac-hero">
+    <div class="ac-hero-t">
+      <h2 class="cx-headline-m cx-em">In your usual</h2>
+      <p class="ac-steps"><span class="cx-fig">6,340</span><span class="cx-body-l cx-sub">steps</span></p>
+      <cx-band size="hero" w="180" lo="5400" hi="6900" value="6340" min="3200" max="9000" label="6,340 steps, inside your usual 5,400 to 6,900 by this hour"></cx-band>
+      <span class="cx-label-m cx-sub">usual by 19:40 · 5,400–6,900</span>
+    </div>
+    <cx-ring size="96" value="64" conf="solid" settle data-cx-toggle role="button" tabindex="0" label="Activity score about 64 of 100. Why this score">
+      <span class="cx-fig s"><i class="cx-c">c.</i>64</span>
+      <span class="cx-label-s cx-sub">Activity</span>
+    </cx-ring>
+  </div>
+
+  <div class="cx-card">
+    <div class="cx-card-h"><h2 class="cx-title-m cx-em">Through the day</h2><span class="cx-body-s cx-sub">pale is your usual hour</span></div>
+    <cx-chart type="cols" h="92" mark="13"
+      data="0,0,0,0,0,0,60,480,690,420,260,340,560,1720,350,300,,520,410,230,,,,"
+      usual="0,0,0,0,0,0,60,450,700,420,300,350,600,500,350,320,380,650,700,450,300,200,100,30"
+      label="Steps per hour against your usual hour. Most at 13:00, the walk. No data 16:05 to 16:40, the ring was off."></cx-chart>
+    <svg class="ac-ax" width="288" height="34" viewBox="0 0 288 34" aria-hidden="true">
+      <line x1="192" x2="201" y1="2" y2="2" stroke="var(--md-outline)" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.1 4.4"/>
+      <text class="cx-t" x="169" y="17" text-anchor="end">walk</text>
+      <text class="cx-t" x="187" y="17" text-anchor="start">ring off</text>
+      <text class="cx-t" x="4" y="31" text-anchor="start">00</text>
+      <text class="cx-t" x="74" y="31" text-anchor="middle">06</text>
+      <text class="cx-t" x="144" y="31" text-anchor="middle">12</text>
+      <text class="cx-t" x="214" y="31" text-anchor="middle">18</text>
+      <text class="cx-t" x="284" y="31" text-anchor="end">24</text>
+    </svg>
+    <p class="ac-quiet"><span>Step goal 8,000</span><span>79 % so far</span></p>
+  </div>
+
+  <div class="cx-chips" style="margin:4px 20px 16px">
+    <button class="cx-chip" data-cx-toggle><i class="cx-ic cx-turn">expand_more</i>Why this score</button>
+  </div>
+  <div class="cx-more">
+    <h2 class="cx-sec">Why this score<span>furthest from usual first</span></h2>
+    <div class="cx-list">
+      <div class="cx-row"><div class="cx-row-t"><b>Inactive hours</b><span>A little above · 1–2</span></div>
+        <div class="cx-row-b"><span class="cx-row-v">3</span><cx-band lo="1" hi="2" value="3" min="0" max="4"></cx-band></div></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Goal days</b><span>A little below · 4–6 of 7</span></div>
+        <div class="cx-row-b"><span class="cx-row-v">3<small>of 7</small></span><cx-band lo="4" hi="6" value="3" min="0" max="7"></cx-band></div></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Steps</b><span>In your usual</span></div>
+        <div class="cx-row-b"><span class="cx-row-v">6,340</span><cx-band lo="5400" hi="6900" value="6340" min="3200" max="9000"></cx-band></div></div>
+      <div class="cx-row"><div class="cx-row-t"><b>Calories</b><span>In your usual · 250–360</span></div>
+        <div class="cx-row-b"><span class="cx-row-v"><i class="cx-c">c.</i>290<small>kcal</small></span><cx-band lo="250" hi="360" value="290" min="120" max="480"></cx-band></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- Three figures -->
+<div class="ac-trio">
+  <div><span class="cx-label-m cx-sub">Distance</span><span class="cx-fig s"><i class="cx-c">c.</i>4.6</span><span class="cx-body-s cx-sub">km</span></div>
+  <div><span class="cx-label-m cx-sub">Calories</span><span class="cx-fig s"><i class="cx-c">c.</i>290</span><span class="cx-body-s cx-sub">kcal, active</span></div>
+  <div><span class="cx-label-m cx-sub">Inactive</span><span class="cx-fig s">3</span><span class="cx-body-s cx-sub">hours</span></div>
+</div>
+
+<h2 class="cx-sec">Workouts<span>1 today</span></h2>
+<div class="cx-list">
+  <div class="cx-row cx-expand ac-col">
+    <div class="ac-wo" data-cx-toggle role="button" tabindex="0" aria-label="Walk, 13:10 to 13:34, 24 minutes, average 102 bpm. Open">
+      <span class="ac-lead"><i class="cx-ic">directions_walk</i></span>
+      <div class="cx-row-t"><b>Walk · 24 min</b><span>13:10–13:34</span><span>max 121 · load 6</span></div>
+      <div class="cx-row-b"><span class="cx-row-v">102<small>bpm</small></span><span class="cx-body-s cx-sub">average</span></div>
+      <i class="cx-ic cx-turn">expand_more</i>
+    </div>
+    <p style="margin:8px 0 0 52px"><span class="cx-tag"><i class="cx-ic">smartphone</i>noticed by your phone</span></p>
+    <div class="cx-more ac-more">
+      <cx-chart type="line" h="84" min="66" max="128"
+        data="74,80,88,96,99,101,103,104,106,108,110,113,116,119,121,118,114,110,107,105,103,101,92,88,84"
+        label="Heart rate on the walk: rising to 121 bpm, average 102"></cx-chart>
+      <svg width="288" height="30" viewBox="0 0 288 30" aria-hidden="true">
+        <line x1="8" x2="278" y1="6" y2="6" stroke="var(--md-tertiary)" stroke-width="8"/>
+        <text class="cx-t" x="8" y="26" text-anchor="start">13:10</text>
+        <text class="cx-t" x="143" y="26" text-anchor="middle">heart rate, 78–121 bpm</text>
+        <text class="cx-t" x="278" y="26" text-anchor="end">13:34</text>
+      </svg>
+      <p class="cx-body-m cx-sub" style="margin-top:12px">What was this?</p>
+      <div class="cx-chips" style="margin-top:8px">
+        <button class="cx-chip sel"><i class="cx-ic">directions_walk</i>A walk</button>
+        <button class="cx-chip">A ride</button>
+        <button class="cx-chip">A workout</button>
+        <button class="cx-chip">Not a workout</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="ac-act"><button class="cx-btn tonal wide"><i class="cx-ic">add</i>Add workout</button></div>
+
+<!-- Cardio load on its target band -->
+<section class="cx-card cx-expand">
+  <div class="cx-card-h"><h2 class="cx-title-m cx-em">Cardio load</h2><span class="cx-body-s cx-sub">target 35–60</span></div>
+  <div class="ac-load">
+    <span class="cx-fig m">42</span>
+    <div>
+      <b class="cx-title-m cx-em">In your target</b>
+      <cx-band size="hero" w="196" lo="35" hi="60" value="42" min="0" max="90" labels label="Cardio load 42, inside the target 35 to 60"></cx-band>
+    </div>
+  </div>
+  <p class="cx-sub" style="margin-top:8px">Recovered. Room for a bigger day.</p>
+  <button class="ac-tog" data-cx-toggle><span><b>38 min</b> in heart-rate zones</span><i class="cx-ic cx-turn">expand_more</i></button>
+  <div class="cx-more ac-zones">
+    <div class="ac-z" style="--ac-z:var(--cx-z1)"><span>Easy</span><i><b style="width:90%"></b></i><span>18 min</span></div>
+    <div class="ac-z" style="--ac-z:var(--cx-z2)"><span>Light</span><i><b style="width:55%"></b></i><span>11 min</span></div>
+    <div class="ac-z" style="--ac-z:var(--cx-z3)"><span>Moderate</span><i><b style="width:35%"></b></i><span>7 min</span></div>
+    <div class="ac-z" style="--ac-z:var(--cx-z4)"><span>Hard</span><i><b style="width:10%"></b></i><span>2 min</span></div>
+    <div class="ac-z"><span>Max</span><i></i><span class="cx-sub">none</span></div>
+  </div>
+</section>
+
+<!-- Movement on the 24-hour strip -->
+<section class="cx-card">
+  <div class="cx-card-h"><h2 class="cx-title-m cx-em">Movement</h2><span class="cx-body-s cx-sub">while awake, ring on</span></div>
+  <div class="ac-move">
+    <div><span class="cx-label-m cx-sub ac-key">Still</span><span class="cx-fig s"><i class="cx-c">c.</i>10 h 10</span></div>
+    <div><span class="cx-label-m cx-sub ac-key on">Moving</span><span class="cx-fig s"><i class="cx-c">c.</i>2 h 05</span></div>
+  </div>
+  <svg width="288" height="50" viewBox="0 0 288 50" role="img" aria-label="Asleep until 06:52. Moving around 07:15, 08:20, 12:20, 13:20 (the walk), 17:30 and 18:40; still in between. Ring off 16:05 to 16:40. Now 19:40.">
+    <line x1="5" x2="84.1" y1="10" y2="10" stroke="var(--md-outline)" stroke-width="2" stroke-linecap="round"/>
+    <line x1="84.1" x2="191.6" y1="10" y2="10" stroke="var(--cx-z2)" stroke-width="4"/>
+    <line x1="198.4" x2="233.4" y1="10" y2="10" stroke="var(--cx-z2)" stroke-width="4"/>
+    <g stroke="var(--md-primary)" stroke-width="12">
+      <line x1="86.6" x2="90.5" y1="10" y2="10"/><line x1="99.3" x2="104.1" y1="10" y2="10"/><line x1="146.9" x2="149.8" y1="10" y2="10"/>
+      <line x1="157.6" x2="162.3" y1="10" y2="10"/><line x1="206.2" x2="211.1" y1="10" y2="10"/><line x1="219.8" x2="222.9" y1="10" y2="10"/>
+    </g>
+    <line x1="244.4" x2="284" y1="10" y2="10" stroke="var(--cx-track)" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="233.4" cy="10" r="8.5" fill="var(--cx-bg)"/><circle cx="233.4" cy="10" r="6" fill="var(--md-primary)"/>
+    <text class="cx-t" x="44" y="30" text-anchor="middle">asleep</text>
+    <text class="cx-t" x="195" y="30" text-anchor="middle">ring off</text>
+    <text class="cx-t" x="4" y="46" text-anchor="start">00</text>
+    <text class="cx-t" x="74" y="46" text-anchor="middle">06</text>
+    <text class="cx-t" x="144" y="46" text-anchor="middle">12</text>
+    <text class="cx-t" x="214" y="46" text-anchor="middle">18</text>
+    <text class="cx-t" x="284" y="46" text-anchor="end">24</text>
+  </svg>
+</section>
+
+<h2 class="cx-sec">Your pattern<span>last 30 days</span></h2>
+<div class="cx-list">
+  <button class="cx-row" aria-label="Steps, last 30 days: average 7,120 a day, usual 6,200 to 8,100. Open in Trends">
+    <div class="cx-row-t"><b>Steps</b><span>Usual 6,200–8,100</span></div>
+    <div class="cx-row-b"><span class="cx-row-v">7,120<small>avg</small></span><cx-chart type="spark" w="104"
+      data="7.4,6.9,8.2,7.1,5.2,6.3,7.8,8.4,7.0,6.6,7.9,5.6,4.9,7.3,8.1,7.6,6.8,7.2,8.6,5.9,6.4,7.7,8.0,7.1,6.2,7.5,4.9,6.2,7.7,6.3" label="Steps per day, last 30 days"></cx-chart></div>
+    <i class="cx-ic">chevron_right</i>
+  </button>
+</div>
+
+<p class="cx-foot">Ring R09 and your phone · synced 19:32 · 14 of 14 days in your baseline</p>
+<cx-toolbar tab="activity"></cx-toolbar>
+
+<aside class="cx-notes"><ul>
+  <li>Головне — кроки, а не кільце: «6,340» читає слово «In your usual» проти того, скільки ви зазвичай маєте до цієї години (5,400–6,900). Рожевий градієнт і «94% of your goal» прибрані; ціль 8,000 — один тихий рядок, а не кільце, яке треба закрити.</li>
+  <li>Погодинні стовпчики стоять на блідих стовпчиках «звичної години». 16:05–16:40 — прогалина з підписом «ring off», а не нулі; година прогулянки має інший тон і підпис «walk».</li>
+  <li>Оцінка активності (c. 64) — друге за значенням відкрите кільце праворуч. «Why this score» відкривається на місці: неактивні години, дні з ціллю, кроки, калорії — кожне на своїй смузі, спершу найдальші від звичного.</li>
+  <li>Distance, Calories та Inactive — три цифри в одному ряду замість двох плиток і рядка в героєві; оцінки мають «c.», пораховане — ні.</li>
+  <li>Тренування — виміряний відрізок, тому це штрих із чіткими кінцями, а не фігура. Рядок відкривається на місці: пульс над цим штрихом, «What was this?» чипами (раніше окремий діалог), позначка «noticed by your phone». «Add workout» — тональна кнопка під списком.</li>
+  <li>Cardio load — число на смузі цілі 35–60 зі словом «In your target»; зони пульсу відкриваються на місці п'ятьма штрихами одного кольору різного тону, без червоного й зеленого.</li>
+  <li>Movement лежить на тій самій 24-годинній осі, що й лінія дня (сон, прогалина, крапка «зараз»). Картка «Steps · 30 days» стала одним рядком «Your pattern», що відкриває метрику в Trends.</li>
+</ul></aside>
