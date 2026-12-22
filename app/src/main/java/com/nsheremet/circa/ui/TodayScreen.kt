@@ -12,7 +12,6 @@ import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.Hotel
 import androidx.compose.material.icons.rounded.SmokingRooms
-import com.nsheremet.circa.Prefs.hiddenTiles
 import com.nsheremet.circa.Prefs.ringAddress
 import com.nsheremet.circa.Prefs.vmUrl
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -49,7 +48,6 @@ import com.nsheremet.circa.Prefs.holdDismissed
 import com.nsheremet.circa.Prefs.holdPlace
 import com.nsheremet.circa.Prefs.notificationAccess
 import com.nsheremet.circa.bookmark
-import com.nsheremet.circa.mark
 import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.widget.MarkWidget
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -69,6 +67,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
 import androidx.glance.appwidget.updateAll
 import com.nsheremet.circa.Prefs.todayJson
 import com.nsheremet.circa.Prefs.todayJsonMs
@@ -269,9 +268,9 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
     var exp by remember { mutableStateOf<JsonObject?>(null) } // `/experiments.active`, for the "Experiment today" row
     var hold by remember { mutableStateOf<Hold?>(null) }
     var holdGone by remember { mutableStateOf(ctx.holdDismissed) }
-    var reply by remember { mutableStateOf<String?>(null) } // the feeling the NowCard answers
+    var fill by remember { mutableStateOf(false) } // the My day sheet
     var things by remember { mutableStateOf(ctx.markNames) } // the three Things to mark slots, "" = unused
-    var tapped by remember { mutableIntStateOf(0) } // a mark changes nothing in `/today`: tells Day so far to re-read the store
+    var tapped by remember { mutableIntStateOf(0) } // a mark changes nothing in `/today`: tells My day to re-read the store
     var report by remember { mutableStateOf<ReportCard?>(null) } // the Reports page's first card, shown cut down on top
     LaunchedEffect(journalDate) {
         if (journalDate == null) return@LaunchedEffect
@@ -329,16 +328,15 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
             }
         }
         val day = d["date"].str().orEmpty() // the server's day, never the phone's clock
-        fun androidx.compose.foundation.lazy.LazyListScope.rightNow() {
-            item { RightNow(day, d["now"].obj()?.get("mood").obj(), things, scope, { reply = it }) { tapped++; Api.today(ctx).obj()?.let { data = it } } }
-            reply?.let { f -> item { NowCard(f, d, { text -> scope.launch { answered(Api.putNote(ctx, "now_$f", text), false) } }, onBreathe) { reply = null } } }
+        fun androidx.compose.foundation.lazy.LazyListScope.myDay() = item {
+            DaySoFar(d, journal.filter { it.date == day }, things, tapped, scope, { Api.today(ctx).obj()?.let { data = it } }, { sheet = true }) { fill = true }
         }
         val guess = d["guess"].obj()
         val calm = d["calm"].str() == "true"
-        // Gate: nothing but Right now is composed until the guess is in, so no ring, tint or coach line gives the answer away.
+        // Gate: nothing but My day is composed until the guess is in, so no ring, tint or coach line gives the answer away.
         if (guess?.get("pending").str() == "true") {
             item { GuessCard(calm) { v -> scope.launch { answered(Api.guess(ctx, day, v), true) } } }
-            rightNow()
+            myDay()
             return@LargeTitleScaffold
         }
         val said = guess?.get("value").num()?.roundToInt()
@@ -464,8 +462,12 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
             }
         }
         next.take(2).forEach { item { it() } }
-        rightNow()
-        item { DaySoFar(d, journal.filter { it.date == day }, things, tapped, scope, { Api.today(ctx).obj()?.let { data = it } }) { sheet = true } }
+        myDay()
+    }
+    // Closing the sheet leaves Today current: `/today` and the journal re-read, the store re-read through [tapped].
+    fun filled() { fill = false; tapped++; scope.launch { Api.today(ctx).obj()?.let { data = it }; loadJournal() } }
+    if (fill) data?.let { d ->
+        MyDaySheet(d, things, scope, { key, text -> scope.launch { answered(Api.putNote(ctx, key, text), false) } }, onBreathe, { i -> filled(); sheetDay = i; sheet = true }) { filled() }
     }
     if (sheet) CheckInSheet(journal, medTime, medStarted, scope, sheetDay, data, ::loadJournal) { sheet = false; sheetDay = null }
 }
@@ -490,7 +492,7 @@ private fun SetupCard(ring: Boolean, server: Boolean, you: Boolean, onOpen: (Str
     }
 }
 
-/** One Day so far line; [color] null = a quiet intake (rounded square), else a disc in that colour, as the Right now tiles. [onTap] null = not tappable. */
+/** One My day line; [color] null = a quiet intake (rounded square), else a disc in that colour, as the My day tiles. [onTap] null = not tappable. */
 private class DayLine(val t: LocalTime, val title: String, val detail: String?, val icon: ImageVector, val color: Color?, val onTap: (() -> Unit)? = null)
 
 /**
@@ -510,7 +512,7 @@ private fun FixTapDialog(label: String, metric: String, tsMs: Long, value: Doubl
         scope.launch {
             pushSample(ctx, metric, cancel, tsMs)
             if (to != null) {
-                // A second already held for this metric (a cancel wins there) moves the tap on, as Right now does.
+                // A second already held for this metric (a cancel wins there) moves the tap on, as the Fill-in sheet does.
                 var ts = to
                 while (withContext(Dispatchers.IO) {
                         SampleStore.get(ctx).readableDatabase.rawQuery("SELECT 1 FROM samples WHERE name = ? AND ts = ?", arrayOf(metric, ts.toString())).use { it.moveToFirst() }
@@ -541,10 +543,13 @@ private fun FixTapDialog(label: String, metric: String, tsMs: Long, value: Doubl
     }
 }
 
-/** Today's moments, doses and workouts as a timeline (icon, name, time), the day facts as chips, and the way into the check-in sheet. */
+/**
+ * My day: the day at a glance with the way into the Fill-in sheet ([onFill]), then today's moments, doses and workouts as a timeline
+ * (icon, name, time), the day facts as chips, and the way into the check-in sheet.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, tapped: Int, scope: CoroutineScope, reload: suspend () -> Unit, onFix: () -> Unit) {
+private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, tapped: Int, scope: CoroutineScope, reload: suspend () -> Unit, onFix: () -> Unit, onFill: () -> Unit) {
     val c = AppTheme.colors
     val zone = ZoneId.systemDefault()
     val now = d["now"].obj()
@@ -555,42 +560,30 @@ private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, ta
     fun fixTap(label: String, metric: String, tsMs: Long, value: Double, cancel: Double): () -> Unit = {
         fix = { FixTapDialog(label, metric, tsMs, value, cancel, scope, { fixed++; reload() }) { fix = null } }
     }
-    // Scale taps and marks are not in `/today.moments`: read the day's from the phone's own store, where a cancel (9; 2 for a mark) overwrote its tap.
     val ctx = LocalContext.current
-    val taps by produceState(emptyList<Triple<Long, String, Int>>(), d, fixed, tapped) {
-        val from = (runCatching { LocalDate.parse(d["date"].str()) }.getOrNull() ?: LocalDate.now()).atStartOfDay(zone).toInstant().toEpochMilli()
-        value = withContext(Dispatchers.IO) {
-            SampleStore.get(ctx).readableDatabase.rawQuery(
-                "SELECT ts, name, value FROM samples WHERE ((name IN ('mood_energy', 'mood_valence') AND value <= 5) OR (name IN ('mark_1', 'mark_2', 'mark_3') AND value = 1)) AND ts >= ? AND ts < ? ORDER BY ts",
-                arrayOf(from.toString(), (from + 86_400_000).toString()),
-            ).use { q -> buildList { while (q.moveToNext()) add(Triple(q.getLong(0), q.getString(1), q.getInt(2))) } }
-        }
-    }
-    // One line per tap (not "Energy 2 · Mood 4"), so each can be fixed on its own.
-    val scaleLines = taps.mapNotNull { (ts, name, v) ->
-        if (name.startsWith("mark_")) {
-            val label = things.getOrNull(name.removePrefix("mark_").toInt() - 1)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            return@mapNotNull DayLine(Instant.ofEpochMilli(ts).atZone(zone).toLocalTime(), label, null, Icons.Rounded.Flag, c.tint, fixTap(label, name, ts, 1.0, 2.0))
-        }
-        val label = (if (name == "mood_energy") "Energy " else "Mood ") + v
-        DayLine(
-            Instant.ofEpochMilli(ts).atZone(zone).toLocalTime(), label, null, Icons.Rounded.LinearScale, if (name == "mood_energy") c.energy else c.mood,
-            fixTap(label, name, ts, v.toDouble(), 9.0),
-        )
-    }
-    val lines = (scaleLines +
-        today.filter { it.kind == "medication" }.mapNotNull { e ->
-            val t = runCatching { LocalTime.parse(e.value.orEmpty()) }.getOrNull() ?: return@mapNotNull null
-            DayLine(t, "Dose", now?.get("dose_end").str()?.takeIf { e.value == now?.get("dose").str() }?.let { "Active until about ${clock(it)}" }, Icons.Rounded.Medication, null, onFix)
-        } +
-        (d["moments"] as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { m ->
-            val s = m["ts"].num() ?: return@mapNotNull null
-            val k = m["kind"].str().orEmpty()
-            DayLine(
-                Instant.ofEpochSecond(s.toLong()).atZone(zone).toLocalTime(), intakeLabel(k), null, feel[k]?.first ?: had[k] ?: Icons.Rounded.HorizontalRule, feel[k]?.second,
-                fixTap(intakeLabel(k), "moment_$k", s.toLong() * 1000, 1.0, 2.0),
+    val date = runCatching { LocalDate.parse(d["date"].str()) }.getOrNull() ?: LocalDate.now()
+    val entries by produceState(emptyList<DayEntry>(), d, fixed, tapped, today) { value = dayEntries(ctx, date, d, today) }
+    val body by produceState<DayBody?>(null, d) { value = dayBody(ctx, date, d) }
+    // One line per entry (not "Energy 2 · Mood 4"), so each can be fixed on its own.
+    val lines = (entries.mapNotNull { e ->
+        val t = Instant.ofEpochMilli(e.ts).atZone(zone).toLocalTime()
+        val k = e.metric.removePrefix("moment_")
+        when {
+            e.metric.startsWith("mark_") -> {
+                val label = things.getOrNull(e.metric.removePrefix("mark_").toInt() - 1)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                DayLine(t, label, null, Icons.Rounded.Flag, c.tint, fixTap(label, e.metric, e.ts, 1.0, 2.0))
+            }
+            e.v != null -> {
+                val label = (if (e.metric == "mood_energy") "Energy " else "Mood ") + e.v
+                DayLine(t, label, null, Icons.Rounded.LinearScale, if (e.metric == "mood_energy") c.energy else c.mood, fixTap(label, e.metric, e.ts, e.v.toDouble(), 9.0))
+            }
+            e.metric == "dose" -> DayLine(
+                t, "Dose", now?.get("dose_end").str()?.takeIf { t.format(DateTimeFormatter.ofPattern("HH:mm")) == now?.get("dose").str() }?.let { "Active until about ${clock(it)}" },
+                Icons.Rounded.Medication, null, onFix,
             )
-        } +
+            else -> DayLine(t, intakeLabel(k), null, feel[k]?.first ?: had[k] ?: Icons.Rounded.HorizontalRule, feel[k]?.second, fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
+        }
+    } +
         (d["workouts"] as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { w ->
             val s = w["start"].num() ?: return@mapNotNull null
             DayLine(Instant.ofEpochSecond(s.toLong()).atZone(zone).toLocalTime(), w["kind"].str().orEmpty().replaceFirstChar { it.uppercase() }, w["minutes"].num()?.roundToInt()?.let { duration(it) }, Icons.Rounded.FitnessCenter, c.activity)
@@ -604,16 +597,17 @@ private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, ta
     } else emptyList()
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs), verticalAlignment = Alignment.Bottom) {
-            Text("Day so far", style = AppType.title, modifier = Modifier.weight(1f))
+            Text("My day", style = AppType.title, modifier = Modifier.weight(1f))
             if (lines.isNotEmpty()) Text(if (lines.size == 1) "1 moment" else "${lines.size} moments", style = AppType.footnote, color = c.secondaryLabel)
         }
+        MyDayCard(date, entries.filter { !it.metric.startsWith("mark_") || things.getOrNull(it.metric.removePrefix("mark_").toInt() - 1).orEmpty().isNotBlank() }, body, onFill)
         InsetCard {
             Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
                 yesterday.forEach { Text(it, style = AppType.subhead) }
                 if (yesterday.isNotEmpty() && lines.isNotEmpty()) Hairline()
                 if (lines.isEmpty() && facts.isEmpty()) {
                     Text("Nothing yet today.", style = AppType.body)
-                    Text("Tap a dot or a tile in Right now and it shows up here.", style = AppType.footnote, color = c.secondaryLabel)
+                    Text("Tap Fill in and it shows up here.", style = AppType.footnote, color = c.secondaryLabel)
                 }
                 // Timeline: time | node on a rail | what. No spacing between rows, so the rail runs unbroken.
                 if (lines.isNotEmpty()) Column {
@@ -983,13 +977,13 @@ private fun coachLine(score: Int, contributors: JsonObject?): String {
 }
 
 /** One journal row from `/journal`. */
-private class Entry(val id: Int, val date: String, val kind: String, val value: String?, val note: String?) {
+internal class Entry(val id: Int, val date: String, val kind: String, val value: String?, val note: String?) {
     fun label() = (KIND_LABEL[kind] ?: kind) + if (kind == "bp") " ${value.orEmpty()}" else if (kind == "medication" || kind == "breathe") " ${clock(value.orEmpty())}" else ""
 }
 
 private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
 
-private fun parseJournal(json: JsonElement?): List<Entry> = (json.obj()?.get("entries") as? JsonArray)?.mapNotNull { it.obj() }?.filter { it["kind"].str() != "phone_in_bed" }?.mapNotNull { // auto row, not for the day list
+internal fun parseJournal(json: JsonElement?): List<Entry> = (json.obj()?.get("entries") as? JsonArray)?.mapNotNull { it.obj() }?.filter { it["kind"].str() != "phone_in_bed" }?.mapNotNull { // auto row, not for the day list
     Entry(it["id"].str()?.toIntOrNull() ?: return@mapNotNull null, it["date"].str().orEmpty(), it["kind"].str().orEmpty(), it["value"].str(), it["note"].str())
 } ?: emptyList()
 
@@ -1203,9 +1197,9 @@ private fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: 
     if (!medStarted.isNullOrEmpty() && doses.isNotEmpty()) section(if (date == LocalDate.now().toString()) "Medication today" else "Medication yesterday") {
         InsetCard {
             Column(Modifier.fillMaxWidth().padding(vertical = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                DotScale("Focus", "Low", "Sharp", c.focused, shown("focus"), null) { rate("focus", it) }
-                DotScale("Appetite", "None", "Hungry", c.energy, shown("appetite"), null) { rate("appetite", it) }
-                DotScale("Evening crash", "None", "Strong", c.mind, shown("crash"), null) { rate("crash", it) }
+                DotScale("Focus", "Low", "Sharp", c.focused, shown("focus")) { rate("focus", it) }
+                DotScale("Appetite", "None", "Hungry", c.energy, shown("appetite")) { rate("appetite", it) }
+                DotScale("Evening crash", "None", "Strong", c.mind, shown("crash")) { rate("crash", it) }
             }
         }
     }
@@ -1626,11 +1620,11 @@ private fun NoteDialog(note: String?, onDismiss: () -> Unit, onNote: (String) ->
     )
 }
 
-private val FEELINGS = listOf("overstimulated", "numb", "anxious", "irritable", "focused", "foggy")
+internal val FEELINGS = listOf("overstimulated", "numb", "anxious", "irritable", "focused", "foggy")
 
 /** Each feeling's icon and colour: the six offered, then the old four, no longer offered but held by earlier days. */
 @Composable
-private fun feelingLooks(): Map<String, Pair<ImageVector, Color>> {
+internal fun feelingLooks(): Map<String, Pair<ImageVector, Color>> {
     val c = AppTheme.colors
     return mapOf(
         "overstimulated" to (Icons.Rounded.GraphicEq to c.overstimulated), "numb" to (Icons.Rounded.AcUnit to c.numb),
@@ -1642,7 +1636,7 @@ private fun feelingLooks(): Map<String, Pair<ImageVector, Color>> {
 }
 
 /** The reply card (`now_<key>` note) a scale tap opens: Energy 1-2 tired, Energy 5 wired, Mood 1-2 low; else none. */
-private fun replyFor(scale: String, v: Int) = when {
+internal fun replyFor(scale: String, v: Int) = when {
     scale == "energy" && v <= 2 -> "tired"
     scale == "energy" && v == 5 -> "wired"
     scale == "mood" && v <= 2 -> "low"
@@ -1650,12 +1644,11 @@ private fun replyFor(scale: String, v: Int) = when {
 }
 
 /**
- * One five-dot scale: beads on a hairline track; the track and dots fill in [color] up to [value] (today's latest, null = none),
- * the chosen dot carries its number and pops on a tap. Each dot is a 48 dp button. Tap: [onTap] (1..5). Long press: [onLong].
+ * One five-dot scale: beads on a hairline track; the track and dots fill in [color] up to [value] (null = none),
+ * the chosen dot carries its number and pops on a tap. Each dot is a 48 dp button. Tap: [onTap] (1..5).
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DotScale(name: String, low: String, high: String, color: Color, value: Int?, onLong: ((Int) -> Unit)?, onTap: (Int) -> Unit) {
+internal fun DotScale(name: String, low: String, high: String, color: Color, value: Int?, onTap: (Int) -> Unit) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val reduce = LocalReduceMotion.current
@@ -1681,11 +1674,8 @@ private fun DotScale(name: String, low: String, high: String, color: Color, valu
                 val chosen = i == value
                 Box(
                     Modifier.weight(1f).height(48.dp)
-                        .combinedClickable(
-                            remember { MutableInteractionSource() }, null, role = Role.Button, onLongClickLabel = onLong?.let { "Pick an earlier time" },
-                            onLongClick = onLong?.let { { haptic.tick(); it(i) } },
-                        ) { haptic.tick(); popped++; onTap(i) }
-                        .semantics { contentDescription = "$name $i of 5"; if (chosen) stateDescription = "Latest" },
+                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { haptic.tick(); popped++; onTap(i) }
+                        .semantics { contentDescription = "$name $i of 5"; if (chosen) stateDescription = "Chosen" },
                     contentAlignment = Alignment.Center,
                 ) {
                     val on = fill >= i - 0.01f
@@ -1707,17 +1697,17 @@ private fun DotScale(name: String, low: String, high: String, color: Color, valu
     }
 }
 
-/** One Right now tile: an icon disc over its label; [color] null = a quiet intake tile. Tap: now. Long press: an earlier time today. [on] = just logged. */
-@OptIn(ExperimentalFoundationApi::class)
+/** One My day tile: an icon disc over its label; [color] null = a quiet intake tile. [on] = an entry of its kind is in the lens (selected). */
 @Composable
-private fun NowTile(label: String, icon: ImageVector, color: Color?, on: Boolean, modifier: Modifier, onLong: () -> Unit, onTap: () -> Unit) {
+internal fun NowTile(label: String, icon: ImageVector, color: Color?, on: Boolean, modifier: Modifier, onTap: () -> Unit) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val pop by animateFloatAsState(if (on) 1.1f else 1f, if (LocalReduceMotion.current) snap() else spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow), label = "pop")
     val ink = color ?: c.label
     Column(
         modifier.clip(AppShape.small)
-            .combinedClickable(role = Role.Button, onLongClickLabel = "Pick an earlier time", onLongClick = { haptic.tick(); onLong() }) { haptic.tick(); onTap() }
+            .clickable(role = Role.Button) { haptic.tick(); onTap() }
+            .semantics { selected = on }
             .padding(vertical = AppSpace.xs),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.s),
     ) {
@@ -1736,98 +1726,7 @@ private fun NowTile(label: String, icon: ImageVector, color: Color?, on: Boolean
     }
 }
 
-/**
- * Right now: the Energy and Mood scales, six feelings and four intakes. A scale tap is `mood_energy` / `mood_valence` = 1..5
- * (Undo = 9 at the same second); a feeling or intake is the sample `moment_<kind>` (stored first, pushed once, Undo = value 2 at the
- * same second); Dose is a medication journal row; a named thing ([things], Settings › Mind) is the sample `mark_<slot>`, same as a feeling.
- * [mood] = `/today.now.mood`. [onFeeling] gets the reply card's note key, null when undone.
- */
-@Composable
-private fun RightNow(day: String, mood: JsonObject?, things: List<String>, scope: CoroutineScope, onFeeling: (String?) -> Unit, reload: suspend () -> Unit) {
-    val c = AppTheme.colors
-    val haptic = LocalHapticFeedback.current
-    val ctx = LocalContext.current
-    var just by remember { mutableStateOf<Just?>(null) }
-    var used by remember { mutableStateOf(emptySet<String>()) } // "metric@ts" taken back, or a scale second already filled
-    var pick by remember { mutableStateOf<Pair<String, Int?>?>(null) }
-    fun metric(kind: String, v: Int?) = if (kind.startsWith("mark_")) kind else if (v == null) "moment_$kind" else if (kind == "mood") "mood_valence" else "mood_energy"
-    fun label(kind: String) = kind.removePrefix("mark_").toIntOrNull()?.let { things.getOrNull(it - 1) } ?: intakeLabel(kind)
-    fun put(kind: String, at: Long, v: Int? = null) {
-        if (kind == "dose") {
-            scope.launch {
-                val hhmm = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-                val id = Api.addJournal(ctx, day, "medication", hhmm)
-                if (id == null) Toast.makeText(ctx, "Not saved. Try again.", Toast.LENGTH_SHORT).show() else { just = Just(kind, at, id = id); reload() }
-            }
-            return
-        }
-        val m = metric(kind, v)
-        var ts = at
-        // An undone second stays undone (the larger value wins), and a second scale tap adds a sample: either moves one on.
-        while ("$m@$ts" in used) ts += 1000
-        if (v != null) used = used + "$m@$ts"
-        just = Just(kind, ts, v = v)
-        (if (v != null) replyFor(kind, v) else kind.takeIf { it in FEELINGS })?.let(onFeeling)
-        scope.launch { if (v != null) pushSample(ctx, m, v.toDouble(), ts) else mark(ctx, m, ts, false); reload() }
-    }
-    fun undo(j: Just) {
-        just = null
-        if (j.id != null) { scope.launch { Api.deleteJournal(ctx, j.id); reload() }; return }
-        val m = metric(j.kind, j.v)
-        used = used + "$m@${j.ts}"
-        if (if (j.v != null) replyFor(j.kind, j.v) != null else j.kind in FEELINGS) onFeeling(null)
-        scope.launch { if (j.v != null) pushSample(ctx, m, 9.0, j.ts) else mark(ctx, m, j.ts, true); reload() }
-    }
-    LaunchedEffect(just) { if (just != null) { delay(10_000); just = null } }
-    val nowMs = { System.currentTimeMillis() / 1000 * 1000 }
-    // A short row keeps the tile width of a full one ([cols] slots), left-aligned.
-    val tiles = @Composable { kinds: List<Triple<String, ImageVector, Color?>>, cols: Int ->
-        Row(Modifier.fillMaxWidth()) {
-            kinds.forEach { (k, icon, color) ->
-                NowTile(label(k), icon, color, just?.kind == k && just?.v == null, Modifier.weight(1f), { pick = k to null }) { put(k, nowMs()) }
-            }
-            repeat(cols - kinds.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
-    val hidden = ctx.hiddenTiles
-    val looks = feelingLooks()
-    // Today's latest, or the dot just tapped until the reload answers.
-    fun shown(scale: String, key: String) = just?.takeIf { it.kind == scale }?.v ?: mood?.get(key).num()?.roundToInt()
-    Section("Right now") {
-            Column(Modifier.fillMaxWidth().padding(vertical = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                Text("I feel", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l))
-                DotScale("Energy", "Flat", "Wired", c.energy, shown("energy", "energy"), { pick = "energy" to it }) { put("energy", nowMs(), it) }
-                DotScale("Mood", "Low", "Good", c.mood, shown("mood", "valence"), { pick = "mood" to it }) { put("mood", nowMs(), it) }
-                FEELINGS.chunked(3).forEach { row -> tiles(row.map { k -> looks.getValue(k).let { (i, col) -> Triple(k, i, col) } }, 3) }
-                things.withIndex().filter { it.value.isNotBlank() }.map { "mark_${it.index + 1}" }.chunked(3).forEach { row -> tiles(row.map { Triple(it, Icons.Rounded.Flag, c.tint) }, 3) }
-                val shownIntakes = INTAKES.filter { it.first !in hidden }
-                if (shownIntakes.isNotEmpty()) {
-                    Hairline(Modifier.padding(start = AppSpace.l))
-                    Text("I just had", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l))
-                    shownIntakes.chunked(4).forEach { row -> tiles(row.map { (k, _, icon) -> Triple(k, icon, null) }, 4) }
-                }
-                just?.let { j ->
-                    Row(Modifier.padding(start = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${if (j.v == null) label(j.kind) else j.kind.replaceFirstChar { it.uppercase() }}${j.v?.let { " $it" }.orEmpty()} · ${clock(j.ts / 1000.0)}", style = AppType.subhead, color = c.secondaryLabel)
-                        Text(
-                            "Undo", style = AppType.footnote.copy(fontWeight = FontWeight.Medium), color = c.tint,
-                            modifier = Modifier.padding(start = AppSpace.xs).clip(RoundedCornerShape(50)).clickable(role = Role.Button) { haptic.tick(); undo(j) }.padding(horizontal = AppSpace.m, vertical = 9.dp),
-                        )
-                    }
-                }
-            }
-    }
-    pick?.let { (k, v) ->
-        TimePickDialog(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")), { pick = null }) { hhmm ->
-            pick = null
-            val ts = LocalDate.now().atTime(LocalTime.parse(hhmm)).atZone(ZoneId.systemDefault()).toEpochSecond() * 1000
-            if (ts > System.currentTimeMillis()) return@TimePickDialog Toast.makeText(ctx, "Pick a time earlier today.", Toast.LENGTH_SHORT).show()
-            put(k, ts, v)
-        }
-    }
-}
-
-/** The "I just had" tiles in order: kind (`moment_<kind>`, or "dose" = a medication journal row), label, icon. Settings › Right now tiles hides any of them. */
+/** The "I had" tiles in order: kind (`moment_<kind>`, or "dose" = a medication journal row), label, icon. Settings › My day tiles hides any of them. */
 internal val INTAKES = listOf(
     Triple("coffee", "Coffee", Icons.Rounded.Coffee), Triple("alcohol", "Alcohol", Icons.Rounded.WineBar),
     Triple("meal", "Meal", Icons.Rounded.Restaurant), Triple("dose", "Dose", Icons.Rounded.Medication),
@@ -1835,10 +1734,7 @@ internal val INTAKES = listOf(
     Triple("nicotine", "Nicotine", Icons.Rounded.SmokingRooms), Triple("nap", "Nap", Icons.Rounded.Hotel),
 )
 
-private fun intakeLabel(kind: String) = INTAKES.firstOrNull { it.first == kind }?.second ?: kind.replaceFirstChar { it.uppercase() }
-
-/** The tap Undo takes back: [kind] (a feeling, an intake, "dose", or the scale "energy" / "mood" with its value [v]), at [ts] epoch ms; [id] = the dose's journal row. */
-private class Just(val kind: String, val ts: Long, val id: Int? = null, val v: Int? = null)
+internal fun intakeLabel(kind: String) = INTAKES.firstOrNull { it.first == kind }?.second ?: kind.replaceFirstChar { it.uppercase() }
 
 /** After a feeling tap: what the ring and the log say right now (`/today.drive`, `/today.now`), your own note for this feeling, Breathe. */
 @Composable

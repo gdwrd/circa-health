@@ -1,0 +1,160 @@
+package com.nsheremet.circa.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.sin
+
+class DayTapeTest {
+    @Test fun settlesOnTheHalfHour() {
+        assertEquals(600f, settle(611f, null))
+        assertEquals(630f, settle(616f, null))
+        assertEquals(1410f, settle(1500f, null)) // yesterday ends at 23:30
+        assertEquals(0f, settle(-40f, null))
+    }
+
+    @Test fun settlesOnNowWithinFifteenMinutes() {
+        assertEquals(700.5f, settle(690f, 700.5f))
+        assertEquals(700.5f, settle(900f, 700.5f)) // never past now
+        assertEquals(660f, settle(670f, 700.5f))
+        assertEquals(700.5f, settle(settle(684f, 700.5f), 700.5f)) // 11:30 is within 15 minutes of now: resting there is resting on now
+        assertEquals(690f, settle(690f, 705f))
+    }
+
+    @Test fun partOfDay() {
+        assertEquals("night", partOfDay(300))
+        assertEquals("morning", partOfDay(360))
+        assertEquals("midday", partOfDay(720))
+        assertEquals("afternoon", partOfDay(1000))
+        assertEquals("evening", partOfDay(1200))
+        assertEquals("late evening", partOfDay(1300))
+    }
+
+    @Test fun inTheLens() {
+        assertEquals(true, inLens(585f, 600f, false))
+        assertEquals(false, inLens(615f, 600f, false)) // each entry in one slot: 10:15 belongs to 10:30
+        assertEquals(true, inLens(615f, 630f, false))
+        assertEquals(true, inLens(675f, 700f, true)) // at now: back to where the last half hour to rest on (11:00) ends
+        assertEquals(false, inLens(674f, 700f, true))
+        assertEquals(true, inLens(691f, 705f, true)) // and always the last 15 minutes
+        assertEquals(false, inLens(689f, 705f, true))
+    }
+
+    @Test fun miniTapeStart() {
+        assertEquals(7, miniStart(430, 480, 900)) // woke 07:10
+        assertEquals(5, miniStart(430, 330, 900)) // first entry 05:30
+        assertEquals(6, miniStart(null, null, 900))
+        assertEquals(0, miniStart(null, null, 200)) // 03:20, before 06:00
+    }
+
+    @Test fun partButtons() {
+        assertEquals(540f, partTarget(0, null))
+        assertEquals(1320f, partTarget(4, null))
+        assertNull(partTarget(3, 700f)) // evening has not begun at 11:40
+        assertEquals(540f, partTarget(0, 700f))
+        assertEquals(750f, partTarget(1, 765f)) // midday under way, 13:00 still ahead: the last half hour not after now
+        assertEquals(700f, partTarget(4, 700f))
+        assertEquals(2, partOn(900f, false, true))
+        assertNull(partOn(1300f, false, true)) // late evening on today: only Now lights the last button
+        assertEquals(4, partOn(1300f, false, false))
+        assertEquals(4, partOn(1300f, true, true))
+    }
+}
+
+/** The Fill-in sheet's content with fixed entries and no network; the Today card and the sheet saved as PNGs for a look. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h1700dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DayFillTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val today = LocalDate.now()
+    private fun at(date: LocalDate, min: Int) = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() + min * 60_000L
+
+    private fun body(date: LocalDate, until: Int): DayBody {
+        val mid = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
+        val hr = (0 until until step 5).map { m -> mid + m * 60L to if (m < 430) 54 + 2 * sin(m / 23.0) else 70 + 6 * sin(m / 41.0) + if (m in 1090..1135) 50.0 else 0.0 }
+        return DayBody(listOf(mid to mid + 430 * 60L), mid + 430 * 60L, hr, listOf(mid + 880 * 60L to mid + 975 * 60L), listOf(Triple(mid + 520 * 60L, mid + 545 * 60L, "Walk")))
+    }
+
+    private fun show(dark: Boolean = false, content: @Composable () -> Unit): View {
+        lateinit var view: View
+        rule.setContent {
+            view = LocalView.current
+            AppTheme(dark = dark) {
+                Column(
+                    Modifier.background(AppTheme.colors.background).verticalScroll(rememberScrollState()).padding(AppSpace.l),
+                    verticalArrangement = Arrangement.spacedBy(AppSpace.m),
+                ) { content() }
+            }
+        }
+        return view
+    }
+
+    @Composable private fun fill(date: LocalDate, isToday: Boolean, entries: List<DayEntry>, body: DayBody?) =
+        DayFill(date, isToday, entries, body, listOf("Headache", "", ""), emptySet(), { _, _, _ -> }, {}, { _, _ -> }, {})
+
+    @Test fun todayOpensAtNowAndLightsWhatIsInTheLens() {
+        val now = System.currentTimeMillis()
+        show { fill(today, true, listOf(DayEntry(now - 5 * 60_000, "moment_coffee"), DayEntry(now - 3 * 3_600_000, "moment_meal")), null) }
+        rule.onNodeWithTag("lens").assertTextContains("Now")
+        rule.onNodeWithText("Coffee").assertIsSelected()
+        rule.onNodeWithText("Meal").assertIsNotSelected()
+    }
+
+    @Test fun partButtonMovesTheLens() {
+        show { fill(today.minusDays(1), false, emptyList(), null) }
+        rule.onNodeWithTag("lens").assertTextContains("midday") // no wake known: 12:00
+        rule.onNodeWithText("Morning").performClick()
+        rule.onNodeWithTag("lens").assertTextContains("morning")
+    }
+
+    // Saved for a look, not compared: <java.io.tmpdir>/circa-my-day.png and circa-my-day-today.png (outside the build folder)
+    @Test fun render() = save("circa-my-day.png", today.minusDays(1), false)
+    @Test fun renderTodayDark() = save("circa-my-day-today.png", today, true)
+
+    private fun save(name: String, y: LocalDate, isToday: Boolean) {
+        val es = listOf(
+            DayEntry(at(y, 480), "dose", id = 1), DayEntry(at(y, 480), "moment_coffee"), DayEntry(at(y, 510), "moment_meal"),
+            DayEntry(at(y, 570), "mood_energy", 4), DayEntry(at(y, 570), "mood_valence", 4), DayEntry(at(y, 570), "moment_focused"),
+            DayEntry(at(y, 780), "moment_meal"), DayEntry(at(y, 930), "moment_coffee"), DayEntry(at(y, 930), "moment_anxious"), DayEntry(at(y, 931), "mood_energy", 2),
+        )
+        val until = if (isToday) ((System.currentTimeMillis() - at(y, 0)) / 60_000).toInt() else 1440
+        val view = show(dark = isToday) {
+            MyDayCard(y, es, body(y, until)) {}
+            fill(y, isToday, es, body(y, until))
+        }
+        if (!isToday) { rule.onNodeWithText("Morning").performClick(); rule.onNodeWithText("Afternoon").performClick() }
+        val out = File(System.getProperty("java.io.tmpdir"), name)
+        // captureToImage waits for a frame Robolectric never draws; draw the view into a bitmap instead
+        val bmp = rule.runOnIdle { Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) } }
+        out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}

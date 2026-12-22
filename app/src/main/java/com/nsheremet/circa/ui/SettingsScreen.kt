@@ -339,7 +339,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
 
     // MH0: null is the root list of groups; a group's name opens its page (pages, not nav routes, as Sync log is).
     var page by rememberSaveable { mutableStateOf(initialPage) }
-    fun up(p: String?) = if (p == "Right now tiles") "You" else null // the tiles page opens from You
+    fun up(p: String?) = if (p == "My day tiles") "You" else null // the tiles page opens from You
     BackHandler(enabled = page != null) { page = up(page) }
 
     if (showLog) return SyncLogScreen { showLog = false }
@@ -595,7 +595,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         item {
             SettingsGroup(null) {
-                ChevronRow("Right now tiles", "${INTAKES.count { it.first !in hiddenTiles }} on") { open("Right now tiles") }
+                ChevronRow("My day tiles", "${INTAKES.count { it.first !in hiddenTiles }} on") { open("My day tiles") }
             }
         }
         }
@@ -760,9 +760,9 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
         }
         }
-        "Right now tiles" -> {
+        "My day tiles" -> {
         item {
-            SettingsGroup(null, "The \"I just had\" tiles on Today. A hidden tile keeps what it already logged.") {
+            SettingsGroup(null, "The \"I had\" tiles in My day. A hidden tile keeps what it already logged.") {
                 INTAKES.forEachIndexed { i, (kind, label, _) ->
                     if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
                     SwitchRow(label, kind !in hiddenTiles) { on ->

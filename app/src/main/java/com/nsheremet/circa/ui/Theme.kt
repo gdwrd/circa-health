@@ -199,7 +199,7 @@ data class AppColors(
     /** Settings group tiles without a fitting colour: Medication (iOS teal), Mind (iOS purple). */
     val pill: Color = Color(0xFF30B0C7),
     val mind: Color = Color(0xFFAF52DE),
-    /** Right now: the Energy and Mood dot rows, and the six feeling tiles (iOS system hues). */
+    /** My day: the Energy and Mood dot rows, and the six feeling tiles (iOS system hues). */
     val energy: Color = Color(0xFFFF9500),
     val mood: Color = Color(0xFF34C759),
     val overstimulated: Color = Color(0xFF5856D6),
