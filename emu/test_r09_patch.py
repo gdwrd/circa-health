@@ -129,7 +129,7 @@ def test_a_4_kb_dump_arrives_complete_and_in_order(built):
     # What ringprobe.py dump does: 12 bytes a request, one after the other.  Across the end of the image into blank flash.
     start, length = 0x847000, 0x1000
     asks = [(start + i, min(12, length - i)) for i in range(0, length, 12)]
-    e = run(CA, peeks(asks, gap=30), 3000 + 30 * len(asks) + 1000)
+    e = run(CA, peeks(asks, gap=30), 3000 + 30 * len(asks) + 1000, lambda e: setattr(e, "still", True))     # no a1 09 in between
     got = a1(e, 0x10)
     assert [n[2] for n in got] == [k for _, k in asks] and e.notified == got
     data = b"".join(n[3:3 + n[2]] for n in got)

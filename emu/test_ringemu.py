@@ -98,12 +98,12 @@ def test_what_has_no_model_stops_the_run():
     # and its caller.  Thumb by hand: ldr r1,[pc,#4]; ldr r0,[r1]; bx lr; nop; .word.
     e = ringemu.Emu(quiet_mem=True)
     e.boot()
-    code, aes, gate = ringemu.SCRATCH, e.sym("hw_aes_init"), e.sym("WDG_Disable")
+    code, aes, gate = ringemu.SCRATCH, e.sym("hw_aes_init"), e.sym("platform_pm_set_power_mode")
     def access(address):
         e.uc.mem_write(code, struct.pack("<4HI", 0x4901, 0x6808, 0x4770, 0xBF00, address))
         with contextlib.redirect_stdout(io.StringIO()):
             return e.call(code)
-    assert access(ringemu.RAM_END - 4) == access(0x40000200) == 0       # the last word of RAM; an allowed block
+    assert access(ringemu.RAM_END - 4) == e.r32(ringemu.RAM_END - 4) and access(0x40000200) == 0      # the last word of RAM; an allowed block
     with contextlib.redirect_stdout(io.StringIO()):
         e.call(gate)                                                    # an allowed function
         with pytest.raises(ringemu.NotModelled, match=f"hw_aes_init \\({aes:#x}\\) called from {ringemu.CALL_RET:#x}"): e.call(aes)
@@ -114,15 +114,97 @@ def test_what_has_no_model_stops_the_run():
 
 @needs_rom
 def test_idle_is_skipped_with_the_watchdog_off():
-    # A firmware that leaves the watchdog off (0x20037A bit 4) and never kicks it: no reset, and past 4 s the idle time
+    # A firmware that turns the watchdog off and never kicks it: no reset, and past 4 s the idle time
     # is still skipped (it ran the idle loop pass by pass: some 130,000 a second).
     e = ringemu.Emu(quiet_mem=True, kernel="real")
     e.rom_WDG_Restart = lambda: None
-    e.hw["off"] = {"at": 100, "interval": 100, "fire": lambda: e.uc.mem_write(0x20037A, bytes([e.uc.mem_read(0x20037A, 1)[0] & ~0x10])), "keep": True}
+    e.hw["off"] = {"at": 100, "interval": 100, "fire": e.rom_WDG_Disable, "keep": True}
     e.boot()
     with contextlib.redirect_stdout(io.StringIO()):
         e.run(6000)
     assert e.resets == 1 and 0 < e.stats["flash_get_flash_exist"] < 5000
+
+
+def bare():
+    """An emulator with no firmware running, and a store to a register by an instruction."""
+    e = ringemu.Emu(quiet_mem=True, trace=True)
+    e.boot = lambda: None
+    e.uc.mem_write(ringemu.SCRATCH, struct.pack("<2H", 0x6001, 0x4770))       # str r1, [r0]; bx lr
+    def store(address, value):
+        with contextlib.redirect_stdout(io.StringIO()): e.call(ringemu.SCRATCH, address, value)
+    return e, store
+
+
+def run_bare(e, ms):
+    with contextlib.redirect_stdout(io.StringIO()): e.run(ms)
+    return [ev["t"] for ev in e.trace if "WATCHDOG" in ev["text"]]
+
+
+WDG, WDG_1S = 0x40006000, 124 | 0xA5 << 16 | 7 << 25      # 125 / 32000 * 255 = 0.996 s
+
+
+def test_watchdog_is_off_until_started_and_runs_from_its_register():
+    e, store = bare()
+    e.hw["late"] = {"at": 20000, "interval": None, "fire": lambda: store(WDG, WDG_1S | 3 << 29)}     # nothing on for 20 s: no reset
+    e.hw["kick"] = {"at": 20600, "interval": None, "fire": lambda: store(WDG, e.wdg | 1 << 24)}
+    e.aon[0x100] = 0x1234
+    assert run_bare(e, 60000) == [20600 + 997] and e.resets == 1 and e.wdg == 0     # the kick moved it; off again after the reset
+    assert 0x100 not in e.aon and set(ringemu.AON_LATCH) <= e.aon.keys()            # mode 3, reset all: the AON registers go, the latch stays
+    e, store = bare()
+    store(WDG, WDG_1S | 1 << 29)
+    e.aon[0x100] = 0x1234
+    assert run_bare(e, 5000) == [997] and e.aon[0x100] == 0x1234                    # mode 1: all but AON
+    e, store = bare()
+    store(WDG, WDG_1S)                                                              # mode 0: an interrupt and the flag, no reset
+    assert run_bare(e, 5000) == [] and e.resets == 0 and e.wdg >> 31 and e.now == 997
+    store(WDG, e.wdg)                                                               # write 1 clears the flag
+    assert not e.wdg >> 31
+
+
+def test_the_rom_starts_the_watchdog_only_if_the_app_asked():
+    # 0x20037A bit 4, clear in the ROM's own data: the stock image's SystemInit sets it, the ROM looks after the app's entry.
+    e, _ = bare()
+    e.wdg_start()
+    assert e.wdg == 0 and bytes(e.uc.mem_read(0x200379, 2)) == ringemu.WDG_ROM
+    for image in (ringemu.IMAGE, R09):
+        e = ringemu.Emu(quiet_mem=True, image=image)
+        e.boot()
+        assert e.wdg == 0
+        with contextlib.redirect_stdout(io.StringIO()): e.run(1000)
+        assert e.wdg == 31 | 0xA5 << 16 | 15 << 25 | 3 << 29                        # 4.095 s, reset all
+
+
+def test_aon_watchdog_resets_unless_fed():
+    e, store = bare()
+    on = 1 | 1 << 2 | 1 << 3 | 2300 << 8                                            # counts in deep sleep, resets the whole chip, 1 s
+    store(0x40000190, on)
+    assert e.aon_wdg == ringemu.AON_WDG_OFF                                         # write-protected
+    store(0x40000198, 1); store(0x40000190, on)
+    e.hw["feed"] = {"at": 500, "interval": None, "fire": lambda: store(0x40000194, 1)}
+    assert run_bare(e, 5000) == [1500] and e.resets == 1 and e.aon_wdg == ringemu.AON_WDG_OFF
+    assert set(ringemu.AON_WDG_LATCH) <= e.aon.keys()
+    store(0x40000198, 1)
+    with pytest.raises(ringemu.NotModelled, match="deep sleep"): store(0x40000190, on & ~4)
+
+
+@needs_rom
+@pytest.mark.parametrize("kernel", ["model", "real"])
+def test_ram_is_noise_after_a_reset_and_the_reason_is_not(kernel):
+    # 08 (WDG_SystemReset): what the app had in its RAM and in the buffer RAM is gone, the reset reason comes through.
+    def restart():
+        e, marks = ringemu.Emu(quiet_mem=True, image=R09, kernel=kernel), (0x20E800, 0x283F00)      # stock uses neither
+        def mark():
+            for a in marks: e.uc.mem_write(a, b"still here")
+        e.hw["mark"] = {"at": 4000, "interval": None, "fire": mark}
+        e.command(5000, bytes([8]))
+        e.boot()
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.run(9000)
+            assert e.resets == 1 + e.real and e.call(e.sym("reset_reason_get") | 1) == (0xD0 if e.real else 0xD3)
+        return [bytes(e.uc.mem_read(a, 10)) for a in marks]
+    first = restart()       # real kernel: after the 08 the image restarts once more (reason D0), to add its address to the config block
+    assert first == restart() and b"still here" not in first            # the same in every run
+    assert any(first[0])                                                # noise (the second is in a heap: the ROM's kernel start zeroes it)
 
 
 def test_real_time_heart_rate_tracks_fake_pulse():
@@ -721,7 +803,7 @@ def test_aon_read_answers_the_registers_and_refuses_the_rest(tmp_path):
 
 
 @model_kernel
-def test_crash_record_survives_the_restart():
+def test_crash_record_is_written_and_lost_with_the_restart():
     import patch_fw, ringprobe
     e = ringemu.Emu(quiet_mem=True, trace=True)
     e.ota_start(3000, patch_fw.patch(ringemu.IMAGE.read_bytes()))
@@ -729,6 +811,7 @@ def test_crash_record_survives_the_restart():
         e.uc.mem_write(patch_fw.CURRENT_TCB, struct.pack("<I", 0x20F000))
         e.spawn("crash", 0x10000000, (0x11, 0x22, 0x33, 0x44))
         e.tasks[-1].ctx[ringemu.UC_ARM_REG_SP] = 0x215F00
+    kept = before_resets(e, patch_fw.REC, 60)
     e.command(12000, bytes([0xA1, 0x11]))
     e.hw["crash"] = {"at": 13000, "interval": None, "fire": crash}
     e.command(20000, bytes([0xA1, 0x11]))
@@ -743,20 +826,19 @@ def test_crash_record_survives_the_restart():
     assert [n[2] for n in got] == list(range(6)) * 4 and all(sum(n[:15]) & 0xFF == n[15] for n in got)
     reads = [b"".join(n[3:15] for n in got[i:i + 6]) for i in range(0, 24, 6)]
     first, fault, cleared, reset = [struct.unpack("<18I", d[:72]) for d in reads]
-    assert first[0] == 1 and first[1] == e.hardfault_vec and first[3] == 0     # boot 1, the stock handler kept, no record
+    reasons = [r[2] for r in (first, fault, cleared, reset)]
+    assert first[:2] == fault[:2] == reset[:2] == (1, e.hardfault_vec)         # RAM is lost with every reset: always boot 1, no record
+    assert not any(first[3:] + fault[3:] + cleared[3:] + reset[3:]) and "no record" in ringprobe.decode(reads[1])
+    fault, reset = (struct.unpack("<15I", r) for r in kept[-2:])               # as the restarts found them
     hang = next(ev["t"] for ev in e.trace if ev["text"].startswith("HANG (HardFault: b ."))
     assert 13000 <= hang < next(ev["t"] for ev in e.trace if ev["text"].startswith("CHIP RESET #3")) <= hang + ringemu.WDG_TIMEOUT_MS
-    w = fault[3:]
-    assert fault[0] == 2 and w[:4] == (patch_fw.REC_MAGIC, 1, 1, 0x20F000)                # boot 2; a HardFault in boot 1
-    assert w[4:8] == (0x11, 0x22, 0x33, 0x44) and w[10:12] == (0x10000000, 1 << 24) and w[12:14] == (0x215F00 - 32, 0xFFFFFFFD)
-    assert "check ok" in ringprobe.decode(reads[1])
-    assert cleared[0] == 2 and not any(cleared[3:]) and "no record" in ringprobe.decode(reads[2])
+    assert fault[:4] == (patch_fw.REC_MAGIC, 1, 1, 0x20F000)                              # a HardFault in boot 1
+    assert fault[4:8] == (0x11, 0x22, 0x33, 0x44) and fault[10:12] == (0x10000000, 1 << 24) and fault[12:14] == (0x215F00 - 32, 0xFFFFFFFD)
     wdg = next(ev["text"] for ev in e.trace if ev["text"].startswith("WDG_SystemReset(") and ev["t"] >= 22000)
-    w = reset[3:]
-    assert reset[0] == 3 and w[:3] == (patch_fw.REC_MAGIC, 2, 2)                          # a reset in boot 2
-    assert [w[4], w[5]] == [int(x, 16) for x in wdg[16:-1].split(", ")[:2]] and "check ok" in ringprobe.decode(reads[3])
+    assert reset[:3] == (patch_fw.REC_MAGIC, 2, 1)                                        # a reset the image asked for
+    assert [reset[4], reset[5]] == [int(x, 16) for x in wdg[16:-1].split(", ")[:2]]
     if e.rom:   # reset reasons, word +12 of each read: the fault no longer goes through WDG_SystemReset(3, 5)
-        assert [first[2], fault[2], reset[2]] == [0xD3, 1, 0xD3]           # end of the update, the watchdog, 08
+        assert reasons == [0xD3, 1, 1, 0xD3]                               # end of the update, the watchdog, 08
 
 
 def on_and_off(image, reads, off_ms=605000, on_ms=750000):
@@ -1048,6 +1130,16 @@ def test_rom_watchdog_latch_shows_the_hang_after_the_restart(tmp_path):
     assert "AON 0x15 (reset-reason byte, re-armed to 1 at boot) 0x01" in text
 
 
+def before_resets(e, at, n):
+    """The n bytes of RAM at `at` as each reset finds them: afterwards they are gone."""
+    kept, reset = [], e.reset
+    def keep(mode=None):
+        kept.append(bytes(e.uc.mem_read(at, n)))
+        reset(mode)
+    e.reset = keep
+    return kept
+
+
 def latch(e):
     """The watchdog latch as the AON registers hold it: (pc, lr)."""
     return e.aon[0x1C2] << 17 | e.aon[0x1C0] << 1, e.aon[0x1C6] << 16 | e.aon[0x1C4]
@@ -1099,6 +1191,7 @@ def test_fault_hook_leaves_the_selected_word_in_the_latch(tmp_path, case):
         e.spawn("crash", task["pc"], (0x11, 0x30000000, 0x33, 0x44))
         e.tasks[-1].ctx.update({ringemu.UC_ARM_REG_SP: task["sp"], ringemu.UC_ARM_REG_LR: task["lr"],
                                 ringemu.UC_ARM_REG_R4: 0x44444444, ringemu.UC_ARM_REG_R11: 0xBBBBBBBB})
+    kept = before_resets(e, patch_fw.REC, 60)
     e.command(10000, bytes([0xA1, 0x13, sel]))
     e.command(10200, bytes([0xA1, 0x13, 0xFF]))
     e.hw["crash"] = {"at": 11000, "interval": None, "fire": crash}
@@ -1108,13 +1201,13 @@ def test_fault_hook_leaves_the_selected_word_in_the_latch(tmp_path, case):
     with contextlib.redirect_stdout(io.StringIO()):
         e.run(20000)
     hang = next(ev["t"] for ev in e.trace if ev["text"].startswith("HANG (HardFault: b ."))
-    assert e.resets == 2 and hang + ringemu.WDG_TIMEOUT_MS == next(ev["t"] for ev in e.trace if ev["text"].startswith("CHIP RESET #2"))
+    assert e.resets == 2 and hang < next(ev["t"] for ev in e.trace if ev["text"].startswith("CHIP RESET #2")) <= hang + ringemu.WDG_TIMEOUT_MS
     assert sum(ev["text"].startswith("CRASH") for ev in e.trace) == (0 if msp else 1)       # no second fault
     sels = [n[2] for n in e.notified if n[:2] == bytes([0xA1, 0x13])]
     assert sels == [sel, sel, 0]
     zero = expect == 0
     assert latch(e) == ((patch_fw.FAULT_SPIN + 2, 0xFFFFFFFD) if zero else (patch_fw.FAULT_SPIN, expect)), [hex(v) for v in latch(e)]
-    rec = struct.unpack("<15I", e.uc.mem_read(patch_fw.REC, 60))      # the RAM record is still written (lost on the ring)
+    rec = struct.unpack("<15I", kept[-1])       # the RAM record is still written (and lost with the restart)
     assert rec[:2] == (patch_fw.REC_MAGIC, 1) and rec[13] == (0xFFFFFFF1 if msp else 0xFFFFFFFD)
     got = [n for n in e.notified if n[:2] == bytes([0xA1, 0x12])]
     v = {}
@@ -1177,6 +1270,7 @@ def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, monkeypatch,
         e.nv_en |= 1 << 5
         e.pend(16 + 5)
     e.boot = task_boot
+    kept = before_resets(e, patch_fw.REC, 60)
     e.command(10000, bytes([0xA1, 0x13, sel]))
     e.hw["fault"] = {"at": 11000, "interval": None, "fire": fire}
     e.boot()
@@ -1186,7 +1280,7 @@ def test_fault_hook_real_kernel_thread_psp_and_nested_msp(tmp_path, monkeypatch,
     assert len(fired) == 1 and 11000 < fired[0] <= 11000 + ringemu.WDG_TIMEOUT_MS and e.resets == 2
     assert any(ev["text"].startswith("HANG (HardFault: b .") for ev in e.trace)
     assert sum(ev["kind"] == "fault" for ev in e.trace) == 1             # the hook did not fault
-    rec = struct.unpack("<15I", e.uc.mem_read(patch_fw.REC, 60))
+    rec = struct.unpack("<15I", kept[-1])
     pc_at = BUSY + 0x102 if where == "irq" else BUSY + code.index(bytes.fromhex("0868"))
     assert rec[:2] == (patch_fw.REC_MAGIC, 1) and rec[10] == pc_at
     assert rec[13] == (0xFFFFFFF1 if where == "irq" else 0xFFFFFFFD)
@@ -1252,7 +1346,7 @@ def test_starved_app_task_restarts_patched_as_stock(tmp_path, monkeypatch, patch
     with contextlib.redirect_stdout(io.StringIO()):
         e.run(26000)
     fired = [ev["t"] for ev in e.trace if ev["text"].startswith("WATCHDOG")]
-    assert fired and 23000 <= fired[0] <= 24100 and e.resets == 2
+    assert fired and 23000 <= fired[0] <= 24200 and e.resets == 2
     assert BUSY <= latch(e)[0] < BUSY + 0x400                      # the latch: where the CPU was kept busy
 
 
@@ -1423,8 +1517,9 @@ R09_OLD = ringemu.HERE / "firmware" / "RT09_3.10.21_251107" / "RT09_3.10.21_2511
 ringemu.FLASH_R09 = ringemu.HERE / "firmware" / "flash_r09.not-in-tests"
 
 
-def r09(cmds, ms, kernel="model"):
+def r09(cmds, ms, kernel="model", still=False):
     e = ringemu.Emu(quiet_mem=True, image=R09, kernel=kernel)
+    e.still = still
     for i, c in enumerate(cmds):
         e.command(3000 + 500 * i, bytes.fromhex(c.removeprefix("v2:")), v2=c.startswith("v2:"))
     e.boot()
@@ -1468,8 +1563,9 @@ def test_r09_answers_the_phone_as_the_real_ring_did(kernel="model"):
 
 def test_r09_real_time_heart_rate_tracks_fake_pulse(kernel="model"):
     # Stage 3 of emu/R09.md: the image's own driver and pulse algorithm on the modelled Vcare chip (I2C 0x33, R09-optical.md).
+    # At rest: the fake spin wakes the accelerometer, and the image mixes the motion into the pulse.
     ringemu.PULSE_BPM = 60
-    e = r09(["6901"], 40000, kernel)
+    e = r09(["6901"], 40000, kernel, still=True)
     assert all(n[2] == 0 for n in e.notified if n[:2] == b"\x69\x01")              # no "not worn" / "not calibrated" error
     readings = [n[3] for n in e.notified if n[:2] == b"\x69\x01" and n[3]]
     assert readings and all(abs(r - 60) <= 2 for r in readings), readings
@@ -1852,11 +1948,11 @@ def test_r09_battery_percent_follows_the_cell_voltage():
 
 def test_r09_nothing_answers_at_0x1f_and_0x20():
     # Only the charger, the accelerometer and the optical chip are on the bus (R09-hardware.md 3.5).  The image's probe
-    # (0x8320C2) finds 0x19, takes it as its LIS3DH-register part (id 0x11 in RAM 0x20BD8C) and never tries the others;
+    # (0x8320C2) finds 0x19, a LIS2DW12 by its WHO_AM_I (id 0x44 in RAM 0x20BD8C), and never tries the others;
     # asked through the image's own routines, 0x1F (STK8321), 0x20 and 0x15 (a touch part) do not acknowledge.
     e = r09_run(3000)
-    assert sorted(d for st in e.bus.values() for d in st["devs"]) == [0x07, 0x19, 0x33] and e.uc.mem_read(0x20BD8C, 1)[0] == 0x11
-    assert r09_i2c(e, 0x19, 0x0F)[0] == 0 and r09_i2c(e, 0x19, 0x20, write=0x37)[0] == 0
+    assert sorted(d for st in e.bus.values() for d in st["devs"]) == [0x07, 0x19, 0x33] and e.uc.mem_read(0x20BD8C, 1)[0] == 0x44
+    assert r09_i2c(e, 0x19, 0x0F) == (0, 0x44) and r09_i2c(e, 0x19, 0x20, write=0x37)[0] == 0
     for dev in (0x1F, 0x20, 0x15):
         assert r09_i2c(e, dev, 0x0F)[0] and r09_i2c(e, dev, 0x14, write=0xB6)[0], hex(dev)
     assert sorted(d for st in e.bus.values() for d in st["devs"]) == [0x07, 0x19, 0x33]

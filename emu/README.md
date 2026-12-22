@@ -97,6 +97,11 @@ HRV `39`, stress `37`, SpO2 `BC 2A`, steps `43`, sleep `BC 27`, temperature `BC 
   The percentage is the image's: table `0x844E98` (3150 mV 0 % .. 4080 mV 100 %). On the charger from boot it keeps
   the stored percentage (`0x8289FC`; 0 on blank storage) and counts up about 1.5 % a minute (`0x828A1A`).
 - Only `0x07`, `0x19` and `0x33` answer on the R09 image's I2C bus; any other address is not acknowledged.
+- The accelerometer is an ST LIS2DW12 by its registers (`ringemu.Lis2dw12`; the image takes its `0x44` driver path): samples
+  at the rate the firmware set, the 32-deep queue, wake-up and sleep, INT1 on GPIO 22 by itself. So a moving ring (the
+  default spin) wakes the image without `raise_pin(22)`, and motion is mixed into the pulse: set `Emu.still` for a pulse at
+  rest. Tap, 6D, free-fall, self-test, single conversion and the odd FIFO modes raise `NotModelled`. The RY02 image keeps the
+  older LIS3DH-style fake: no dump proves which part that ring has.
 - The RTC counter moves by one count on every read (R09 image), or the image's clock jumps 36 hours in the minute tick.
 
 ### R09: where the emulator is not the ring
@@ -137,7 +142,7 @@ a read, `ringprobe.py dump`), on the first ring that runs one: this table is the
 | ROM patch and upper stack versions | the RY02's dump (`firmware/flash_ring.bin`), used only with `RINGEMU_STACK=real`: not to be trusted for the R09 (its ROM patch is byte-equal, its upper stack is not). With the dump: the R09's own upper stack (runs); the ROM patch runs under the real kernel (below) | flash `0x802000`..`0x826000` (144 KB), part of the whole-flash read; the patch's RAM part `0x203800` as for the RY02 |
 | ROM | the RY02's dump (`rom_rtl8762.bin`); settled: the R09's ROM read back equal over all `0x43F4C` bytes | ROM `0x0`, `0x43F4C` bytes; a hash of a few 4 KB pieces is enough to start |
 | History areas as a ring writes them | written by the image in the emulator; the stored sleep record at `0x876800` was never seen written. With the dump (and the ROM): the ring's own | flash `0x872000`..`0x880000` (56 KB) after a worn night, with the same reads over Bluetooth (`15`, `43`, `BC 27`); part of the whole-flash read |
-| Accelerometer part | LIS3DH registers at `0x19`; the image takes any WHO_AM_I but `0x44` as id `0x11` (`0x8320C2`), so the real part's name does not change the driver path | the id byte RAM `0x20BD8C`, 1 byte; the part itself is not named by the FCC photos |
+| Accelerometer part | an ST LIS2DW12 (`docs/newfw/NF2-hardware-drivers.md` section 3), from its datasheet; the order of its filters, their start and the wake-up while asleep are read out of the application note, not measured | the id byte RAM `0x20BD8C`, 1 byte: `44`; a queue's first batch after a wake-up |
 | Log UART (`P0_3`) | not captured: the image's log calls are shown at the ROM's `log_buffer` / `log_direct` instead | nothing to read |
 | Sleep library state | defaults: pulse baseline 58 at `0x20CDE2` | RAM `0x20CDB0`, 96 bytes, after a night |
 | Pulse light signal | a clean synthetic wave, no noise, no red / infrared difference: heart rate follows `--bpm`; HRV, stress and SpO2 entries appear but their values mean nothing | cannot be read: needs a raw recording from the ring (`A1 04`) |
@@ -167,7 +172,8 @@ Limits:
   gone (two entries of one channel in a row). A recording of several measurements holds each one's start (an extra
   entry, eight pairs near zero) and nothing of the pauses between. The first drain after a start gets a full queue (32 entries,
   not the ring's 16). A recording shorter than the run loops, with a step where it joins.
-- **Motion.** The sample index moves on with each sample the firmware reads, so a firmware that stops sampling (stock
+- **Motion.** R09: a recording runs in real time from when it was set, read or not, and makes the motion interrupt itself.
+  RY02: the sample index moves on with each sample the firmware reads, so a firmware that stops sampling (stock
   tap-wait) pauses the recording; with our motion stream (`A1 07`) it runs in real time. The motion interrupt is not
   made from the recording (raise it: `--pin MS:22`). Lost samples are a held value, not what the finger did.
 - **The fake pulse is not in this format** (no channel bits, 7 entries a drain, a calibrated step). Its own light copy
@@ -190,10 +196,9 @@ enable / pending / 2-bit priorities, ICSR, AIRCR reset and VTOR. Exceptions are 
 (`cps`, `msr` and `isb` end a block, so a pend or unmask takes effect right after them). Time comes from executed
 instructions at 40 MHz (one cycle per 16-bit instruction: a shortcut, the M0+ needs a little more); the idle task gets
 one whole pass of its loop, then time skips to the next event; ticks that wake no task are counted, not run (an idle
-hour takes about 3 s). The watchdog counts only while its flag (`0x20037A` bit 4) is on. Also real or modelled at register level in this mode: the ROM's
+hour takes about 3 s). The watchdog runs from its register in both kernels (below). Also real or modelled at register level in this mode: the ROM's
 `.data`/`.bss`/vector table and its `os_init`/`os_timer_init`, the Timer4/5 shared interrupt line and its ROM
-dispatcher, the watchdog (4 s without a kick resets with mode 3 and latches pc/lr; on this ring only the app's 2 s
-TIM5 message kicks it), and flash erase/program holding interrupts off (`FLASH_ERASE_MS` 45 by default; ticks that
+dispatcher, and flash erase/program holding interrupts off (`FLASH_ERASE_MS` 45 by default; ticks that
 fall due in between pend once). Bluetooth (stack `model`): the stack is replaced by a stand-in task (`bt_model`,
 priority 6, as the ROM's `low_stack_task`) fed from a real queue by a pseudo interrupt; the phone's writes, notification enables and "sent" callbacks run
 in it, and the stack's messages go into the app's real queues. Of the ROM boot only the image checks and the patch are run (the app's
@@ -257,7 +262,13 @@ ROM default say `0x28` (it spins until the watchdog); `real` uses the ROM defaul
 The ROM range (`0..0x100000`) is read-only in every mode: a store there faults as on the ring (FW17: the measurement-stop
 fault is a store through a pointer of 0; before, such stores went through silently).
 
-The app's RAM keeps its bytes across a reset here; on the ring RAM loses power for a moment at every reset.
+**Watchdogs and resets** (both kernels). The watchdog is off after a reset and runs from its word `0x40006000` (divider,
+counter limit, mode, kick; `Emu.wdg_reg`). The ROM starts it after the app's entry if that set bit 4 of `0x20037A`: the
+stock images do, and get the ROM's own setting, 4.095 s, reset all. Only the app's 2 s TIM5 message kicks it. A firmware that
+does not set the bit has no watchdog until it starts one: a hang is then for good. The always-on watchdog `0x40000190` is
+modelled too (nothing of Colmi's uses it); its clock is only known as 450 Hz..2.3 kHz, the fast end is taken. A reset fills
+the app's RAM and the buffer RAM with noise, the same in every run; the reset reason, the latch and (but for mode 3) the
+AON registers stay.
 
 Sources: stock firmware and the web flasher from github.com/atc1441/ATC_RF03_Ring, SDK files from
 github.com/atc1441/ATC_RTL_BLE_OEPL. They belong to their owners and are here for personal use.

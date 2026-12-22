@@ -23,7 +23,7 @@ Every peripheral register access is logged.  Sensors, the phone and interrupts a
 An R09 image starts from firmware/flash_r09.bin by itself when that file is there (Emu.flash_load).
 Add --quiet-mem to hide raw register lines, --trace trace.js to record the run for viewer.html.
 """
-import argparse, bisect, collections, csv, hashlib, json, math, os, re, struct, sys
+import argparse, bisect, collections, csv, hashlib, json, math, os, random, re, struct, sys
 from pathlib import Path
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_HOOK_INTR, \
     UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE, UC_PROT_READ, UC_PROT_EXEC
@@ -109,7 +109,17 @@ ROM_SPINS = {"wdg_reset_spin": 0x12B08,     # end of WDG_SystemReset: watchdog a
              "hardfault_spin": 0x4782}      # HardFault handler when its reset bit (0x2003C2 bit 1) is clear
 SPIN = b"\xfe\xe7"  # b . : in the HardFault handler (the patch's fault hook, FW16g) a hang until the watchdog
 AON_LATCH = range(0x1C0, 0x1CC, 2)  # watchdog latch: pc >> 1 (lo, hi), lr (lo, hi), psr (lo, hi); read-only, survives a reset
-WDG_TIMEOUT_MS = 4000  # assumption: the SDK's default ROM watchdog (4 s, reset all); whether it runs on the ring is not known
+AON_WDG_LATCH = range(0x1CC, 0x1D8, 2)      # the same for the AON watchdog
+# The watchdog (0x40006000, one word: WDG_BITS of the SDK's rtl876x_wdg.h and the ROM's WDG_* 0x12958..0x129FA): 15:0 divider,
+# 23:16 enable (A5 = on), 24 kick, 28:25 counter limit, 30:29 mode (0 interrupt, 1 reset all but AON, 2 core domain, 3 reset
+# all), 31 timeout flag, write 1 clears.  Period (divider + 1) / 32000 * (2^(limit + 1) - 1) s, at most 2^12 - 1.  The clock is
+# the ring's 0x2003C8; the formula is Realtek's (a demo for the next chip) and gives the SDK's "31: 4 s, 63: 8 s".
+WDG_HZ, WDG_ON = 32000, 0xA5
+# The ROM's setting (its .data: 0x200379 divider 31, 0x20037A limit 15, mode 3, bit 4 "start it" clear).  The ROM starts the
+# watchdog after the app's entry, only if that set bit 4 (0x4122); the stock images' SystemInit does.  WDG_TIMEOUT_MS: that setting.
+WDG_ROM, WDG_TIMEOUT_MS = bytes([0x1F, 0xCF]), 4095
+AON_WDG_OFF = 0x2       # CRT after power-up: EN = 10b, off (assumed)
+AON_WDG_HZ = 2300       # shortcut: the header says 1/450 Hz..1/2.3 kHz a count; the fast end is the one that catches a late feed.  Measure it on a ring before setting it tight
 IDLE_LOOP = 0xF516      # end of the ROM idle task's endless loop (0xF4F2..0xF516): one pass of cleanup and idle hook is done
 TICK_COUNT, NEXT_UNBLOCK = 0x20134C, 0x201368   # xTickCount; xNextTaskUnblockTime, the first tick that wakes a task
 HEAP_WORDS = 0x2014D8   # xFreeBytesRemaining[2], xMinimumEverFreeBytesRemaining[2], xHeapTotalSize[2]; [0] data, [1] buffer
@@ -132,7 +142,8 @@ PPG_STEP_MS = 17.24
 # The R09's optical chip (Vcare VC30Fx, R09-optical.md): a 16-byte frame every 200 ms, interrupt on GPIO 29.  Its
 # proximity byte is made up to fit the made-up factory span in Emu.__init__: 24 on a finger, 4 in the air.
 VC30, VC30_PIN, VC30_PROX = 0x33, 29, {True: 0x1800, False: 0x0400}
-ACCEL, ACCEL_HZ = 0x19, 25                   # LIS3DH-style accelerometer; the firmware sets 25 Hz (reg 0x20 = 0x37)
+ACCEL, ACCEL_HZ, ACCEL_PIN = 0x19, 25, 22   # accelerometer: LIS2DW12 on the R09 (Lis2dw12), LIS3DH-style on the RY02 (accel_read; no dump
+                                            # proves its part); the rate of a recording and of the RY02's fake; its INT1 on GPIO 22
 GPIO_GROUP_VEC = {0: 46, 1: 45, 2: 43, 3: 42}                         # pin % 4 -> GPIO_GroupN slot
 ADC_RAW = 0xA00     # arbitrary mid-scale reading; the battery voltage this maps to is not calibrated
 ADC_RAW_RT09 = 0xC9E   # = BATTERY_MV through Emu.adc: the RT09 image answers 03 with 41 %, as the real ring did (testdata/r09/capture1.txt)
@@ -181,8 +192,6 @@ RETURNS_0 = {
     "flash_get_flash_exist": "0 = the ROM's code copies from flash with the CPU and does no flash power-down",
     "flash_set_block_protect_locked": "write protection of the flash chip is not modelled",
     "flash_sw_protect_unlock_by_addr_locked": "write protection of the flash chip is not modelled",
-    "WDG_ClockEnable": "the watchdog runs from its flag in RAM (0x20037A), not from its registers",
-    "WDG_Disable": "the same",
     "platform_pm_register_callback_func": "deep sleep is not modelled: the chip stays awake",
     "platform_pm_set_power_mode": "the same",
     "btmac_pm_set_power_mode": "the same",
@@ -201,7 +210,6 @@ IO_MEMORY = {
     (0x4000035C, 0x40000364): "clock dividers of the timers and the ADC",
     (0x40058F28, 0x40058F2C): "the ROM patch's entry sets the security block up once",
     (0x40080000, 0x40080134): "flash controller, set up by the ROM patch's entry: flash reads and writes are modelled above it",
-    (0x40006000, 0x40006004): "watchdog control: the image only clears it at start; the watchdog runs from its flag in RAM",
 }
 SCRATCH = 0x23C000      # from here to HEAP_END: the Bluetooth stand-in's code, Emu.call's stack, the tests' own code
 
@@ -219,7 +227,207 @@ class Task:
         self.name, self.ctx, self.on_exit, self.wait = name, ctx, on_exit, None
 
 
+class Lis2dw12:
+    """The R09's accelerometer, an ST LIS2DW12, register by register (datasheet DS11811 rev 9, application note AN5038
+    rev 6).  Samples are made at the output rate the firmware set, in virtual time (whole microseconds), from Emu.accel_mg.
+    INT1 is wired to GPIO 22 (Emu.accel_line); INT2 is not connected.  What has no model raises NotModelled.
+    Read as 0 without one: the free-fall and 6D bits of the status registers.  Assumed, not in the documents: the order of
+    the filters (first), that they start settled on the first sample, and what DRDY shows while the FIFO is on."""
+    # CTRL1 ODR -> microseconds, high-performance mode; low-power mode has 1.6 Hz for 1 and stops at 200 Hz
+    PERIOD = (None, 80000, 80000, 40000, 20000, 10000, 5000, 2500, 1250, 625)
+    PULSE = (1200, 1700, 2300, 3550)                # us, the sleep-change pulse by low-power mode (AN5038 table 23)
+    # register -> bits with no model, what they are
+    NO_MODEL = {0x21: (0xA2, "reboot / reserved bit / I2C off"), 0x22: (0xE7, "self-test / open drain / single conversion"),
+                0x23: (0xD8, "tap, 6D or free-fall on INT1"), 0x24: (0x30, "boot or temperature signal on INT2"),
+                0x25: (0x0B, "high-pass filtered output"), 0x30: (0xE0, "4D / 6D detection"), 0x32: (0xE0, "tap detection"),
+                0x35: (0x80, "free-fall"), 0x36: (0xFF, "free-fall"), 0x3F: (0x9B, "pulsed DRDY / user offset / HP reference / 6D filter")}
+    PLAIN = (0x20, 0x2E, 0x31, 0x33, 0x34, 0x3C, 0x3D, 0x3E)
+    READ_ONLY = (0x0D, 0x0E, 0x0F, *range(0x26, 0x2E), 0x2F, *range(0x37, 0x3C))
+
+    def __init__(self, emu):
+        self.emu, self.ptr, self.start, self.int1 = emu, 0, 0, False
+        self.reset()
+
+    def reset(self):
+        self.regs = dict.fromkeys((*self.NO_MODEL, *self.PLAIN), 0) | {0x21: 0x04}
+        self.fifo, self.out, self.ovr, self.drdy, self.next, self.asleep = collections.deque(), (0, 0, 0), False, False, None, False
+        self.restart(0)
+
+    def restart(self, now):
+        """The sampling starts anew: the filters and the embedded functions with it; the first sample one period later."""
+        self.x1 = self.lp = None                    # the filters' last input, the low-pass's last output
+        self.hp, self.over, self.run, self.quiet, self.delay, self.wu, self.pulse_end = (0, 0, 0), 0, 0, 0, 0, 0, 0
+        self.asleep = False
+        self.next = now + self.period() if self.regs[0x20] >> 4 else None
+
+    def period(self):
+        if self.asleep and not self.regs[0x35] & 0x10: return 80000         # inactivity: 12.5 Hz whatever CTRL1 says
+        odr, high = self.regs[0x20] >> 4, self.regs[0x20] & 0x0C
+        return self.PERIOD[odr] if high else 625000 if odr == 1 else self.PERIOD[min(odr, 6)]
+
+    def embedded(self): return self.regs[0x3F] & 0x20               # CTRL7 INTERRUPTS_ENABLE: wake-up, sleep; not FIFO, DRDY
+    def latched(self): return self.regs[0x22] & 0x10 and self.regs[0x23] & 0x20     # LIR works on a signal routed to a pin only
+    def fth(self): return 0 < self.regs[0x2E] & 0x1F <= len(self.fifo)
+
+    def sample(self, t):
+        r, e = self.regs, self.emu
+        x = e.accel_mg(t)
+        c = math.tan(math.pi / (4, 4, 10, 20)[r[0x25] >> 6])        # first-order filters, cut-off ODR / 4, / 10, / 20
+        a = (1 - c) / (1 + c)
+        x1, lp = self.x1 or x, self.lp or x
+        self.lp = tuple(c / (1 + c) * (p + q) + a * y for p, q, y in zip(x, x1, lp))
+        self.hp = tuple((p - q) / (1 + c) + a * y for p, q, y in zip(x, x1, self.hp))
+        self.x1, fs = x, 2000 << (r[0x25] >> 4 & 3)
+        mg = self.lp if r[0x25] >> 6 and not e.recording else x     # a recording is what a chip put out, filtered already
+        raw = [max(-8192, min(8191, round(v * 8192 / fs))) for v in mg]
+        low1 = not r[0x20] & 3 and (self.asleep or not r[0x20] & 0x0C)      # low-power mode 1: 12 bits
+        self.out, self.drdy = tuple((v & ~3 if low1 else v) << 2 for v in raw), True
+        mode = r[0x2E] >> 5
+        if mode:
+            full = len(self.fifo) == 32
+            self.ovr |= full
+            if full and mode == 6: self.fifo.popleft()
+            if not full or mode == 6: self.fifo.append(self.out)
+        if self.embedded(): self.events(t, fs)
+
+    def events(self, t, fs):
+        """Wake-up and sleep.  Asleep, one sample over the threshold restores the rate at once and the wake-up follows WAKE_DUR
+        samples later for one sample; awake, a wake-up is WAKE_DUR + 1 samples over the threshold in a row."""
+        r, dur, sleep_dur = self.regs, self.regs[0x35] >> 5 & 3, self.regs[0x35] & 0xF
+        self.over = sum(4 >> i for i, v in enumerate(self.hp) if abs(v) > (r[0x34] & 0x3F) * fs / 64)
+        self.run = self.run + 1 if self.over else 0
+        wu = self.over if self.run > dur else 0
+        if self.delay:
+            self.delay -= 1
+            if not self.delay: wu = wu or self.woke
+        if r[0x34] & 0x40:
+            was, self.quiet = self.asleep, 0 if self.over else self.quiet + 1
+            if self.over: self.asleep = False
+            elif self.quiet >= (512 * sleep_dur or 16): self.asleep = True
+            if was != self.asleep:
+                pulse = self.PULSE[r[0x20] & 3]
+                if r[0x20] & 0x0C: pulse = self.period() if was else 710 + pulse
+                self.pulse_end = t + pulse
+                if was: self.delay, self.woke = dur, self.over
+        if not (self.latched() and self.wu): self.wu = wu
+
+    def constant(self, t): return self.emu.accel_constant(t)
+
+    def sync(self):
+        """Make the samples due by now."""
+        now, n = self.emu.us(), 0
+        while self.next is not None and self.next <= now:
+            t, n = self.next, n + 1
+            self.sample(t)
+            self.next = t + self.period()
+            self.drive(t)
+            left = (now - self.next) // self.period() - 64
+            if n >= 64 and left > 0 and (not self.embedded() or self.constant(t) and (self.asleep or not self.regs[0x34] & 0x40)):
+                self.next += left * self.period()       # a long gap: the FIFO and the filters only remember the last 64
+        self.drive(now)
+
+    def drive(self, t):
+        r, n = self.regs, len(self.fifo)
+        flags = self.drdy | self.fth() << 1 | (n == 32) << 2                # INT1 and INT2 have these three in the same bits
+        on = r[0x23] & flags or r[0x23] & 0x20 and self.wu
+        if r[0x3F] & 0x40:                                                  # INT2_ON_INT1
+            on = on or r[0x24] & (flags | self.ovr << 3) or r[0x24] & 0x40 and t < self.pulse_end or r[0x24] & 0xC0 == 0xC0 and self.asleep
+        level = bool(on) != bool(r[0x22] & 8)                               # H_LACTIVE
+        if level != self.int1:
+            self.int1 = level
+            self.emu.accel_line(level)
+
+    def arm(self):
+        """An event at the next moment INT1 can change by itself."""
+        self.emu.hw.pop("accel", None)
+        if self.next is None: return
+        r, n, p, now = self.regs, len(self.fifo), self.period(), self.emu.us()
+        out = r[0x23] | (r[0x24] if r[0x3F] & 0x40 else 0)
+        still = self.constant(self.next) and self.x1 == self.emu.accel_mg(self.next) and not self.over and not self.delay
+        due = []
+        if out & 1 and not self.drdy: due.append(self.next)
+        if r[0x2E] >> 5:
+            goals = [(2, r[0x2E] & 0x1F), (4, 32)] + [(8, 33)] * bool(r[0x3F] & 0x40)
+            due += [self.next + (goal - n - 1) * p for bit, goal in goals if out & bit and goal > n]
+        if self.embedded():
+            sleeps = r[0x34] & 0x40 and (out & 0x40 or out & 7)             # it changes the line or the rate the FIFO fills at
+            if r[0x23] & 0x20 and (self.wu or not still) and not (self.wu and self.latched()): due.append(self.next)
+            if sleeps and not (still and self.asleep): due.append(self.next)
+            if out & 0x40 and self.pulse_end > now: due.append(self.pulse_end)
+        if due: self.emu.hw["accel"] = {"at": -(-min(due) // 1000), "interval": None, "fire": self.wake}
+
+    def wake(self):
+        self.sync()
+        self.arm()
+
+    def select(self, reg):
+        """First byte of a transfer.  The samples of a whole transfer are those of its start: no sample torn between bytes,
+        as with BDU set and unlike a chip without it."""
+        self.sync()
+        self.ptr = self.start = reg & 0x7F
+
+    def step(self):
+        if self.regs[0x21] & 4: self.ptr = 0x28 if self.ptr == 0x2D and self.regs[0x2E] >> 5 else self.ptr + 1 & 0x7F
+
+    def write(self, b):
+        reg, r, now = self.ptr, self.regs, self.emu.us()
+        self.sync()
+        mask, what = self.NO_MODEL.get(reg, (0, ""))
+        if reg == 0x20 and (b & 0x08 or b >> 4 > 9): mask, what = 0xFF, "single conversion or a reserved mode"
+        if reg == 0x2E and b >> 5 not in (0, 1, 6): mask, what = 0xFF, "FIFO mode"
+        if reg not in r and reg not in self.READ_ONLY: mask, what = 0x1FF, "reserved register"
+        if b & mask or mask == 0x1FF: raise NotModelled(f"LIS2DW12: {b:#04x} to register {reg:#04x}: no model of {what}")
+        if reg == 0x21 and b & 0x40: self.reset()
+        elif reg in r:
+            old, r[reg] = r[reg], b
+            if reg == 0x20 and b != old: self.restart(now)
+            if reg == 0x2E and not b >> 5: self.fifo.clear(); self.ovr = False
+            if reg == 0x3F and not b & 0x20: self.wu = self.over = self.run = self.quiet = self.delay = self.pulse_end = 0; self.asleep = False
+        self.step()
+        self.drive(now)
+        self.arm()
+
+    def read(self):
+        reg, r = self.ptr, self.regs
+        sleep, wu = bool(self.asleep), bool(self.wu)
+        drdy = bool(self.fifo) if r[0x2E] >> 5 else self.drdy
+        temp = self.emu.skin_c - 25
+        if reg == 0x0F: v = 0x44
+        elif reg == 0x26: v = round(temp)
+        elif reg in (0x0D, 0x0E): v = round(temp * 16) << 4 >> 8 * (reg - 0x0D)
+        elif reg == 0x27: v = self.fth() << 7 | wu << 6 | sleep << 5 | drdy
+        elif 0x28 <= reg <= 0x2D:
+            v = (self.fifo[0] if self.fifo else self.out)[(reg - 0x28) // 2] >> 8 * (reg & 1)
+            if reg & 1: self.drdy = False
+            if reg == 0x2D and self.fifo: self.out, self.ovr = self.fifo.popleft(), False
+        elif reg == 0x2F: v = self.fth() << 7 | self.ovr << 6 | len(self.fifo)
+        elif reg == 0x37: v = self.ovr << 7 | sleep << 5 | drdy | (self.next is not None) << 6
+        elif reg == 0x38: v = sleep << 4 | wu << 3 | self.wu
+        elif reg == 0x3B: v = (self.emu.us() < self.pulse_end) << 5 | wu << 1
+        elif reg == 0x39 or reg == 0x3A and self.start != 0x3A: v = 0       # tap: cannot be enabled; 6D: in a burst over all sources
+        elif reg in r: v = r[reg]
+        elif reg == 0x70: v = 0         # not in the datasheet; stock's probe (0x8320C2) only looks for the acknowledge
+        else: raise NotModelled(f"LIS2DW12: read of register {reg:#04x}")
+        if reg in (0x38, 0x3B) and r[0x22] & 0x10: self.wu = 0
+        self.step()
+        self.drive(self.emu.us())
+        self.arm()
+        return v & 0xFF
+
+
+def motion_input(name):
+    """An input of the fake motion.  The R09's accelerometer first takes the samples due before the change."""
+    def put(self, v):
+        if self.lis: self.lis.sync()
+        self.__dict__[name] = v
+        if name == "recording": self.rec_from = self.us()
+        if self.lis: self.lis.arm()
+    return property(lambda self: self.__dict__[name], put)
+
+
 class Emu:
+    still, lie, turning, walk_hz, recording = map(motion_input, ("still", "lie", "turning", "walk_hz", "recording"))
+
     def __init__(self, quiet_mem=False, trace=False, image=IMAGE, rom=ROM_FILE, kernel=None, stack=None, flash=None):
         """flash: a whole-flash dump to start from (see flash_load); default firmware/flash_r09.bin for an R09 image, if there."""
         self.quiet_mem = quiet_mem
@@ -262,6 +470,7 @@ class Emu:
         bases = {}
         for n, v in re.findall(r"#define\s+(\w+?)(?:_REG)?_BASE\s+0x(4\w{7})UL", (SDK / "rtl876x.h").read_text()):
             bases.setdefault(int(v, 16), n)
+        bases[0x40006000] = "WDG"
         self.periph = sorted(bases.items())
 
         # The chip is a Cortex-M0+: of the 32-bit instructions it only has bl, msr and mrs.  UC_MODE_MCLASS would
@@ -317,7 +526,8 @@ class Emu:
         for lo, hi in ((RAM_END, HEAP_END if self.rom else HEAP), (BUF_RAM + 0x4000, BUF_RAM + 0x10000)):
             uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.on_past_ram, begin=lo, end=hi - 1)
 
-        self.now = 0                # virtual milliseconds; only advances when every task is waiting
+        self.now = self.cyc = 0     # virtual milliseconds; only advances when every task is waiting
+        self.lis = None
         self.tasks, self.cur, self.romcall = [], None, False
         self.heap, self.free = HEAP, collections.defaultdict(list)
         self.sizes, self.handles = {}, 0x30000000
@@ -356,7 +566,10 @@ class Emu:
         self.sched_started = False
         self.stats = collections.Counter()
         self.resets = 0
-        self.cyc, self.wdg_kick, self.in_call = 0, 0, 0     # real kernel: CPU cycles so far; last watchdog kick (ms)
+        self.wdg_kick, self.in_call = 0, 0      # last watchdog kick (ms)
+        self.aon_wdg, self.aon_kick = AON_WDG_OFF, 0
+        self.power_up()
+        if self.rt09: self.lis = Lis2dw12(self)
         self.exc_reset()
         self.rom_ram_init()
 
@@ -433,6 +646,13 @@ class Emu:
             self.stops, self.cyc, self.heap, self.app_ram = state
         Path(path).write_bytes(bytes(self.uc.mem_read(0x800000, 0x80000)))
 
+    def power_up(self):
+        """What every reset does to the RAM the ROM does not set up (the app's, and the buffer RAM), and to the watchdog: noise,
+        off.  Seeded, so that a run can be repeated.  Nothing of the app's survives a reset on the ring but the AON registers."""
+        noise = random.Random(self.resets)
+        for a, b in ((APP_GLOBALS, RAM_END), (BUF_RAM, BUF_RAM + 0x4000)): self.uc.mem_write(a, noise.randbytes(b - a))
+        self.wdg, self.wdg_kick = 0, self.now
+
     def rom_ram_init(self):
         """What the real ROM leaves in its own RAM before it starts the app."""
         if self.real:       # the reset handler's own steps (0x8D52, 0x8D74): .data, .bss, RAM vector table
@@ -453,6 +673,7 @@ class Emu:
             self.call(0x12B2D)
             self.call(0x12B55)
             return
+        self.preset(0x200379, WDG_ROM)
         self.preset(0x20000C, struct.pack("<I", self.hardfault_vec))    # the ROM's vector table copy: its HardFault handler
         if not self.rom: return
         # Of the ROM's .data only what the real ROM code here depends on.  Its .bss (0x2011C8..0x203154) is zero.
@@ -466,10 +687,9 @@ class Emu:
         if self.ftl_rom: self.ftl_start()
 
     def reset(self, mode=None):
-        """Chip reset: the ROM's RAM, peripherals and tasks are lost; flash, saved settings and the sensors' state stay.
-        Assumption, not known for the chip: the app's RAM (APP_GLOBALS..RAM_END) keeps its bytes through a reset.
+        """Chip reset: all RAM, peripherals and tasks are lost (power_up); flash, saved settings and the sensors' state stay.
         With the ROM: the reset-reason word 0x203154 survives (the ring shows it does); mode 3 (the watchdog's
-        "reset all", per the SDK's names) also clears the always-on registers, other modes keep them."""
+        "reset all", per the SDK's names) also clears the always-on registers, other modes keep them, the AON watchdog too."""
         self.resets += 1
         self.ev(f"CHIP RESET #{self.resets}" + (f" (watchdog mode {mode})" if mode is not None else ""), "reset")
         magic = bytes(self.uc.mem_read(0x203154, 4))
@@ -477,7 +697,9 @@ class Emu:
                            (0x40000000, 0x100000), (0xE0000000, 0x100000)):
             self.uc.mem_write(base, bytes(size))
         if self.rom: self.uc.mem_write(0x203154, magic)
-        if mode == 3: self.aon = {k: v for k, v in self.aon.items() if k in AON_LATCH}   # SDK: "partial AON" survives
+        if mode == 3:
+            self.aon = {k: v for k, v in self.aon.items() if k in AON_LATCH or k in AON_WDG_LATCH}      # SDK: "partial AON" survives
+            self.aon_wdg = AON_WDG_OFF
         self.hung = None
         self.tasks, self.cur = [], None
         self.heap, self.free, self.sizes = HEAP, collections.defaultdict(list), {}
@@ -486,7 +708,7 @@ class Emu:
         self.gpio_int, self.app_ram, self.tim_int = 0, set(), set()
         self.services, self.connected, self.subscribed = [], False, set()         # the phone's link drops
         self.exc_reset()
-        self.wdg_kick = self.now
+        self.power_up()
         self.rom_ram_init()
         self.boot()
 
@@ -536,7 +758,7 @@ class Emu:
 
     def boot(self):
         """The ROM's way from a reset to the app: install a staged update, check the image table and the app (0x4B60), then
-        call the app's entry, the header's exe_base (SystemInit), and later the hooks it registered."""
+        call the app's entry, the header's exe_base (SystemInit), and later the hooks it registered.  Between the two it starts the watchdog, if the app asked for it."""
         ptr = lambda name: self.r32(self.sym(name))
         self.rom_boot_copy()
         self.uc.ctl_flush_tb()      # unicorn's translations of the old app, and of code a stand-in memcpy put in RAM before
@@ -548,6 +770,7 @@ class Emu:
             if PATCH_RAM.exists() and PATCH_FLASH.exists(): self.rom_patch()
             def kernel():       # ROM 0x4110: the heap starts here, on the RAM layout the image's SystemInit just set
                 self.call(self.sym("os_init"))
+                self.wdg_start()
                 self.uc.mem_write(0x200000, self.rom[0x42D84:0x42D84 + 0xE8])      # 0x8D74: the vector table again; the image checks left their codes in it
                 return ptr("app_pre_main")
             def services():     # ROM 0x550C
@@ -563,8 +786,8 @@ class Emu:
             self.uc.reg_write(UC_ARM_REG_LR, BOOT_NEXT | 1)
             self.uc.reg_write(UC_ARM_REG_PC, BOOT_NEXT)
             return
-        self.spawn("boot", entry, on_exit=lambda: self.spawn(
-            "boot", ptr("app_pre_main"), on_exit=lambda: self.spawn("boot", ptr("app_main"))))
+        self.spawn("boot", entry, on_exit=lambda: (self.wdg_start(), self.spawn(
+            "boot", ptr("app_pre_main"), on_exit=lambda: self.spawn("boot", ptr("app_main")))))
 
     def command(self, ms, payload, v2=False):
         """Schedule a Colmi command from the phone; pads to 15 bytes and appends the checksum.
@@ -660,24 +883,85 @@ class Emu:
         for reg, v in saved.items(): self.uc.reg_write(reg, v)
         return ret
 
-    def latch(self, pc, lr, psr=1 << 24):
-        """The watchdog firing latches the CPU's pc (bit 0 dropped), lr and psr into AON 0x1C0..0x1CA, 16 bits a register
-        (SDK print_reset_reason).  psr is a model: Thumb bit only."""
-        self.aon.update(zip(AON_LATCH, (pc >> 1 & 0xFFFF, pc >> 17 & 0xFFFF, lr & 0xFFFF, lr >> 16, psr & 0xFFFF, psr >> 16)))
+    def latch(self, pc, lr, regs=AON_LATCH, psr=1 << 24):
+        """A watchdog firing latches the CPU's pc (bit 0 dropped), lr and psr into AON 0x1C0..0x1CA (the AON watchdog: 0x1CC..), 16
+        bits a register (SDK print_reset_reason).  psr is a model: Thumb bit only."""
+        self.aon.update(zip(regs, (pc >> 1 & 0xFFFF, pc >> 17 & 0xFFFF, lr & 0xFFFF, lr >> 16, psr & 0xFFFF, psr >> 16)))
+
+    def wdg_start(self):
+        """ROM 0x4122, 0x40A8: the watchdog from the two config bytes, if the app's entry left bit 4 set."""
+        div, cfg = self.uc.mem_read(0x200379, 2)
+        if not cfg & 0x10: return
+        self.wdg_clock()
+        self.wdg_config(div, cfg & 0xF, cfg >> 6)
+        self.wdg_enable(WDG_ON)
+        if not cfg >> 6: self.nv_en |= 2        # interrupt mode: WDG_IRQn 1
+
+    # The ROM's WDG_* on the register, operation by operation (0x12958..0x129FA).  A kick by any route goes through wdg_write.
+    def wdg_clock(self):
+        for reg, bits in ((0x40000230, 0x40), (0x40000360, 0x100), (0x40000210, 0x10000)): self.w32(reg, self.r32(reg) | bits)
+    def wdg_config(self, div, limit, mode):
+        self.wdg_write(self.wdg & 0x81FF0000 | (div & 0xFFFF or 1) | (limit & 0xF) << 25 | (mode & 3) << 29)
+    def wdg_enable(self, key): self.wdg_write(self.wdg & ~0xFF0000 | key << 16 | 0x81000000)
+
+    def wdg_write(self, v):
+        old, was_on = self.wdg, self.wdg >> 16 & 0xFF == WDG_ON
+        flag = self.wdg & ~v & 1 << 31
+        self.wdg = v & 0x7EFFFFFF | flag
+        # A new period starts over: the ring's latch after a reset it asked for shows it got from WDG_Config to the ROM's spin (pc 0x12B08).
+        if v & 1 << 24 or not was_on or (v ^ old) & 0x1E00FFFF: self.wdg_kick = self.now
+
+    def wdg_reg(self, name, off, w, value):
+        if off: raise NotModelled(f"register {0x40006000 + off:#x}: only the watchdog's word is modelled there")
+        if w: return self.wdg_write(value)
+        return self.wdg
+
+    def aon_wdg_reg(self, name, off, w, value):
+        """The always-on watchdog (rtl876x.h AON_WDG_TypeDef): +0 control (1:0 = 10b off, 3 reset level, 25:8 the period in counts),
+        +4 write 1 reloads, +8 write 1 opens +0 for writing.  It counts in deep sleep, which here is time as any other; with
+        bit 2 clear it would not, and bit 4 (reload on leaving deep sleep) has nothing to do."""
+        if off > 8: raise NotModelled(f"AON watchdog register +{off:#x}")
+        if not w: return self.aon_wdg if off == 0 else None
+        if off == 4 and value & 1: self.aon_kick = self.now
+        if off == 0:
+            if not self.r32(0x40000198) & 1: self.ev("AON watchdog: write without write enable, ignored")
+            elif value & 3 != 2 and not value & 4: raise NotModelled("the AON watchdog stopped in deep sleep (CNT_CTL = 0)")
+            else: self.aon_wdg, self.aon_kick = value, self.now
+
+    def wdg_due(self):
+        """When each watchdog fires, in ms: (the watchdog, the AON one)."""
+        div, limit = self.wdg & 0xFFFF, min(self.wdg >> 25 & 0xF, 11)
+        on = self.wdg >> 16 & 0xFF == WDG_ON and not self.wdg >> 31
+        due = self.wdg_kick - (-(div + 1) * ((2 << limit) - 1) * 1000 // WDG_HZ) if on else FOREVER
+        return due, self.aon_kick - (-(self.aon_wdg >> 8 & 0x3FFFF) * 1000 // AON_WDG_HZ) if self.aon_wdg & 3 != 2 else FOREVER
+
+    def wdg_fire(self):
+        """The watchdog that is due latches where the CPU is, then does what its mode says."""
+        due, aon = self.wdg_due()
+        mode, kick, regs = (self.wdg >> 29 & 3, self.wdg_kick, AON_LATCH) if due <= self.now else (3 if self.aon_wdg & 8 else 1, self.aon_kick, AON_WDG_LATCH)
+        pc, lr = self.r(UC_ARM_REG_PC), self.r(UC_ARM_REG_LR)
+        self.latch(pc, lr, regs)
+        if not mode:
+            self.wdg |= 1 << 31
+            return self.irq("WDG", 17)
+        self.ev(f"{'AON ' * (regs is AON_WDG_LATCH)}WATCHDOG: no kick since {kick} ms, pc={pc:#x}" + (f" ({self.hung})" if self.hung else ""), "reset")
+        self.aon_kick = self.now
+        self.reset(mode)
 
     def rom_wdg_reset_spin(self):
+        """The end of WDG_SystemReset: the watchdog is set to 62 us, in the mode it was called with."""
+        mode = self.wdg >> 29 & 3
+        if self.wdg >> 16 & 0xFF != WDG_ON or not mode: return self.hang("WDG_SystemReset without a watchdog that resets")
         self.latch(self.r(UC_ARM_REG_PC), self.r(UC_ARM_REG_LR))
-        self.reset(mode=self.r(UC_ARM_REG_R6))         # r6: the mode WDG_SystemReset was called with
+        self.reset(mode)
         return BLOCK
 
     def hang(self, why):
-        """Interrupts off, the CPU spinning: nothing runs and the phone hears nothing until the watchdog resets the chip."""
-        self.ev(f"HANG ({why}): interrupts off, chip silent; watchdog reset in {WDG_TIMEOUT_MS} ms (assumed)", "reset")
+        """Interrupts off, the CPU spinning: nothing runs and the phone hears nothing until a watchdog resets the chip."""
+        due = min(self.wdg_due())
+        self.ev(f"HANG ({why}): interrupts off, chip silent; " + ("no watchdog is on: for good" if due == FOREVER else f"watchdog reset in {due - self.now} ms"), "reset")
         self.hung = why
-        if self.real: return BLOCK      # the CPU stays on the spin; run_real's watchdog ends it (last kick + 4 s)
-        pc, lr = self.r(UC_ARM_REG_PC), self.r(UC_ARM_REG_LR)
-        self.hw["wdg"] = {"at": self.now + WDG_TIMEOUT_MS, "interval": None, "fire": lambda: (self.latch(pc, lr), self.reset(mode=3))}
-        return self.block(FOREVER)
+        return BLOCK if self.real else self.block(FOREVER)      # the CPU's registers stay as they are: the latch shows the spin
 
     def rom_assert_spin(self): return self.hang("ROM assert")
     def rom_hardfault_spin(self): return self.hang("HardFault")
@@ -708,7 +992,7 @@ class Emu:
         self.stats[("W " if w else "R ") + name] += 1
         if w and self.pending and self.pending != name: self.flush()    # e.g. chip-select released
         model = {"I2C0": self.i2c, "I2C1": self.i2c, "SPI0": self.spi, "SPI1": self.spi, "ADC": self.adc,
-                 "GPIO": self.gpio}.get(name, self.hwtimer if name in TIMER_VEC else None)
+                 "GPIO": self.gpio, "WDG": self.wdg_reg, "AON_WDG": self.aon_wdg_reg}.get(name, self.hwtimer if name in TIMER_VEC else None)
         if model:
             v = model(name, addr - base, w, value & 0xFFFFFFFF)
             if not w and v is not None: uc.mem_write(addr, v.to_bytes(4, "little")[:size])
@@ -780,13 +1064,14 @@ class Emu:
                 # R09 image, MP2662 status: revision; on the charger power good (the image: 0x8291B8) and charging or done (0x829270, 0x8294A4)
                 if (st["tar"], st["ptr"]) == (MP2662, 0x08) and self.rt09:
                     v = 0x40 | (0x02 | (0x18 if self.charged else 0x10) if self.charging else 0)
-                if st["tar"] == ACCEL: v = self.accel_read(st, v)
+                if st["tar"] == ACCEL: v = self.lis.read() if self.lis else self.accel_read(st, v)
                 if st["tar"] == PPG: v = self.ppg_read(st, v)
                 if st["tar"] == VC30 and self.rt09: v = self.vc30_read(st, v)
                 st["rx"].append(v); st["got"].append(v); st["ptr"] += 1
             else:
-                b = value & 0xFF
-                if st["tx"]:
+                b, lis = value & 0xFF, self.lis if st["tar"] == ACCEL else None
+                if lis: lis.write(b) if st["tx"] else lis.select(b)
+                elif st["tx"]:
                     if st["tar"] == VC30 and st["ptr"] == 0x7B and self.rt09: self.vc30_work(regs, b)
                     if st["tar"] == MP2662 and self.rt09: self.mp2662_write(regs, st["ptr"], b)
                     else: regs[st["ptr"]] = b
@@ -813,7 +1098,7 @@ class Emu:
         if reg != 0x08 and reg < len(MP2662_REGS): regs[reg] = b
 
     def accel_read(self, st, v):
-        """Fake motion: 1 g of gravity turning around the ring's axis, as if the ring spins on a finger (or lying still)."""
+        """RY02.  Fake motion: 1 g of gravity turning around the ring's axis, as if the ring spins on a finger (or lying still)."""
         reg = st["ptr"] & 0x7F
         if reg == 0x39:                                 # CLICK_SRC, cleared by reading it
             v, self.click_src = self.click_src, 0
@@ -838,6 +1123,29 @@ class Emu:
             return raw >> 8 if i % 2 else raw & 0xFF
         return v
 
+    def us(self): return self.cyc * 1_000_000 // CPU_HZ if self.real else self.now * 1000
+
+    def accel_mg(self, t):
+        """R09: accel_read's motion in mg at t microseconds; a recording runs on in time whether or not it is read."""
+        if self.recording: return self.recording[(t - self.rec_from) * ACCEL_HZ // 1_000_000 % len(self.recording)]
+        if self.accel_constant(t): return self.lie
+        s = t / 1e6
+        if self.walk_hz:
+            w = 2 * math.pi * self.walk_hz * s
+            return 200 * math.sin(w / 2), -1000 + 400 * math.sin(w), 100
+        return 1000 * math.cos(6.25 * s), 1000 * math.sin(6.25 * s), 60 * math.sin(42.5 * s)
+
+    def accel_constant(self, t): return len(self.recording) == 1 if self.recording else self.still and t >= self.turning * 1000
+
+    def accel_line(self, level):
+        """The accelerometer's INT1 on its GPIO: the level shows in the input register, an edge the pin is set to latches."""
+        bit = 1 << ACCEL_PIN
+        inten, mask, edge, high, both = (self.r32(0x40001000 + off) & bit for off in (0x30, 0x34, 0x38, 0x3C, 0x68))
+        if inten and not edge: raise NotModelled(f"GPIO {ACCEL_PIN} with a level interrupt: only edges are modelled")
+        if not inten or not both and level != bool(high): return
+        if mask: self.gpio_int |= bit       # waits for the mask to go (gpio)
+        else: self.raise_pin(ACCEL_PIN)
+
     def accel_regs(self):
         return next((st["devs"][ACCEL] for st in self.bus.values() if ACCEL in st["devs"]), {})
 
@@ -846,7 +1154,8 @@ class Emu:
         at +-4 g) sets the single-click bit if CLICK_CFG enables single clicks.  Jolts within TIME_LATENCY of that
         one are ignored; the next one up to TIME_WINDOW later also sets the double-click bit if double clicks are
         enabled then (1 step = 1/25 s).  Either raises the interrupt pin when CTRL_REG3 routes clicks to it.
-        CLICK_SRC keeps its bits until it is read, latched or not."""
+        CLICK_SRC keeps its bits until it is read, latched or not.  R09: nothing, its accelerometer feels the motion itself."""
+        if self.lis: return
         regs = self.accel_regs()
         cfg, step = regs.get(0x38, 0), 1000 // ACCEL_HZ
         gap = self.now - self.last_tap if self.last_tap is not None else None
@@ -859,6 +1168,7 @@ class Emu:
 
     def tap(self, at_ms):
         """Schedule one tap on the ring."""
+        if self.lis: raise NotModelled("a tap on the R09: its accelerometer's tap detection has no model")
         self.hw[f"tap{at_ms}"] = {"at": at_ms, "interval": None, "fire": self.click}
 
     def wear(self, from_ms):
@@ -970,9 +1280,11 @@ class Emu:
     def gpio(self, name, off, w, value):
         if w:
             if off == 0x4C: self.gpio_int &= ~value     # end-of-interrupt
+            if off == 0x34 and self.lis and self.gpio_int & self.r32(0x40001034) & ~value & 1 << ACCEL_PIN: self.irq(f"GPIO{ACCEL_PIN}", GPIO_GROUP_VEC[ACCEL_PIN % 4])
             return None
         if off == 0x40: return self.gpio_int & self.r32(0x40001030) & ~self.r32(0x40001034)
         if off == 0x44: return self.gpio_int
+        if off == 0x50 and self.lis: return self.r32(0x40001050) & ~(1 << ACCEL_PIN) | self.lis.int1 << ACCEL_PIN     # pin levels
         return None
 
     def hwtimer(self, name, off, w, value):
@@ -992,6 +1304,9 @@ class Emu:
         if self.real: return self.run_real(limit_ms)
         spins = 0
         while True:
+            if self.now >= min(self.wdg_due()):
+                self.wdg_fire()
+                continue
             if self.cur is None:
                 if not self.schedule(limit_ms): return
             self.romcall = False
@@ -1156,11 +1471,9 @@ class Emu:
                     if h["interval"]: h["at"] = self.now + h["interval"]
                     else: del self.hw[name]
                     h["fire"]()
-            wdg_at = self.wdg_kick + WDG_TIMEOUT_MS if self.uc.mem_read(0x20037A, 1)[0] & 0x10 else FOREVER     # off: no deadline
+            wdg_at = min(self.wdg_due())
             if self.now >= wdg_at:
-                self.ev(f"WATCHDOG: no kick since {self.wdg_kick} ms, pc={self.r(UC_ARM_REG_PC):#x}" + (f" ({self.hung})" if self.hung else ""), "reset")
-                self.latch(self.r(UC_ARM_REG_PC), self.r(UC_ARM_REG_LR))
-                self.reset(mode=3)
+                self.wdg_fire()
                 continue
             if self.now > limit_ms: return
             if not self.hung:
@@ -1290,11 +1603,16 @@ class Emu:
             due = [tm["at"] for tm in self.timers.values() if tm["at"] is not None and not self.hung]
             due += [t.wait["at"] for t in self.tasks if t.wait and t.wait.get("at") is not None]
             due += [h["at"] for h in self.hw.values()]
+            wdg_at = min(self.wdg_due())
+            if wdg_at != FOREVER: due.append(wdg_at)
             if not due:
                 self.ev("idle: every task is waiting and no timer is armed")
                 return False
             self.now = max(self.now, min(due))
             if self.now > limit_ms: return False
+            if self.now >= wdg_at:
+                self.wdg_fire()
+                continue
             for h, tm in self.timers.items():
                 if tm["at"] is not None and tm["at"] <= self.now and not self.hung:
                     tm["at"] = self.now + tm["interval"] if tm["reload"] else None
@@ -1527,7 +1845,11 @@ class Emu:
             self.busy(self.flash_erase_ms)
         return 1
     flash_erase_ms = FLASH_ERASE_MS
-    def rom_WDG_Restart(self): self.wdg_kick = self.now
+    def rom_WDG_ClockEnable(self): self.wdg_clock()
+    def rom_WDG_Config(self): self.wdg_config(self.arg(0), self.arg(1), self.arg(2))
+    def rom_WDG_Enable(self): self.wdg_enable(WDG_ON)
+    def rom_WDG_Disable(self): self.wdg_enable(0)
+    def rom_WDG_Restart(self): self.wdg_write(self.wdg | 1 << 24)
 
     def flash_bank(self, i):
         """Flash dump: the ROM's answer (0x80B8: a switch over the layout words) without its alias bit, which the flash
@@ -1573,7 +1895,8 @@ class Emu:
     def rom_WDG_SystemReset(self):
         """As the SDK documents it (system_rtl876x.c): the app's callback in app_cb_wdg_reset gets (mode, reason) first."""
         cb = self.r32(self.sym("app_cb_wdg_reset"))
-        done = lambda: (self.latch(0x12B08, 0x12B09), self.reset())     # the real one's spin, as the ROM run latches it
+        mode = self.arg(0)
+        done = lambda: (self.latch(0x12B08, 0x12B09), self.reset(mode))     # the real one's spin, as the ROM run latches it
         if not cb:
             done()
             return BLOCK
@@ -1602,11 +1925,6 @@ class Emu:
         reg, sh = self.arg(0) & ~1, 8 * (self.arg(0) & 1)
         self.aon[reg] = self.aon.get(reg, 0) & ~(0xFF << sh) | (self.arg(1) & 0xFF) << sh
     rom_btaon_fast_write_safe_8b = rom_btaon_fast_write_8b
-    # print_reset_reason's boot self-test (only when the latched lr is 0): WDG_Config(1, 0, INTERRUPT_CPU), WDG_Enable, 1 ms.
-    # Model: the latch then holds the return address into print_reset_reason (the SDK names lr 0x7BB5, a ROM delay).
-    def rom_WDG_Config(self): self.wdg_mode = self.arg(2)
-    def rom_WDG_Enable(self):
-        if getattr(self, "wdg_mode", None) == 0: self.latch(self.r(UC_ARM_REG_LR) & ~1, self.r(UC_ARM_REG_LR))
     # the modelled kernel never preempts, so the real heap code's scheduler lock has nothing to do
     def rom_vTaskSuspendAll(self): pass
     def rom_xTaskResumeAll(self): return 0

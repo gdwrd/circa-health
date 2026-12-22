@@ -104,13 +104,13 @@ class Lab:
     def snap(self) -> tuple:
         e = self.e
         return ([bytes(e.uc.mem_read(b, n)) for b, n in REGIONS],
-                copy.deepcopy({k: v for k, v in vars(e).items() if k not in SKIP and not k.startswith("rom_")}))
+                copy.deepcopy({k: v for k, v in vars(e).items() if k not in SKIP and not k.startswith("rom_")}, {id(e): e}))
 
     def restore(self, s: tuple) -> None:
         e = self.e
         for (b, n), m in zip(REGIONS, s[0]): e.uc.mem_write(b, m)
         e.uc.ctl_remove_cache(APP_BASE, FLASH_END)     # an update may have replaced code
-        vars(e).update(copy.deepcopy(s[1]))
+        vars(e).update(copy.deepcopy(s[1], {id(e): e}))      # the R09 accelerometer model points back at e
 
     def probe(self, s: tuple, payload: bytes) -> tuple[list[bytes], str]:
         """From snapshot s, send one command; return the notifications it caused and what the emulator saw."""
@@ -118,7 +118,8 @@ class Lab:
         self.phase = "cmd " + payload.hex().upper()
         n0 = len(self.e.notified)
         self.e.command(self.e.now + 1, payload)
-        text = self.run(WAIT_MS)
+        try: text = self.run(WAIT_MS)
+        except ringemu.NotModelled as err: return self.e.notified[n0:], f"stopped: {err}"     # R09 C7 writes any accelerometer register
         notes = [w for w, k in (("chip reset", "CHIP RESET"), ("crash", "CRASH"), ("stuck", "STUCK"),
                                 ("all tasks idle", "idle:")) if k in text]
         return self.e.notified[n0:], ", ".join(notes)

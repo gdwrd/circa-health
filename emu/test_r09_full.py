@@ -23,6 +23,7 @@ IMAGE = {v: ringemu.HERE / "firmware" / ("RT09_3.10.22_ca%04d.bin" % v) for v in
 V, CA, TAG = 2, IMAGE[2], b"ca0002"         # the image under test: set by `built`
 CA2_SHA256 = "b96499c81480361e4a8144dff2be07bd3d02614fb23174ae8fdc85eec418923b"    # as committed before ca0003 existed
 NEW, off, run, a1 = ca1.NEW, ca1.off, ca1.run, ca1.a1
+TAPS = bytes([0xA1, 9])
 SAMPLES, ON, OFF = bytes([0xA1, 0x14]), bytes([0xA1, 0x15]), bytes([0xA1, 0x16])
 ACTIVE, READ_TIMER = 0x20BDBD, "os_timer_stop(0x20bd9c"     # sampling-active flag; the g-sensor read timer: stopped = tap-wait
 OVERLAY = (0x20E71C, 0x20E7E4)              # the RAM-code overlay, copied in after the .bss fill
@@ -141,9 +142,9 @@ def test_every_other_sub_type_answers_as_stock(built):
     cmds = [(3000 + 100 * i, bytes([0xA1, s])) for i, s in enumerate(subs)]
     cmds += [(4500, bytes([0xA1, 3])), (5000, bytes.fromhex("a1073412")), (8200, bytes([0xA1, 8])),
              (9000, bytes([0xA1, 4])), (12200, bytes([0xA1, 5])), (13000, bytes([0xA1, 2]))]
-    moving = lambda e: e.hw.update(motion=at(8900, lambda: e.raise_pin(22)))
-    stock, ours = (run(image, cmds, 15000, moving) for image in (STOCK, CA))
-    assert [n for n in ours.notified if n[:2] != SAMPLES] == stock.notified and stock.notified[:len(subs)] == [ca1.A1FF] * len(subs)
+    # a1 09: the first batch after a wake-up starts with samples stock left in the queue at +-2 g, a jump to the tap scan
+    stock, ours = (run(image, cmds, 15000) for image in (STOCK, CA))
+    assert [n for n in ours.notified if n[:2] not in (SAMPLES, TAPS)] == stock.notified and stock.notified[:len(subs)] == [ca1.A1FF] * len(subs)
     assert len(a1(stock, 5)) >= 7 and len(a1(stock, 8)) == 1 and len(a1(stock, 1)) >= 7
     times = [ev["t"] for ev in ours.trace if ev["kind"] == "ble_tx" and ev["data"][:4] == "a114"]
     assert times and 9000 <= times[0] and times[-1] <= 12200                           # only while a1 04 ran
@@ -151,20 +152,87 @@ def test_every_other_sub_type_answers_as_stock(built):
     assert ours.uc.mem_read(0x208A0E, 4) == stock.uc.mem_read(0x208A0E, 4)             # the two words a1 07 / 08 swap
 
 
+def chip(setup, steps):
+    """The accelerometer model alone (no firmware runs): setup = (register, byte) writes at 0 ms, GPIO 22 set to interrupt on
+    rising edges; steps: {ms: fn(emu, read)} in time order.  Returns the emulator and the times of the pin's interrupts."""
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=STOCK, kernel="model")
+    e.still = True
+    for off in (0x30, 0x38, 0x3C): e.w32(0x40001000 + off, 1 << 22)
+    def write(reg, b): e.lis.select(reg); e.lis.write(b)
+    def read(reg, n=1): e.lis.select(reg); return bytes(e.lis.read() for _ in range(n))
+    for reg, b in setup: write(reg, b)
+    for ms, fn in steps.items(): e.hw[f"step{ms}"] = at(ms, lambda fn=fn: fn(e, read))
+    with contextlib.redirect_stdout(io.StringIO()): e.run(max(steps) + 1)
+    return e, [ev["t"] for ev in e.trace if ev["kind"] == "irq"]
+
+
+def test_accelerometer_fifo_fills_at_25_hz_and_raises_its_threshold():
+    # DS11811 8.18, 8.19: a sample every 40 ms, the threshold (20) at 800 ms and on the pin, 32 deep, then the oldest goes.
+    seen = {}
+    def count(e, read): seen[e.now] = (read(0x2F)[0], e.gpio("GPIO", 0x50, False, 0) >> 22 & 1)
+    def drain(e, read): count(e, read); seen["drained"] = [read(0x28, 6) for _ in range(20)]; count(e, read)
+    e, edges = chip([(0x25, 0x10), (0x23, 0x02), (0x2E, 0xC0 | 20), (0x20, 0x34)],
+                    {39: count, 41: count, 799: count, 801: drain, 1599: count, 1601: count, 2081: count, 2121: count})
+    assert edges == [800, 1600]
+    assert [seen[t] for t in (39, 41, 799, 1599, 1601, 2081, 2121)] == [(0, 0), (1, 0), (19, 0), (19, 0), (0x80 | 20, 1), (0x80 | 32, 1), (0xC0 | 32, 1)]
+    assert seen[801] == (0, 0) and seen["drained"] == [bytes(5) + b"\x20"] * 20
+
+
+@pytest.mark.parametrize("ctrl1, ctrl6, z", [(0x34, 0x10, 2048 << 2), (0x32, 0x10, 2048 << 2), (0x34, 0x00, 4096 << 2),
+                                             (0x34, 0x30, 512 << 2), (0x30, 0x10, 512 << 4)])
+def test_accelerometer_scale(ctrl1, ctrl6, z):
+    # 1 g at rest.  DS11811 table 3: 0.488 mg a step at +-4 g in 14 bits (0.244 at 2 g, 1.952 at 16 g), 1.952 in 12 bits
+    # (low-power mode 1); left-justified in 16.
+    got = []
+    chip([(0x25, ctrl6), (0x20, ctrl1)], {500: lambda e, read: got.append(struct.unpack("<3h", read(0x28, 6)))})
+    assert got == [(0, 0, z)]
+    step = 0.488 * (2000 << (ctrl6 >> 4)) / 4000 * (1 if ctrl1 & 3 or ctrl1 & 4 else 4)
+    assert abs((z >> (2 if ctrl1 & 3 or ctrl1 & 4 else 4)) * step - 1000) < 1
+
+
+def test_accelerometer_wakes_on_motion_and_not_when_still():
+    # Stock's wake-up setting (0x832944): 200 Hz, 31 mg, sleep on, latched on INT1.  Still: 16 samples and it sleeps, no
+    # interrupt in a minute.  A turn: within two 12.5 Hz samples and WAKE_DUR = 2; the latch holds the pin until 38 is read.
+    seen = {}
+    def look(e, read): seen[e.now] = read(0x27)[0], e.lis.int1
+    def ack(e, read): seen["src"], seen["pin"] = read(0x38)[0], e.lis.int1
+    def turn(e, read): e.turn(40, ms=1000)
+    e, edges = chip([(0x25, 0x00), (0x20, 0x62), (0x22, 0x00), (0x3F, 0x00), (0x35, 0x40), (0x34, 0x41), (0x23, 0x20), (0x3F, 0x20), (0x22, 0x10)],
+                    {74: look, 81: look, 60000: turn, 62000: look, 62100: ack, 120000: look})
+    assert seen[74] == (0x01, False) and seen[81] == (0x21, False) and len(edges) == 1 and 60000 < edges[0] <= 60180
+    assert seen[62000] == (0x61, True) and seen["src"] & 8 and seen["src"] & 7 and seen["pin"] is False
+    assert seen[120000] == (0x21, False)
+
+
+@pytest.mark.parametrize("reg, b", [(0x32, 0xE0), (0x23, 0x40), (0x23, 0x80), (0x36, 0x01), (0x30, 0x80), (0x3F, 0x02), (0x25, 0x08),
+                                    (0x22, 0x40), (0x20, 0x38), (0x2E, 0x60), (0x21, 0x80), (0x10, 0x00)])
+def test_accelerometer_refuses_what_it_does_not_model(reg, b):
+    with pytest.raises(ringemu.NotModelled, match=f"LIS2DW12: {b:#04x} to register {reg:#04x}"): chip([(reg, b)], {1: lambda *a: None})
+
+
+def test_stock_wakes_by_its_accelerometer_and_not_when_still():
+    # The image's LIS2DW12 driver: its wake-up setting, the chip's own interrupt, its stream setting.  No pin raised by hand.
+    for still in (False, True):
+        e = run(STOCK, [], 6000, lambda e: setattr(e, "still", still))
+        tx = [ev["tx"] for ev in e.trace if ev["kind"] == "bus" and ev["dev"] == ringemu.ACCEL]
+        edges = [ev["t"] for ev in e.trace if ev["kind"] == "irq" and ev.get("pin") == 22]
+        assert e.uc.mem_read(0x20BD8C, 1)[0] == 0x44 and "2062" in tx
+        assert not edges if still else edges and "2032" in tx[tx.index("2062"):] and tx.count("28") > 60
+
+
 def test_raw_stream_sends_every_accelerometer_sample_numbered(built):
     # FW1 + FW12, the RY02 test: every sample the chip gave after a1 04, in order, numbered from 1 without a gap.
-    moving = lambda e: e.hw.update(motion=at(2500, lambda: e.raise_pin(22)))
-    stock, e = (run(image, [(3000, bytes([0xA1, 4]))], 7000, moving) for image in (STOCK, CA))
+    stock, e = (run(image, [(3000, bytes([0xA1, 4]))], 7000) for image in (STOCK, CA))
     got = a1(e, 0x14)
     sent = b"".join(n[3:3 + n[2]] for n in got)
-    fed = b"".join(bytes.fromhex(ev["rx"])[1:] for ev in e.trace if ev["kind"] == "bus" and ev["tx"] == "a7" and ev["t"] >= 3000)
+    fed = b"".join(bytes.fromhex(ev["rx"]) for ev in e.trace if ev["kind"] == "bus" and ev["dev"] == ringemu.ACCEL and ev["tx"] == "28" and ev["t"] >= 3000)
     assert len(sent) >= 6 * 25 * 3 and low6(sent) == low6(fed)
     assert all(n[2] in (6, 12) and not any(n[3 + n[2]:15]) for n in got)
     total = 0
     for n in got:
         total += n[2] // 6
         assert seq_of(n) == total
-    assert [n for n in e.notified if n[:2] != SAMPLES] == stock.notified and len(a1(stock, 5)) >= 3   # stock's packets, its a1 05 too
+    assert [n for n in e.notified if n[:2] not in (SAMPLES, TAPS)] == stock.notified and len(a1(stock, 5)) >= 3   # stock's packets, its a1 05 too
 
 
 def test_motion_only_stream_has_no_gaps_while_still(built):
@@ -222,18 +290,20 @@ def test_double_taps_in_a_real_recording(built):
     rows = [r for r in csv.reader((ringemu.HERE / "testdata" / "taps.csv").open()) if r and r[0].isdigit()]
     def setup(e):
         e.recording = [(0, 0, 1000)]
-        def start(): e.recording, e.accel_k = [tuple(int(v) for v in r[2:5]) for r in rows], 0
+        def start(): e.recording = [tuple(int(v) for v in r[2:5]) for r in rows]
         e.hw["rec"] = at(4000, start)
     e = run(CA, [(3000, bytes([0xA1, 9])), (4000, ON)], 4000 + len(rows) * 40, setup)     # a1 09 only goes ring -> phone
     assert e.notified[0] == ca1.A1FF and len(a1(e, 0xFF)) == 1
-    sent, taps = 0, []                                  # first sample of the batch each a1 09 was found in
+    # Sample numbers count from the first one that is the recording's: the chip samples on in time, read or not.
+    y = [v for n in a1(e, 0x14) for v in struct.unpack_from("<%dh" % (n[2] // 2), n, 3)[1::3]]
+    sent, taps = -next(i for i, v in enumerate(y) if v >> 6 != 0), []       # first sample of the batch each a1 09 was found in
     for n in e.notified:
         if n[:2] == SAMPLES: sent += n[2] // 6
         if n[:2] == bytes([0xA1, 9]): taps.append((sent, n[2]))
     assert [c for _, c in taps] == list(range(1, len(taps) + 1))
     where = [i for i, _ in taps]
     early = [i for i in where if i <= 440]
-    assert len(early) == 8 and all(i <= t < i + 32 for i, t in zip(early, (122, 242, 278, 308, 319, 366, 397, 435))), where
+    assert len(early) == 8 and all(i <= t < i + 32 for i, t in zip(early, (122, 242, 278, 308, 329, 366, 397, 435))), where     # 329: where the scan's rule has it (the RY02 test's 319 is the tap before)
     assert not [i for i in where if 540 <= i <= 720] and len(where) <= 22, where
 
 
@@ -264,26 +334,25 @@ def crashing(cmds, ms, setup):
 
 
 @stock_tests.model_kernel
-def test_crash_record_survives_the_restart(built):
+def test_crash_record_is_written_and_lost_with_the_restart(built):
     # FW16, the RY02 test: boot count, a fault's record, a1 11 01 wipes it, a WDG_SystemReset's record (08: stock restart).
-    A11 = bytes([0xA1, 0x11])
+    # RAM is lost with every reset: a1 11 then always reports boot 1 and no record.
+    A11, kept = bytes([0xA1, 0x11]), []
     e = crashing([(3000, A11), (11000, A11), (12000, A11 + b"\x01"), (13000, bytes([8])), (21000, A11), (21500, VERSION)], 23000,
-                 lambda e: e.hw.update(crash=at(4000, lambda: crash_task(e))))
+                 lambda e: (e.hw.update(crash=at(4000, lambda: crash_task(e))), kept.append(stock_tests.before_resets(e, full.REC, 60))))
     assert e.resets == 2                                # the fault (its spin ended by the watchdog), 08
     data, (first, fault, cleared, reset) = records(e)
-    assert first[0] == 1 and first[1] == e.hardfault_vec and first[3] == 0     # boot 1, the stock handler kept, no record
+    assert first[:2] == fault[:2] == cleared[:2] == reset[:2] == (1, e.hardfault_vec)      # the stock handler kept
+    assert not any(first[3:] + fault[3:] + cleared[3:] + reset[3:]) and "no record" in ringprobe.decode(data[1])
+    if e.rom: assert [first[2], fault[2], reset[2]] == [stock_reason(), 1, 0xD3]         # reset_reason_get(): the watchdog, then 08
+    fault, reset = (struct.unpack("<15I", r) for r in kept[0])
     hang = next(ev["t"] for ev in e.trace if ev["text"].startswith("HANG (HardFault: b ."))
     assert 4000 <= hang < next(ev["t"] for ev in e.trace if ev["text"].startswith("CHIP RESET #1")) <= hang + ringemu.WDG_TIMEOUT_MS
-    w = fault[3:]
-    assert fault[0] == 2 and w[:4] == (patch_fw.REC_MAGIC, 1, 1, 0x20F000)                # boot 2; a HardFault in boot 1
-    assert w[4:8] == (0x11, 0x22, 0x33, 0x44) and w[10:12] == (0x10000000, 1 << 24) and w[12:14] == (0x215F00 - 32, 0xFFFFFFFD)
-    assert "check ok" in ringprobe.decode(data[1])
-    assert cleared[0] == 2 and not any(cleared[3:]) and "no record" in ringprobe.decode(data[2])
+    assert fault[:4] == (patch_fw.REC_MAGIC, 1, 1, 0x20F000)                              # a HardFault in boot 1
+    assert fault[4:8] == (0x11, 0x22, 0x33, 0x44) and fault[10:12] == (0x10000000, 1 << 24) and fault[12:14] == (0x215F00 - 32, 0xFFFFFFFD)
     wdg = next(ev["text"] for ev in e.trace if ev["text"].startswith("WDG_SystemReset(") and ev["t"] >= 13000)
-    w = reset[3:]
-    assert reset[0] == 3 and w[:3] == (patch_fw.REC_MAGIC, 2, 2)                          # a reset in boot 2
-    assert [w[4], w[5]] == [int(x, 16) for x in wdg[16:-1].split(", ")[:2]] and "check ok" in ringprobe.decode(data[3])
-    if e.rom: assert [first[2], fault[2], reset[2]] == [stock_reason(), 1, 0xD3]         # reset_reason_get(): the watchdog, then 08
+    assert reset[:3] == (patch_fw.REC_MAGIC, 2, 1)                                        # a reset the image asked for
+    assert [reset[4], reset[5]] == [int(x, 16) for x in wdg[16:-1].split(", ")[:2]]
     assert e.notified[-1][:15] == b"\x933.10.22_" + TAG
 
 
@@ -324,13 +393,14 @@ def test_fault_hook_leaves_the_selected_word_in_the_latch(built, sel, name):
     A13 = bytes([0xA1, 0x13])
     cmds = [(3000, A13 + bytes([sel])), (3200, A13 + b"\xff"), (9000, A13 + b"\xff")]
     cmds += [(9200 + 200 * i, bytes([0xA1, 0x12]) + struct.pack("<HB", r, k)) for i, (r, k) in enumerate(((0x1C0, 6), (0x1CC, 6), (0x14, 1)))]
-    e = crashing(cmds, 10500, lambda e: e.hw.update(crash=at(4000, lambda: crash(e))))
+    kept = []
+    e = crashing(cmds, 10500, lambda e: (e.hw.update(crash=at(4000, lambda: crash(e))), kept.append(stock_tests.before_resets(e, full.REC, 60))))
     hang = next(ev["t"] for ev in e.trace if ev["text"].startswith("HANG (HardFault: b ."))
-    assert e.resets == 1 and hang + ringemu.WDG_TIMEOUT_MS == next(ev["t"] for ev in e.trace if ev["text"].startswith("CHIP RESET #1"))
+    assert e.resets == 1 and hang < next(ev["t"] for ev in e.trace if ev["text"].startswith("CHIP RESET #1")) <= hang + ringemu.WDG_TIMEOUT_MS
     assert sum(ev["text"].startswith("CRASH") for ev in e.trace) == (0 if msp else 1)       # no second fault
     assert [n[2] for n in a1(e, 0x13)] == [sel, sel, 0]
     assert stock_tests.latch(e) == ((spin + 2, 0xFFFFFFFD) if expect == 0 else (spin, expect)), [hex(v) for v in stock_tests.latch(e)]
-    rec = struct.unpack("<15I", e.uc.mem_read(full.REC, 60))
+    rec = struct.unpack("<15I", kept[0][0])
     assert rec[:2] == (patch_fw.REC_MAGIC, 1) and rec[13] == (0xFFFFFFF1 if msp else 0xFFFFFFFD)
     v = {}
     for n, reg in zip(a1(e, 0x12), (0x1C0, 0x1CC, 0x14)): v.update(zip(range(reg, reg + 2 * n[2], 2), struct.unpack_from(f"<{n[2]}H", n, 3)))
@@ -343,8 +413,9 @@ def test_patched_normal_run_kicks_as_stock(built):
     # packets; a1 11 answers 6 packets with no record; the selector reads 0.
     ringemu.PULSE_BPM = 60
     cmds = [(3000, bytes([0x69, 1])), (40000, bytes([0x69, 1]))]
-    stock = run(STOCK, cmds, 61000)
-    e = run(CA, cmds + [(60000, bytes([0xA1, 0x11])), (60200, bytes([0xA1, 0x13, 0xFF]))], 61000)
+    rest = lambda e: setattr(e, "still", True)          # motion is mixed into the pulse
+    stock = run(STOCK, cmds, 61000, rest)
+    e = run(CA, cmds + [(60000, bytes([0xA1, 0x11])), (60200, bytes([0xA1, 0x13, 0xFF]))], 61000, rest)
     readings = [n[3] for n in e.notified if n[:2] == b"\x69\x01" and n[3]]
     assert readings and all(abs(r - 60) <= 2 for r in readings), readings
     assert not any(ev["text"].startswith(("HANG", "FAULT")) for ev in e.trace)
@@ -380,7 +451,7 @@ words = lambda e: [n for n in e.notified if any(n[1:15])]       # 93 also sends 
 def test_update_installs_the_built_image_the_vendors_way_and_stock_again(built):
     stock = STOCK.read_bytes()
     e, flags = update(STOCK, [(3000, built), (14000, VERSION), (14200, ON), (15200, OFF), (17000, stock), (28000, VERSION), (28200, ON)],
-                      30000)
+                      30000, lambda e: setattr(e, "still", True))
     assert e.resets == 2 and e.ota["state"] == 5 and flags == [0xFFFF] + INSTALLED * 2
     got = words(e)
     assert got[0][:15] == b"\x933.10.22_" + TAG and got[1] == ringprobe.pkt(ON) and got[-3] == ringprobe.pkt(OFF)
@@ -418,7 +489,7 @@ def test_the_built_image_takes_the_older_stock_build(built):
 
 
 @stock_tests.model_kernel
-def test_after_a_fault_the_ring_restarts_answers_holds_the_record_and_takes_an_update(built):
+def test_after_a_fault_the_ring_restarts_answers_and_takes_an_update(built):
     # The first pass condition: whatever happened, the ring comes back, the phone connects, commands are answered and
     # the next update installs.  The fault is the fault hook's own path (a task faults, the hook spins, the watchdog).
     # a1 15 comes 3 s after the restart: in the first 1.7 s after any boot the firmware's own first read tick ends the
@@ -431,7 +502,7 @@ def test_after_a_fault_the_ring_restarts_answers_holds_the_record_and_takes_an_u
     got = words(e)
     assert got[0][:15] == b"\x933.10.22_" + TAG and got[-1][:15] == b"\x933.10.22_260420"
     rec = records(e)[1][0]
-    assert rec[0] == 2 and rec[3:6] == (patch_fw.REC_MAGIC, 1, 1) and rec[13] == 0x10000000     # boot 2, the fault's pc
+    assert rec[0] == 1 and not any(rec[3:])                 # the record went with the RAM; the latch has the pc (test above)
     assert ringprobe.pkt(ON) in got and ringprobe.pkt(OFF) in got and len(a1(e, 0x14)) > 10     # and it streams
 
 
@@ -525,9 +596,11 @@ def test_motion_log_builds_a_record_every_minute(ca3):
     for r in range(2, 11): assert (still(r), rest(r)) == (60, 4)                  # flat: still, +z, no jerk, no level
     for r in range(42, 51): assert (still(r), rest(r)) == (60, 1)                 # on its side: -x
     for r in range(32, 41): assert rec[r] == STILL_MINUTE                         # tap-wait: no samples
-    # |a| 125 / 25 in turn: jerk 1500 pairs x 100 x 348 >> 20 = 49; every window d = 1560000, level isqrt(60 x 390000) x 677 >> 16 = 49
-    for r, axis in [*((r, 3) for r in range(11, 21)), *((r, 0) for r in range(51, 61))]:
-        assert (still(r), rest(r)) == (60 - sampled(r), axis | 49 << 4 | 49 << 12), (r, hex(rec[r]))
+    # 1000 and 200 mg in turn, in 7.8 mg steps (14 bits, 0.488 mg a step, cut to 10): -128 / -26 along -y, 128 / 25 along x.
+    # Jerk 1500 pairs x 102 (103) x 348 >> 20 = 50 (51); the level comes out the same.
+    # From the second minute of each: the first batch of the first one still holds samples taken before the change.
+    for r, axis, v in [*((r, 3, 50) for r in range(12, 21)), *((r, 0, 51) for r in range(52, 61))]:
+        assert (still(r), rest(r)) == (60 - sampled(r), axis | v << 4 | v << 12), (r, hex(rec[r]))
     assert all(20 <= still(r) <= 40 for r in range(26, 31))                       # half still
     assert 40 <= sampled(1) < 60 and 15 <= sampled(31) < 40                       # partly sampled: a1 15 at 12 s, a1 16 at 30:20
     stored = bytes(e.uc.mem_read(AREA, 256))                                        # and the same 60 in flash, one page
@@ -803,7 +876,8 @@ def test_light_copy_sends_every_queue_read_once_in_order(ca4, ca3, ask, frame, s
     # same run on ca0003: the same packets.
     ringemu.PULSE_BPM = 60
     cmds = [(3000, ask), (5050, LIGHT_ON), (20050, LIGHT_OFF)]
-    e, before = optical(CA4, cmds, 36000), optical(CA3, cmds, 36000)
+    rests = lambda e: setattr(e, "still", True)         # motion is mixed into the pulse
+    e, before = optical(CA4, cmds, 36000, rests), optical(CA3, cmds, 36000, rests)
     got = copies(e.tx)
     assert [n[1] for t, n in e.tx if n[1] != 0x0C] == [0x0A, 0x0B] and e.tx[0][1] == ringprobe.pkt(LIGHT_ON)     # echoed
     fed = [rx for t, rx in e.reads if 5050 < t < 20050]
@@ -864,6 +938,7 @@ def test_light_copy_skips_whole_reads_on_a_slow_link(ca4):
     ringemu.PULSE_BPM = 60
     sent, waiting = {}, [0]
     def setup(e):
+        e.still = True
         stock_call = e.rom_SystemCall_Stack
         def slow_link():
             if e.arg(0) == 0x3108 and e.now > 5050:
@@ -1121,6 +1196,7 @@ def test_update_on_the_ring_flash_installs_restarts_and_answers(kernel, name):
     d, path = DUMP.read_bytes(), STOCK if name == "stock" else ringemu.HERE / "firmware" / f"RT09_3.10.22_{name}.bin"
     new, flags, t = path.read_bytes()[ringemu.OTA_HDR:], [], 62000 if kernel == "real" else 16000
     e = ring(CA1, kernel)
+    e.still = True      # a moving ring adds to its activity log at 0x874000
     e.hw["flags"] = {"at": 2900, "interval": 50, "keep": True,
                      "fire": lambda: flags.append(e.uc.mem_read(0x84E002, 2)) if flags[-1:] != [e.uc.mem_read(0x84E002, 2)] else None}
     e.ota_start(3000, path.read_bytes())
