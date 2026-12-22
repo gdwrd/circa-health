@@ -28,6 +28,8 @@ static inline bool log_sound(int n)
     return true;
 }
 
+bool log_empty(void);                                   /* the rescue's, in update.c; false: the sector does not erase */
+
 /* Main's side, compiled into main.  start_feed() is main's only watchdog kick: call it from the app task at least every 2 s.
    It stops kicking and resets into the rescue window when no phone was answered for 72 h, 15 min on a build that was never
    healthy. */
@@ -35,3 +37,4 @@ void start_healthy(void);
 void start_go_to_rescue(void);                          /* does not return */
 void start_phone_answered(void);
 void start_feed(void);
+void start_ending(void);                                /* main may define it: called at the time limit, the mark is set, the reset follows */

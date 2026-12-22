@@ -27,6 +27,7 @@ struct ring
     bool light_ok, accel_ok;
     tape_t tape;
     uint32_t acked;                                     /* the phone has everything below */
+    bool acked_guess;                                   /* no LOG_ACK in this boot yet: acked is where the boot began */
     uint32_t config[KEYS];
     uint32_t count[COUNTS];
     bool want_check;                                    /* is it still worn?  In OFF not before check_due */
@@ -46,6 +47,9 @@ void ring_flush(void);                                  /* everything unwritten 
 bool ring_workout(bool on, uint8_t type);               /* false: not now */
 void ring_config(void);                                 /* a setting has changed */
 static inline uint32_t unsent(void) { return ring.tape.pos - (ring.acked > ring.tape.oldest ? ring.acked : ring.tape.oldest); }
+
+/* Nearly flat: no light, advertising every 5 s.  The charger chip cuts the cell off at 2.76 V. */
+static inline bool ring_empty(void) { return ring.state == LOW && ring.mv < 3300; }
 
 /* link.c */
 enum { STREAM_LIGHT = 1, STREAM_MOTION = 2 };
@@ -68,12 +72,12 @@ bool accel_stream(uint8_t batch);                       /* 25 Hz, +-4 g, an inte
 bool accel_watch(void);                                 /* 12.5 Hz, an interrupt on movement */
 bool accel_off(void);
 int accel_read(int16_t (*xyz)[3], bool *lost);          /* up to 32 samples */
-bool accel_posture(int16_t xyz[3]);                     /* one sample while watching, scaled as the stream's */
+bool accel_posture(int16_t xyz[3]);                     /* one sample while watching, scaled as the stream's; false too when the chip has lost its setup */
 bool accel_ack(void);
 bool light_probe(void);
 bool light_start(uint8_t led);                          /* led 0: proximity and temperature only */
 bool light_led(uint8_t led);
-void light_stop(void);
+bool light_stop(void);
 struct light { uint8_t proximity; uint16_t ntc; };
 int light_read(uint16_t *green, struct light *out);     /* frames of 5 samples, up to 7 */
 bool wear_limits(uint8_t *off, uint8_t *on);            /* the ring's own calibration */

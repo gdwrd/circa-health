@@ -48,7 +48,7 @@ if that fails, the same packets go out in fragments, slower.
 | 2 | BAD_LENGTH | a request longer or shorter than its table |
 | 3 | BAD_ARGUMENT | out of range, unknown key, wrong guard |
 | 4 | BAD_POSITION | past the head; in LOG_END: overwritten during the read |
-| 5 | NOT_NOW | state CHARGER or LOW forbids it |
+| 5 | NOT_NOW | state CHARGER or LOW forbids it; WORKOUT: too many starts |
 | 6 | FAILED | flash refused the write |
 
 **Versions.** HELLO tells the ring's `protocol`. It goes up only when an old app would misread something. New opcodes, packet types, config keys
@@ -96,7 +96,8 @@ First command of every connection. `oldest` is a sector's start by nature, so on
 ### TIME_SET `02`
 
 Uptime is taken when the write arrives, not when it is handled. The ring appends a TIME frame with these values, then replies with that uptime. Once per
-connection, before LOG_READ, so that the frame is in the download. Repeating it adds a frame and does no harm.
+connection, before LOG_READ, so that the frame is in the download. Repeated within a minute with the same clock (to a second) and the same minutes from UTC, it is
+answered as ever but adds no frame: the one before says the same.
 BAD_ARGUMENT: utc under 1767225600 (2026-01-01), ms over 999, offset outside −720..840.
 
 ### STATUS `03`
@@ -162,15 +163,16 @@ The third time without a new byte: disconnect. LOG_END status 4: read on from it
 ### LOG_ACK `11`
 
 "Everything below this is safe off the ring." The ring keeps the highest value in RAM, answers it, and **erases nothing**: old data stays readable
-until it is overwritten. Past the head: BAD_POSITION. After a reset the value is `oldest` again until the next sync.
+until it is overwritten. Past the head: BAD_POSITION. After a reset the first LOG_ACK counts from `oldest` again.
 
-Unsent = head − max(acknowledged, oldest). Over 36864 bytes the ring records in economy mode, under 28672 in full again. If the phone never
+Unsent = head − max(acknowledged, oldest). From a reset to the first LOG_ACK the ring does not know what the phone has and counts from the head at its start: a reset with a
+long tape no longer means economy mode until the next sync. Over 36864 bytes the ring records in economy mode, under 28672 in full again. If the phone never
 acknowledges, it stays in economy mode and overwrites its oldest sector for ever; it never stops recording.
 
 ### WORKOUT `20`
 
 on 1 = start, 0 = stop (type 0). Type: 0 workout, 1 walk, 2 ride, 3 run; the ring only copies it into the EVENT frame. Starting the running type again, or stopping
-none, is OK and writes nothing; another type stops the first. Start is NOT_NOW in CHARGER and LOW. It ends by itself after 4 h, after 15 min still, or in those
+none, is OK and writes nothing; another type stops the first. Start is NOT_NOW in CHARGER and LOW, and after three starts within a minute. It ends by itself after 4 h, after 15 min still, or in those
 two states. STATUS shows it. It does not need the link.
 
 ### STREAM `21`
@@ -206,7 +208,7 @@ Ends at the timer, when the link drops, in CHARGER or LOW. A forgotten stream th
 |---|---|
 | 1 s | the first minute after a reset or after leaving the charger |
 | key 3, 2 s | normally |
-| 5 s | the last connection is over 2 h ago |
+| 5 s | the last connection is over 2 h ago, or state LOW under 3300 mV |
 
 NF3 says 5 s after 30 min; with hourly syncs that would be half of every hour. Two hours means two syncs missed.
 
@@ -232,7 +234,7 @@ Per ring: `boot`, `P` (all below is on the phone's disk or uploaded), `A` (safe 
 
 - Write packets to disk as they come, move P, and post them to `/api/v1/import/ringlog` **after** disconnecting: the link never waits for HTTP.
 - `A = min(end from the backend, P)`. If that `end` lies under the ring's oldest position, the hole there can never be filled: `A` = the end of what was
-  posted without error. Without a backend `A = P`. So an acknowledgement is one sync late, about 2 KB.
+  posted without error. Without a backend `A = P`. So an acknowledgement is one sync late, about 2.5 KB.
 - **HELLO's boot is lower than the stored one, or its head is under P: another tape.** Post what is left of the old one, then P = 0, no acknowledgement in this sync.
 
 ## 7. Syncs
@@ -260,16 +262,17 @@ COUNTERS (three calls) once a day, and before REBOOT and GO_TO_RESCUE.
 | The ring restarted | boot is higher, head is not lower: the same sequence, P stays. LOG_ACK gives the ring its mark back. Counters start at 0, bit 0 is set again |
 | The tape was wiped | section 6: P = 0 |
 
-**Durations [estimate]**, connected time without finding the ring. Discovery, MTU and notify on: about 10 round trips; five commands; a round trip = 2 intervals. Tape: 47 KB a day.
+**Durations [estimate]**, connected time without finding the ring. Discovery, MTU and notify on: about 10 round trips; five commands; a round trip = 2 intervals. Tape: 55 to 62 KB a day, measured in the emulator with
+key 1 = 450 (`MAIN.md` section 7), so a day without a sync is a full tape.
 One notification an event is the pessimistic case; phones usually take more.
 
-| | Hour, 2 KB | Day, 47 KB | Full tape, 56 KB |
-|---|---|---|---|
-| Fixed part, 15 ms / 48.75 ms | 0.5 / 1.5 s | same | same |
-| MTU 247, 15 ms, one an event | + 0.1 s | + 3 s | + 4 s |
-| MTU 247, 48.75 ms, one an event | + 0.4 s | + 10 s | + 12 s |
-| MTU 23, 15 ms, one / four an event | + 2 / 0.5 s | + 47 / 12 s | + 57 / 14 s |
-| MTU 23, 48.75 ms, one / four an event | + 6 / 1.6 s | + 153 / 38 s | + 186 / 47 s |
+| | Hour, 2.5 KB | Full tape, 56 KB |
+|---|---|---|
+| Fixed part, 15 ms / 48.75 ms | 0.5 / 1.5 s | same |
+| MTU 247, 15 ms, one an event | + 0.2 s | + 4 s |
+| MTU 247, 48.75 ms, one an event | + 0.5 s | + 12 s |
+| MTU 23, 15 ms, one / four an event | + 2.5 / 0.6 s | + 57 / 14 s |
+| MTU 23, 48.75 ms, one / four an event | + 8 / 2 s | + 186 / 47 s |
 
 Finding the ring adds one advertising interval or more, before the link's cost starts.
 
@@ -291,7 +294,8 @@ Besides that the stack's own copy of each notification not yet sent, about 260 b
 | Can | Consequence |
 |---|---|
 | read the tape, stream | sees pulse, motion and sleep of about a day |
-| set a wrong time, write config, start a workout, fill the tape with TIME frames | wrong dates until the next TIME frame; unsent data pushed out; a flat battery |
+| set a wrong time, write config, start a workout, fill the tape with TIME frames of changing clocks | wrong dates until the next TIME frame; unsent data pushed out; a flat battery |
+| renew STREAM for ever | the light stays on outside the allowance: a flat battery. A phone's own mistake can do it too |
 | hold the only link | no sync meanwhile; the ring goes on recording |
 | GO_TO_RESCUE, then send any firmware | the ring is theirs, short of the rescue itself |
 

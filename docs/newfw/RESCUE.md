@@ -38,6 +38,11 @@ A log is *spoilt* when a free word stands below a used one, or one word has both
 that, but a cut erase, a zeroed sector or foreign bytes do. The selector opens the window on it and the rescue empties it at the window's end,
 "was healthy" kept if a healthy word is left. The byte format is the one of NW7.
 
+**A bit of the sector that stays 0** would make the log spoilt again after every erase. So whoever empties the log (the rescue at the window's end, an install) then looks at it: the
+words up to such a bit are used up as "window over", one more goes behind them, and main starts as usual; the log is that much shorter. If the bit is in the
+last word, or nothing gets erased at all, no log can be kept and main cannot start: the rescue then **stays** without erasing again, takes updates, and tries once more when it starts over (after
+1 h without a write).
+
 ## 3. Selector: what it does at every reset
 
 Watchdog on (4 s, reset all), then the first line that holds:
@@ -63,6 +68,11 @@ the window every time. What else is bad depends on the build:
 | crash, hang (watchdog, warm) | another start, or none yet | bad | bad |
 | power loss (cold: the window opened first) | the rescue's | bad | not bad |
 | main's time limit (72 h, 15 min) | the rescue's | not bad | not bad |
+| main's own reset (REBOOT, or 5 min of dead Bluetooth) | another start | bad | bad |
+
+The last row leaves no mark of its own: the log shows a start followed by the next, as after a crash (main's BOOT frame says "asked for"). **One such reset does no harm:** main starts again at
+once, and a start that a phone has confirmed is not counted at all. Only the third bad start in a row, with no confirmed one between, ends in "stays"; for a main whose Bluetooth
+dies every time that is the way out, as the rescue advertises.
 
 A crash is told from a power loss by the log alone: after a cold start the rescue's window comes first and leaves its word, after a crash main is
 started again at once. A start that is not counted was therefore always followed by a 60 s window. The last start counts as a crash until its window
@@ -115,6 +125,8 @@ Main links `fw/startlog.c` and calls:
 | `start_phone_answered()` | the 72 h (15 min if not confirmed) start over |
 | `start_feed()` | the only watchdog kick in main, from the app task at least every 2 s; at the time limit it marks and resets instead |
 
+Between that mark and the reset `start_feed()` calls `start_ending()`, an empty weak function; main defines it to write its pending records.
+
 They are **compiled into main**, not called in the rescue area as NF5 4.2 / 4.3 has it. Then only the four bytes of section 2 are
 frozen, no addresses and no calling convention, and a fault in one image cannot come from the other. Price: a main can be built that kicks by itself;
 gate 2's test counts the kicks in the linked image. Call `start_healthy()` only after a phone was connected and answered.
@@ -123,7 +135,7 @@ A main that confirms itself in each start and crashes later is not caught by the
 ## 5. Updates
 
 Service `de5bf728`, as stock: `BC type len16 crc16 payload`, CRC-16 (Modbus) of the payload; one answer per packet, the same frame
-with one status byte. Service `6e40fff0` answers only `03` (battery). `180A` has the versions. Advertised name `Circa rescue`, every second.
+with one status byte. Service `6e40fff0` answers only `03` (battery, up to 10 s old: only the app task uses the bus). `180A` has the versions. Advertised name `Circa rescue`, every second.
 
 ```
 phone                                        rescue
@@ -132,7 +144,7 @@ phone                                        rescue
 3  part u16 from 1, up to 1024 bytes    ->   part 1: what is it? 2 = refused, nothing erased.  Sector erased, written, read back
 ...
 4                                       ->   crc and sum of the file, then the SHA-256 of what is in flash
-5                                       ->   no answer: log erased, then
+5                                       ->   log erased (if that fails: 4, and nothing else is touched), then no answer:
       main file:  copied from staging to 0x830000, last sector first, header sector last; reset
       slot image: "not ready" cleared in one store; reset; the ROM checks the hash again and copies it over 0x826000
 ```
@@ -184,10 +196,10 @@ while the ROM copies makes the ROM start over.
 
 | | Bytes | Budget |
 |---|---|---|
-| rescue + selector, SDK glue and 1 KB header included | 13,016 | 40,960 |
+| rescue + selector, SDK glue and 1 KB header included | 13,296 | 40,960 |
 | RAM of the rescue (`.data` + `.bss`) | 1,520 | 8,192 |
-| test main | 8,544 | 102,400 |
-| `rescue.bin`, `first_stub.bin` (rescue and test main) | 41,040, 49,584 | 147,536 |
+| test main | 8,552 | 102,400 |
+| `rescue.bin`, `first_stub.bin` (rescue and test main) | 41,040, 49,592 | 147,536 |
 
 ## 8. Gates (NF5 section 7)
 
@@ -205,7 +217,7 @@ while the ROM copies makes the ROM start over.
 | 10 ROM harness, exact file | pass; the harness stops at the selector's entry, `ringemu.py` goes on from its flash |
 | 11 rescue alone | pass |
 | selector's table | pass: the compiled selector against a model written from section 3, for every bit-subset of every mark after 0..3 earlier starts of four kinds, warm and cold; full, zeroed, half-erased and random logs |
-| 12 second reader of the disassembly | **to do again**: a first reading of the built code led to NW7b, which changed the selector. `arm-none-eabi-objdump -d --start-address=0x826400 fw/build/rescue.elf`, about 240 lines |
+| 12 second reader of the disassembly | **to do again**: a first reading of the built code led to NW7b, which changed the selector (NW13b did not: `0x826400`..`0x826618` is byte for byte the same). `arm-none-eabi-objdump -d --start-address=0x826400 fw/build/rescue.elf`, about 240 lines |
 
 ## 9. Not known about the real ring
 

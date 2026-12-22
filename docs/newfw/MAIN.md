@@ -39,7 +39,9 @@ Time is the RTOS's milliseconds since the start. Main knows no calendar.
 | DAY | default | see the others | motion interrupt; 25 Hz while moving | 60 s every key 2 minutes, up to 5 min late to find 10 s of stillness | 39 µA still, 57 moving |
 | SLEEP | 17 of 20 min still (`gate_push`) | 5 min in a row not still, or 20 regular steps in a minute | as DAY | a window every 5 min, 75 to 300 s long | 53 to 123 µA |
 | WORKOUT | the phone | the phone, 4 h, 15 min still, CHARGER, LOW | 25 Hz always | continuous; a summary each minute | 140 µA |
-| LOW | under 3500 mV twice, a minute apart | the charger | motion interrupt; 25 Hz while moving | 60 s every 15 min, only when at rest as for SLEEP | 36 µA |
+| LOW | under 3500 mV twice, a minute apart | the charger | motion interrupt; 25 Hz while moving | 60 s every 15 min, only when at rest as for SLEEP. **Under 3300 mV none**, and advertising every 5 s | 36 µA |
+
+Under 3300 mV LOW goes on with motion and the radio only, until the charger chip cuts the cell off at 2.76 V.
 
 After a start: DAY, "worn" not known, 1 s advertising for a minute. Epochs: DAY 60 s, SLEEP 30 s, WORKOUT 10 s, LOW and economy 300 s. A new length starts
 with the next epoch, so a workout's first 10 s epoch may come up to a minute late.
@@ -48,6 +50,7 @@ with the next epoch, so a workout's first 10 s epoch may come up to a minute lat
 From then on epochs are filled from one posture sample every 25 s. When it fires, streaming starts again: the first 40 ms to 1 s of a movement are missed.
 
 **Economy.** Over 36,864 unsent bytes (28,672 to leave): no BEATS frames outside a workout, epochs of 300 s. Pulse, rMSSD and temperature go on in OPTIC.
+After a reset nobody knows what the phone has: unsent counts from the start of the boot until its first LOG_ACK.
 
 **STATUS** goes on the tape every 10 minutes (up to a minute late, not to measure the battery under light) and at every change. Still runs are written every 5 minutes.
 
@@ -68,12 +71,22 @@ From then on epochs are filled from one posture sample every 25 s. When it fires
 
 As `PROTOCOL.md`. Download: the app task hands packets to the stack while more than one send credit is left. A lost link clears the read, the stream and the
 command waiting. Settings: 12 bytes in FTL at logical `0x100`; `0..0xE3` is the factory's, stock's own are at `0x200` and `0x400`.
+The stack's state is asked for at every turn of the loop, not learnt from its events: a lost event costs at most 2 s.
+**A dead stack:** neither advertising nor a link in use for 5 minutes (a link that does not end when asked is not in use): main writes what is pending to the
+tape and resets, as after REBOOT. For the start log see `RESCUE.md` section 3. The same flush now comes before the reset of the 72 h limit.
 "A phone was answered" is told to the start log when a HELLO reply has gone out without an error.
 
 ## 5. What each driver writes
 
-Bus: I2C0 at 300 kHz, 7-bit addresses. A transfer that fails: nine clocks by hand, controller set up again at the next one. Three failures in a row and the chip counts as
-dead: its HELLO bit goes to 0, main carries on, and looks for it again once an hour.
+Bus: I2C0 at 300 kHz, 7-bit addresses. A transfer is over when the queue is empty and the bus is idle, reads too: whoever turned the controller off earlier could cut off
+the last byte. A transfer that fails: nine clocks by hand, controller set up again at the next one.
+
+- **Three failures, at least a second apart**, and the chip counts as dead: its HELLO bit goes to 0 and main carries on. It is looked for after 1 and 2 minutes, then once an hour.
+  So a glitch of the bus of up to 2 s disables nothing.
+- **Light:** a stop that was not heard is sent again a second later; also when main gives the chip up, and before it looks for it. Until then the LED may be on.
+- **Accelerometer:** a change to streaming that fails is tried again a second later. Every 25 s of watching, register `20` is read with the posture; if it is not what was set, or
+  streaming brings no sample for half a second, the chip has reset itself and is set up again.
+- **Charger:** while it does not answer, or has power but neither charges nor is full, it is set up again every minute.
 
 | Chip | Registers, in order | From |
 |---|---|---|
@@ -83,7 +96,7 @@ dead: its HELLO bit goes to 0, main carries on, and looks for it again once an h
 | Optical VC30F `33`, start | `7B`=A5 `4C`=C8 `4D`..`50`=03 1F 04 05 `52`=27 `55`=BE `40`..`4B`=slots `53`=F2 `54`=04 `56`=3F `51`=A6 `7B`=5A; `42` = LED code | **stock's sequence, replayed**: no register map exists. Changed from it: LED code, green or proximity slots, interrupt spacing |
 | read, every 1.2 s | `02`..`04`, `09`..`19` (proximity `0F`, NTC `16`..`19`), `FE` = place, `FF` = 16 bytes a frame of 5 samples | stock |
 | stop | `7B`=A5, `7B`=00 | stock |
-| Charger MP2662 `07` | `charger.c`; again every hour and on its interrupt | stock's values |
+| Charger MP2662 `07` | `charger.c`; again every hour, on its interrupt, and every minute in trouble | stock's values |
 | Battery | ADC, 10 readings, stock's table and constants | stock |
 | Pins | P2_6 accelerometer: rising edge, pull-down. P4_0 charger: falling edge, pull-up, never an output (16 s low cuts the battery off) | stock |
 
@@ -104,16 +117,16 @@ agree with the emulator's clock. By NF3's 30 µA for each 1 % awake that is abou
 
 | | Bytes | Limit |
 |---|---|---|
-| Flash | 27,880 | 102,400 |
-| `.data` + `.bss` | 2,372 | 8,192 |
+| Flash | 28,512 | 102,400 |
+| `.data` + `.bss` | 2,396 | 8,192 |
 | App task's stack | 912 used of 3,072, with download, streams and a workout | |
 | Free data heap, connected | 25,960 | |
 | Free buffer heap, connected | 3,680 | |
 
 The heaps as STATUS reports them in the emulator, which gives the lower stack its share. GCC 12.3.1 from `ufbt`; the pinned 14.2 was not at hand.
 
-**Tape.** A scripted day (13.5 h at a desk, two walks, 8 h night) with the default allowance makes 55 to 62 KB, page ends included, not the 46 to 47 KB of `TAPE.md`: 450 minutes of light
-are more than NF4's 120 of 300 s at night, and BEATS are over half of it. So 56 KB hold about a day, and economy mode starts after some 15 hours without a sync.
+**Tape.** A scripted day (13.5 h at a desk, two walks, 8 h night) with the default allowance makes 55 to 62 KB, page ends included: 450 minutes of light
+are more than NF4's 120 of 300 s at night, and BEATS are over half of it. So 56 KB hold about a day, and economy mode starts after some 15 hours without a sync. That is accepted: the phone syncs hourly.
 
 ## 8. Assumed about the ring; the probe build (NW4) must measure it
 
@@ -129,6 +142,19 @@ are more than NF4's 120 of 300 s at night, and BEATS are over half of it. So 56 
 | 3500 mV is about 5 % left, and no reading falls under it twice with a good battery | LOW too early or never |
 | The start's cause from the always-on registers `1C0`..`1C6` | only a wrong code on the tape |
 | `le_update_conn_param`, `le_set_data_len`, send credits work as the SDK says | slower or stuck downloads |
+
+**Must do after the probe build: a watchdog for deep sleep.** The usual one (`0x40006000`) is lost with its block in deep sleep and the ROM sets it up again only at the
+wake-up: a ring that never wakes stays dead until the cell is empty. The always-on watchdog can count there; nobody arms it yet, because its period is not measured and one
+that is too short would reset a healthy ring. What the SDK's header says and the emulator models (`AON_WDG`, `0x40000190`):
+
+| Register | Bits |
+|---|---|
+| `+0` control | 1:0 = `10` off, anything else on · 2 = counts in deep sleep · 3 = reset level, 1 the whole chip, 0 all but part of the always-on registers and the RTC · 4 = leaving deep sleep reloads it · 25:8 = period in counts, of 1/450 to 1/2300 s each: 114 to 582 s at most |
+| `+4` | write 1: reload |
+| `+8` | write 1: `+0` may be written |
+
+It latches pc, lr and psr in always-on `1CC`..`1D6`. To measure on the ring: the length of a count, whether it runs in deep sleep, what is left on after its reset (the selector's "power was
+gone" looks at `1C4`/`1C6`). Then `start_feed()` reloads it next to its kick, and `cause()` reads its latch too.
 
 ## 9. Not in v1
 

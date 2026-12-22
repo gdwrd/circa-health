@@ -26,21 +26,45 @@ def flash_with(rescue, main, log=(), tape_data=b""):
 
 class Ring(rescue_emu.Emu):
     dead = ()                                   # I2C addresses that do not answer            (for ringemu.py)
+    nack = None                                 # (address, register): the next transfer to it is refused, once        (for ringemu.py)
     drop = 0                                    # notifications the phone loses from now on   (for ringemu.py)
 
     def __init__(self, flash):
         super().__init__(flash, build.OUT / "rescue.bin")
         self.aon.update(ASKED)
+        self.cut = []                           # transfers the firmware cut off by turning the controller off too early
         self.lost, self.att_errors, self.arrived, self.link_wishes, self.tag = [], [], [], [], 0      # arrived: (when, first byte)
 
     def i2c(self, name, off, w, value):
+        """Beside chips that do not answer: the last byte of a transfer and its stop condition stay on the wire for three looks at the
+        status after the queue is empty, and a controller turned off meanwhile drops them (for ringemu.py)."""
         st = self.busstate(name)
-        if st["tar"] in self.dead and not (w and off == 0x04):          # nothing acknowledges: as ringemu's unknown address
+        def sent():
+            held, st["wire"], st["held"] = st.get("held"), 0, None
+            if held is not None: super(Ring, self).i2c(name, 0x10, True, held)
+        if w and off == 0x6C and not value & 1 and st.get("wire"):
+            self.cut.append((self.now, st["tar"], bytes(st["tx"]).hex()))
+            st["wire"], st["held"] = 0, None
+            self.flush()
+        if self.nack and w and off == 0x10 and not st["tx"] and not st["got"] and (st["tar"], value & 0xFF) == self.nack: st["refused"], self.nack = True, None
+        if (st["tar"] in self.dead or st.get("refused")) and not (w and off == 0x04):          # nothing acknowledges: as ringemu's unknown address
             if w and off == 0x10: st["abort"] = 1; return 0
             if off == 0x80: return st.get("abort", 0)
-            if off == 0x54: st["abort"] = 0; return 0
+            if off == 0x54: st["abort"], st["refused"] = 0, False; return 0
             if off == 0x78: return 0
-        return super().i2c(name, off, w, value)
+        if w and off == 0x10:
+            if st.get("wire"): sent()
+            if value & 0x200:
+                st["wire"] = 3
+                if not value & 0x100: st["held"] = value; return 0
+        v = super().i2c(name, off, w, value)
+        if w and off == 0x10 and value & 0x100 and st["tar"] == 0x07 and st["ptr"] == 9 and st["devs"][0x07][1] & 8:
+            st["rx"][-1] &= ~0x18               # MP2662's status with charging disabled: power there, not charging
+        if not w and off == 0x70 and st.get("wire"):
+            v |= 1
+            st["wire"] -= 1
+            if not st["wire"]: sent()
+        return v
 
     def gpio(self, name, off, w, value):
         """The charger's line at rest is high in the level register too; ringemu shows it low for ever (for ringemu.py)."""
@@ -82,9 +106,9 @@ class Ring(rescue_emu.Emu):
         found = lambda: next((m for m in map(proto.decode, self.notified[n:]) if m and m.get("reply") == name and m["tag"] == tag), None)
         return self.until(found, ms)
 
-    def set_time(self):
+    def set_time(self, offset_min=120):
         utc = UTC0 * 1000 + self.now
-        return self.ask("TIME_SET", utc=utc // 1000, utc_ms=utc % 1000, offset_min=120)
+        return self.ask("TIME_SET", utc=utc // 1000, utc_ms=utc % 1000, offset_min=offset_min)
 
     def read(self, position, length=proto.ALL, ms=60000):
         """One LOG_READ to its end or to the first loss."""

@@ -37,6 +37,7 @@
 #define LOW_MV 3500
 #define ECONOMY_ON 36864
 #define ECONOMY_OFF 28672
+#define WORKOUTS 3                                      /* starts a minute: a phone in a loop would push unsent data out */
 #define STILL_UNITS 10                                  /* a still run is written every 5 minutes: that much is lost with the power */
 
 struct ring ring;
@@ -91,6 +92,7 @@ static struct
 {
     uint8_t mode, batch, errors, count;                 /* count: epochs waiting in frame */
     uint32_t since, served;                             /* mode started; queue last read */
+    uint32_t failed_at;                                 /* with errors: tried again a second later */
     uint32_t fed;                                       /* the epochs have everything up to here */
     int16_t rest[3];                                    /* posture while nothing moves */
     uint32_t rest_at;
@@ -105,7 +107,7 @@ static struct
 static bool recording(void) { return ring.state != CHARGER && ring.state != OFF; }
 static bool at_rest(void)
 {
-    return mo.mode == ACCEL_WATCH || (mo.m.still_run >= SETTLE_S && now_ms() - mo.since >= SETTLE_S * SECOND);
+    return mo.mode == ACCEL_WATCH || (mo.mode == ACCEL_STREAM && mo.m.still_run >= SETTLE_S && now_ms() - mo.since >= SETTLE_S * SECOND);
 }
 
 static uint8_t epoch_length(void)
@@ -165,21 +167,31 @@ static void push(const int16_t *xyz, uint32_t t)
     if (full) { epoch(t); }
 }
 
+/* A chip counts as dead after three failures a second apart: what follows within the second is the same trouble. */
+static bool paused(uint8_t errors, uint32_t failed_at, uint32_t t) { return errors && t - failed_at < SECOND; }
+
 static void accel_failed(void)
 {
+    uint32_t t = now_ms();
+    if (paused(mo.errors, mo.failed_at, t)) { return; }
+    mo.failed_at = t;
     if (++mo.errors < 3) { return; }
     ring.accel_ok = false;
     mo.mode = ACCEL_OFF;
 }
 
+static void rest_look(uint32_t t)                       /* while the chip watches, every 25 s */
+{
+    if (t - mo.rest_at < 25 * SECOND) { return; }
+    if (accel_posture(mo.rest) && accel_ack()) { mo.errors = 0; }           /* ack: an edge that got lost would leave the line high */
+    else { mo.mode = ACCEL_OFF; accel_failed(); }                           /* it may have reset itself: set up again */
+    mo.rest_at = t;
+}
+
 /* Nothing has moved up to t: the posture stands for the samples. */
 static void rest_until(uint32_t t)
 {
-    if (t - mo.rest_at >= 25 * SECOND)
-    {
-        if (accel_posture(mo.rest) && accel_ack()) { mo.errors = 0; } else { accel_failed(); }     /* ack: an edge that got lost would leave the line high */
-        mo.rest_at = t;
-    }
+    rest_look(t);
     while (t - mo.fed >= SECOND)
     {
         uint32_t ms = 40 * (MOTION_HZ - mo.m.pos % MOTION_HZ);
@@ -205,7 +217,12 @@ static void accel_mode(uint8_t mode, uint8_t batch, uint32_t t)
         rest_until(t);
         while (t - mo.fed >= 40) { mo.fed += 40; push(mo.rest, mo.fed); }
     }
-    if (!(mode == ACCEL_STREAM ? accel_stream(batch) : mode == ACCEL_WATCH ? accel_watch() : accel_off())) { accel_failed(); return; }
+    if (!(mode == ACCEL_STREAM ? accel_stream(batch) : mode == ACCEL_WATCH ? accel_watch() : accel_off()))
+    {
+        if (mode == ACCEL_STREAM) { mo.mode = ACCEL_OFF; }                  /* half set up, and what moved it is told once only: streaming is tried again */
+        accel_failed();
+        return;
+    }
     mo.mode = mode;
     mo.batch = batch;
     mo.since = mo.served = mo.fed = mo.rest_at = t;
@@ -218,6 +235,7 @@ static void motion_read(uint32_t t)
     bool lost = false;
     int n = accel_read(xyz, &lost);
 
+    if (!n && t - mo.served >= SECOND / 2) { mo.mode = ACCEL_OFF; n = -1; } /* no sample in all that time: it has reset itself */
     if (n < 0) { accel_failed(); return; }
     mo.errors = 0;
     if (n && streaming & STREAM_MOTION) { if (lost) { stream_lost(STREAM_MOTION, (t - mo.served) / 40 - (uint32_t)n); } stream_motion(t - 40 * (uint32_t)(n - 1), xyz, (uint32_t)n); }
@@ -241,9 +259,11 @@ static bool take_pin(uint8_t pin)                       /* against the interrupt
 
 static void motion_run(uint32_t t)
 {
-    bool live = streaming & STREAM_MOTION, fired = take_pin(PIN_ACCEL);
+    bool live = streaming & STREAM_MOTION, fired;
     uint8_t batch = live ? BATCH_LIVE : BATCH;
 
+    if (ring.accel_ok && paused(mo.errors, mo.failed_at, t)) { wake_by(mo.failed_at + SECOND); return; }
+    fired = take_pin(PIN_ACCEL);
     if (!ring.accel_ok) { return; }
     if (mo.mode == ACCEL_STREAM && (fired || t - mo.served >= 40u * mo.batch + 200)) { motion_read(t); }     /* the late read: a lost edge */
     if (mo.mode == ACCEL_WATCH && fired)
@@ -256,7 +276,7 @@ static void motion_run(uint32_t t)
     else if (ring.state == OFF) { accel_mode(ring.want_check || !passed(t, ring.check_due) ? ACCEL_OFF : ACCEL_WATCH, 0, t); }     /* one movement is enough until the next check: in a pocket it would fire 12 times a second */
     else if (mo.mode != ACCEL_WATCH) { if (at_rest()) { motion_read(t); accel_mode(ACCEL_WATCH, 0, t); } else { accel_mode(ACCEL_STREAM, BATCH, t); } }
     else if (fired) { accel_mode(ACCEL_STREAM, BATCH, t); }
-    if (mo.mode == ACCEL_WATCH && recording()) { rest_until(t); }
+    if (mo.mode == ACCEL_WATCH) { if (recording()) { rest_until(t); } else { rest_look(t); } }
     if (mo.mode == ACCEL_STREAM) { wake_by(mo.served + 40u * mo.batch + 200); }
 }
 
@@ -268,6 +288,7 @@ static struct
     uint8_t errors, low, high, off_below, on_from, proximity, checks;
     uint16_t ntc, period;                               /* period: a sample on our clock, 1/65536 s */
     uint32_t read_at, clock_at, samples;                /* the measured rate counts from here */
+    uint32_t failed_at;                                 /* as the accelerometer's */
     uint32_t due, checked;
     uint32_t credit, credit_at;                         /* the allowance: seconds of light x 1440 */
     uint32_t led_ms;
@@ -299,19 +320,26 @@ static void light_failed(void);
 
 static void lamp(uint8_t led, bool on, uint32_t t)      /* the chip itself */
 {
-    if (li.lit && (!on || !led != !li.on_with)) { light_stop(); li.lit = false; }
-    if (!on || li.lit) { return; }
+    if (li.lit && (!on || !led != !li.on_with))
+    {
+        if (!light_stop()) { light_failed(); return; }  /* still lit: again in a second */
+        li.lit = false;
+    }
+    if (!on || li.lit || !ring.light_ok) { return; }
     li.on_with = led;
     li.read_at = li.clock_at = t;
     li.samples = 0;
-    if (light_start(led)) { li.lit = true; } else { light_failed(); }
+    if (light_start(led)) { li.lit = true; return; }
+    light_stop();                                       /* its last write may have come through */
+    light_failed();
 }
 
 static void window(uint8_t kind, uint32_t length, uint32_t t)
 {
     if (kind == CHECK) { li.checked = t; ring.want_check = false; li.low = li.high = 0; }
-    lamp(kind == BEATS || streaming & STREAM_LIGHT ? li.led : 0, true, t);
-    if (!li.lit) { return; }
+    uint8_t led = kind == BEATS || streaming & STREAM_LIGHT ? li.led : 0;
+    lamp(led, true, t);
+    if (!li.lit || !led != !li.on_with) { li.due = t; ring.want_check |= kind == CHECK; return; }      /* tried again */
     memset(&win, 0, sizeof win);
     win.kind = kind;
     win.start = win.contact = win.minute = t;
@@ -340,10 +368,14 @@ static void window_end(uint8_t why, uint32_t t)
 
 static void light_failed(void)
 {
+    uint32_t t = now_ms();
+    if (paused(li.errors, li.failed_at, t)) { return; }
+    li.failed_at = t;
     if (++li.errors < 3) { return; }
+    light_stop();                                       /* if it hears that much; again before it is looked for */
     ring.light_ok = li.lit = false;
     ring.worn = WORN_UNKNOWN;
-    if (win.kind) { window_end(END_FAILED, now_ms()); }
+    if (win.kind) { window_end(END_FAILED, t); }
 }
 
 static void on_proximity(uint8_t v, uint32_t t)
@@ -436,7 +468,7 @@ static void light_plan(uint32_t t)
     uint32_t allow = ring.config[KEY_ALLOWANCE], every = ring.config[KEY_DAY_MINUTES] * MINUTE, s;
     bool workout = ring.state == WORKOUT;
 
-    if (ring.state == CHARGER || (!allow && !workout))
+    if (ring.state == CHARGER || (!allow && !workout) || ring_empty())
     {
         ring.want_check = false;
         if (!allow) { ring.worn = WORN_UNKNOWN; }       /* nothing will tell: record as if worn */
@@ -487,6 +519,7 @@ static void light_run(uint32_t t)
     li.credit_at += s * 1000;
     if (li.credit > full) { li.credit = full; }
     if (!ring.light_ok) { return; }
+    if (paused(li.errors, li.failed_at, t)) { wake_by(li.failed_at + SECOND); return; }
 
     if (li.lit && t - li.read_at >= poll - 5) { light_read_out(t); }
     if (win.kind == CHECK && (li.low >= 3 || li.high >= 3 || t - win.start >= 2 * SECOND)) { window_end(END_DONE, t); }
@@ -512,7 +545,8 @@ static struct
     uint32_t unplugged;                                 /* when the power went, while CHARGER lasts */
     bool no_power, low_once;
     uint8_t workout;                                    /* its type */
-    uint32_t workout_at;
+    uint8_t starts, tries;                              /* workouts in this minute; how often a dead sensor was looked for */
+    uint32_t workout_at, starts_at;
 } st;
 
 static void enter(uint8_t to, uint8_t why, uint32_t t)
@@ -537,6 +571,12 @@ bool ring_workout(bool on, uint8_t type)
 {
     uint32_t t = now_ms();
     if (ring.state == CHARGER || ring.state == LOW) { return !on; }
+    if (on && (ring.state != WORKOUT || type != st.workout))
+    {
+        if (t - st.starts_at >= MINUTE) { st.starts_at = t; st.starts = 0; }
+        if (st.starts >= WORKOUTS) { return false; }
+        st.starts++;
+    }
     if (ring.state == WORKOUT && (!on || type != st.workout)) { enter(DAY, WHY_WORKOUT_STOP, t); }
     if (on && ring.state != WORKOUT)
     {
@@ -562,6 +602,8 @@ void ring_flush(void)
     run_flush();
     put_status(WHY_RESTART);
 }
+
+void start_ending(void) { ring_flush(); }               /* no phone for 72 h: the reset comes next */
 
 static void charger_look(uint32_t t)
 {
@@ -595,11 +637,18 @@ static void state_run(uint32_t t)
     {
         charger_setup();                                /* its registers fall back to 128 mA when it resets itself */
         if (!ring.accel_ok) { ring.accel_ok = accel_probe(); mo.errors = 0; mo.mode = ACCEL_OFF; if (ring.accel_ok) { motion_start(t); } }
-        if (!ring.light_ok) { ring.light_ok = light_probe(); li.errors = 0; }
+        if (!ring.light_ok) { light_stop(); ring.light_ok = light_probe(); li.errors = 0; }
         charger_look(t);
+        st.tries = ring.accel_ok && ring.light_ok ? 0 : st.tries + 1;
         st.charger_due = t + 60 * MINUTE;
     }
     else if (ring.state == CHARGER) { charger_look(t); }
+    /* trouble: again in a minute, for a dead sensor twice, for a charger that is silent or does not charge until it does */
+    if (((!ring.accel_ok || !ring.light_ok) && st.tries < 2) || ring.charger & CH_SILENT
+        || (ring.charger & CH_POWER && !(ring.charger & (CH_CHARGING | CH_FULL))))
+    {
+        if (st.charger_due - t > MINUTE) { st.charger_due = t + MINUTE; }
+    }
 
     if (passed(t, st.status_due) && (!li.lit || passed(t, st.status_due + MINUTE)))
     {
@@ -662,7 +711,8 @@ static void app(void *arg)
     pins_setup();
     battery_read();
     tape_mount(&ring.tape, &tape_flash);
-    ring.acked = 0;
+    ring.acked = ring.tape.pos;                         /* not known: `unsent` counts from here until the phone says */
+    ring.acked_guess = true;
     tape_boot_t boot = {ring.cause = cause(), BUILD, ring.mv, 0, 0, (uint16_t)(ring.tape.boot + 1)};
     t = now_ms();
     tape_append(&ring.tape, TAPE_BOOT, &boot, sizeof boot, uptime_at(t));

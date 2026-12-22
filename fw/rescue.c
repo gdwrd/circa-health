@@ -53,6 +53,7 @@ static T_SERVER_ID command_id, update_id, info_id;
 static uint8_t phone;                                   /* its connection */
 static uint64_t last_write;                             /* set by the stack's task: may be later than the app task's `now` */
 static void *event_queue, *io_queue, *app_task;
+static uint8_t percent, charging;                       /* command 03's answer: only the app task uses the bus */
 
 static void send_update(uint8_t *answer, uint16_t len) { server_send_data(phone, update_id, ATTR_NOTIFY, answer, len, GATT_PDU_TYPE_NOTIFICATION); }
 
@@ -64,7 +65,7 @@ static T_APP_RESULT on_write(uint8_t conn, T_SERVER_ID id, uint16_t attr, T_WRIT
     if (id == update_id) { update_receive(data, len, send_update); }
     else if (len == 16 && data[0] == 3)
     {
-        uint8_t a[16] = {3, battery_percent(), charger_charging()};
+        uint8_t a[16] = {3, percent, charging};
         a[15] = a[0] + a[1] + a[2];
         server_send_data(conn, id, ATTR_NOTIFY, a, sizeof a, GATT_PDU_TYPE_NOTIFICATION);
     }
@@ -97,7 +98,15 @@ static void on_bt_status(T_IO_MSG *io)
         && msg.msg_data.gap_conn_state_change.new_state == GAP_CONN_STATE_DISCONNECTED) { update_reset(); }
 }
 
-/* The window is over: the log says so, then the selector starts main.  A full or spoilt log is emptied here, keeping "was healthy". */
+static void power_look(void)
+{
+    charger_setup();
+    percent = battery_percent();
+    charging = charger_charging();
+}
+
+/* The window is over: the log says so, then the selector starts main.  A full or spoilt log is emptied here, keeping "was healthy".
+   One that stays full or spoilt cannot start main: the rescue stays, until SILENT_MS brings the next try. */
 static void end_window(void)
 {
     int n = log_used();
@@ -105,8 +114,7 @@ static void end_window(void)
     if (n == LOG_WORDS || !log_sound(n))
     {
         if (log_confirmed()) { word = 0x00FF0000; }
-        flash_erase_locked(FLASH_ERASE_SECTOR, LOG_BASE);
-        n = 0;
+        if (!log_empty() || (n = log_used()) == LOG_WORDS || !log_sound(n)) { rescue_why = RESCUE_STAY; return; }
     }
     flash_auto_write_locked(LOG_BASE + 4 * n, word);
     WDG_SystemReset(RESET_ALL, SW_RESET_APP_START);
@@ -121,6 +129,7 @@ static void app(void *arg)
     os_msg_queue_create(&io_queue, 32, sizeof(T_IO_MSG));
     os_msg_queue_create(&event_queue, 64, sizeof(uint8_t));
     gap_start_bt_stack(event_queue, io_queue, 32);
+    power_look();
     for (;;)
     {
         WDG_Restart();
@@ -129,7 +138,7 @@ static void app(void *arg)
         if (now >= last_write + SILENT_MS) { WDG_SystemReset(RESET_ALL, SW_RESET_APP_START); }          /* the selector comes back here */
         if (!le_get_active_link_num()) { alone = now; advertise(); }
         else if (now >= (alone > last_write ? alone : last_write) + IDLE_MS) { le_disconnect(0); alone = now; }        /* the only link */
-        if (now - charger_at >= 10000) { charger_setup(); charger_at = now; }
+        if (now - charger_at >= 10000) { power_look(); charger_at = now; }
         if (!os_msg_recv(event_queue, &event, 2000)) { continue; }
         if (event != EVENT_IO_TO_APP) { gap_handle_msg(event); }
         else if (os_msg_recv(io_queue, &io, 0) && io.type == IO_MSG_TYPE_BT_STATUS) { on_bt_status(&io); }

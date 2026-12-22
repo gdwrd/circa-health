@@ -52,7 +52,7 @@ def start(fw):
 def tool(name, *a): return subprocess.run([build.compiler().replace("gcc", name), *map(str, a)], capture_output=True, text=True, check=True).stdout
 def symbols():
     return {m[2]: int(m[1], 16) for m in re.finditer(r"^([0-9a-f]{8}) .* (\S+)$", tool("objdump", "-t", build.OUT / "main.elf"), re.M)}
-def quiet(e): return e.resets == 0 and not [t for t in e.trace if t["kind"] in ("fault", "heap", "reset")]
+def quiet(e): return e.resets == 0 and not e.cut and not [t for t in e.trace if t["kind"] in ("fault", "heap", "reset")]
 
 
 # ---- the files
@@ -253,14 +253,19 @@ def test_the_tape_wraps(start):
     e.ble_disconnect()
     e.go(1000)
     e.mtu = 23
-    while e.ask("HELLO")["head"] < 35 * 4096 - 100: e.set_time()          # sector 34 was erased ahead; 35 takes the oldest's place
+    zone = 0
+    def fill():                                                  # another time zone each time: the same clock again would write nothing
+        nonlocal zone
+        zone ^= 60
+        e.set_time(zone)
+    while e.ask("HELLO")["head"] < 35 * 4096 - 100: fill()       # sector 34 was erased ahead; 35 takes the oldest's place
     h = e.ask("HELLO")
     oldest = (h["head"] // 4096 - h["sectors"]) * 4096
     e.link_rate = 10
     n = len(e.notified)
     e.ble_write(proto.request("LOG_READ", 99, position=oldest, length=proto.ALL), SERVICE)
     for i in range(60):
-        e.set_time()
+        fill()
         if any(m and m.get("packet") == "LOG_END" for m in map(proto.decode, e.notified[n:])): break
     end = next(m for m in map(proto.decode, e.notified[n:]) if m and m.get("packet") == "LOG_END")
     now = e.ask("HELLO")
@@ -301,6 +306,8 @@ def test_an_unconfirmed_build_falls_back_after_15_minutes(start):
     assert e.resets == 0
     e.go(2 * MINUTE)
     assert e.resets == 1 and e.advertised == "Circa rescue"
+    assert e.records[-1].fields["reason"] == 16 and e.records[-1].uptime == pytest.approx(900, abs=5)       # what was pending came along
+    assert sum(r.fields["units"] * 30 for r in e.records if r.type == "STILL") >= 13 * 60
     e.go(75_000)
     assert e.resets == 2 and e.advertised == "Circa"              # nobody came: main again
     assert e.ask("HELLO") and e.ask("CONFIRM_HEALTHY")["status"] == "OK"
@@ -529,6 +536,11 @@ def test_low_battery(start):
 def test_economy(start):
     """Nobody acknowledges: over 36 KB unsent the ring records less, and full detail comes back after the acknowledgement."""
     e = start(tape_data=full_tape())
+    assert 13 not in [r for *_, r in e.states()] and e.records[-1].fields["unsent_kb"] == 0     # after a reset it is not known what was sent
+    h = e.ask("HELLO")
+    oldest = (h["head"] // 4096 - h["sectors"]) * 4096
+    assert e.ask("LOG_ACK", position=0)["acked"] == oldest        # now it is: nothing
+    e.ble_disconnect(); e.go(2500)
     assert 13 in [r for *_, r in e.states()]
     e.go(30 * MINUTE)
     new = [r for r in e.records if r.boot == 6]
@@ -564,6 +576,196 @@ def test_a_chip_that_dies_and_comes_back(start):
     e.go(HOUR)                                                    # looked for again once an hour
     assert e.ask("HELLO")["bits"] >> 2 == 3 and quiet(e)
     e.ble_disconnect()
+
+
+# ---- faults that pass (the second reader's findings, NW13b)
+def test_one_refused_transfer_does_not_turn_walking_into_sleep(start):
+    e = start(MINUTE)
+    e.set_time(); e.ble_disconnect(); e.go(1000)
+    e.nack = (ACCEL, 0x2E)                                        # in the middle of the change from watching to streaming
+    e.walk_hz, e.still = 2, False
+    e.go(10 * MINUTE)
+    assert e.nack is None
+    e.still = True
+    e.go(2 * MINUTE)
+    assert sum(v for _, v in metrics(e.records)["biometric_steps"]) == pytest.approx(1200, rel=0.03) and quiet(e)
+
+
+@pytest.mark.parametrize("walking", [False, True])
+def test_an_accelerometer_that_reset_itself_is_set_up_again(start, walking):
+    e = start(MINUTE)
+    e.set_time(); e.ble_disconnect()
+    e.walk_hz, e.still = 2, not walking
+    e.go(MINUTE)
+    e.lis.reset(); e.lis.arm()                                    # powered down, no sample, no interrupt
+    e.go(30_000)
+    e.still = False
+    e.go(5 * MINUTE)
+    steps = [x["regular"] for r in e.records if r.type == "MOTION" and r.uptime > 185 for x in r.fields["epochs"]]
+    assert len(steps) >= 4 and min(steps) >= 115
+    assert e.ask("HELLO")["bits"] & 8 and quiet(e)
+
+
+def test_an_accelerometer_that_reset_itself_off_the_finger_still_tells_when_the_ring_is_put_on(start):
+    e = start(2 * MINUTE)
+    e.on_finger = False
+    e.turn(90, 5000)
+    e.go(14 * MINUTE)
+    assert e.ask("STATUS")["state"] == OFF and e.lis.regs[0x20] == 0x20
+    e.ble_disconnect()
+    e.lis.reset(); e.lis.arm()
+    e.go(MINUTE)
+    e.on_finger, e.still = True, False
+    e.go(12 * MINUTE)
+    assert e.ask("STATUS")["worn"] == 1 and quiet(e)
+
+
+def test_a_short_glitch_of_the_bus_disables_nothing(start):
+    e = start(5000, still=False)
+    e.walk_hz = 2
+    e.ask("WORKOUT", on=1, type=0); e.ble_disconnect()            # both sensors at work
+    e.go(MINUTE)
+    for _ in range(3):
+        e.dead = (ACCEL, OPTIC, MP2662)
+        e.go(1000)
+        e.dead = ()
+        e.go(30_000)
+    assert e.ask("HELLO")["bits"] >> 2 == 3 and e.ask("STATUS")["state"] == WORKOUT
+    e.ble_disconnect()
+    ends = [r.fields["end"] for r in e.records if r.type == "OPTIC" and r.uptime > 10]
+    assert ends and set(ends) == {6} and quiet(e)
+
+
+def test_a_longer_glitch_costs_a_minute_and_the_light_goes_out(start):
+    e = start(5000, still=False)
+    e.walk_hz = 2
+    e.ask("WORKOUT", on=1, type=0); e.ble_disconnect()
+    e.go(MINUTE)
+    e.dead = (ACCEL, OPTIC)
+    e.go(6000)
+    e.dead = ()
+    assert e.ask("HELLO")["bits"] >> 2 == 0 and "vc30" in e.hw    # its light is on: nothing could be said to it
+    off = []
+    real = e.vc30_work
+    e.vc30_work = lambda regs, b: (off.append(e.now) if b == 0 else None, real(regs, b))
+    e.go(MINUTE + 5000)
+    assert e.ask("HELLO")["bits"] >> 2 == 3 and off and quiet(e)
+
+
+def test_a_light_that_does_not_hear_stop_is_told_again(start):
+    e = start(500)
+    assert e.until(lambda: "vc30" in e.hw, 5 * MINUTE)            # a window has begun
+    e.go(30_000)
+    e.nack = (OPTIC, 0x7B)
+    assert e.until(lambda: e.nack is None, 2 * MINUTE)
+    e.go(5000)
+    assert "vc30" not in e.hw and quiet(e)
+
+
+def test_the_last_byte_to_the_charger_is_not_cut_off(start):
+    """The write that turns charging on is followed at once by main's own use of the bus."""
+    e = start(MINUTE)
+    regs = e.bus["I2C0"]["devs"][MP2662]
+    regs[1] = 0x0C
+    e.charging = True; e.raise_pin(CHARGER_PIN); e.go(3000)
+    assert regs[1] == 0xA4 and e.cut == [] and e.ask("STATUS")["charger"] == 3
+
+
+@pytest.mark.parametrize("why", ["silent", "not charging"])
+def test_a_charger_that_was_not_set_up_is_tried_every_minute(start, why):
+    def prepare(e):
+        e.charging = True
+        if why == "silent": e.dead = (MP2662,)
+    e = start(3000, prepare=prepare)
+    regs = e.bus["I2C0"]["devs"].setdefault(MP2662, dict(enumerate(ringemu.MP2662_REGS)))
+    assert why != "silent" or e.ask("STATUS")["charger"] == 8
+    e.ble_disconnect()
+    e.go(10_000)
+    regs[1] |= 8                                                  # charging disabled, as after its own reset
+    e.dead = ()
+    e.go(2 * MINUTE + 5000)
+    assert (regs[1], regs[2]) == (0xA4, 1) and e.ask("STATUS")["charger"] == 3 and quiet(e)
+
+
+def test_nearly_flat(start):
+    e = start(MINUTE)
+    e.battery_mv = 3400
+    e.go(13 * MINUTE)
+    assert e.ask("STATUS")["state"] == LOW
+    e.ble_disconnect(); e.go(5000)
+    assert adv(e)[0] == 2000
+    e.battery_mv = 3250
+    e.go(12 * MINUTE)
+    lit = e.ask("COUNTERS", first=4)["c1"]; e.ble_disconnect(); e.go(5000)
+    assert adv(e)[0] == 5000
+    e.go(2 * HOUR)
+    assert e.ask("COUNTERS", first=4)["c1"] == lit and quiet(e)
+
+
+def test_a_lost_event_does_not_stop_the_advertising(start):
+    """The stack's messages of the first seconds never reach main: it asks the stack itself."""
+    def prepare(e):
+        def lose(uc, *_):
+            if uc.reg_read(ringemu.UC_ARM_REG_R0) == 2 and e.now < 10_000: uc.reg_write(ringemu.UC_ARM_REG_PC, uc.reg_read(ringemu.UC_ARM_REG_LR))
+        at = symbols()["link_event"] & ~1
+        e.uc.hook_add(ringemu.UC_HOOK_CODE, lose, begin=at, end=at)
+    e = start(MINUTE + 5000, prepare=prepare)
+    assert e.advertised == "Circa" and adv(e)[0] == 2000 and quiet(e)
+
+
+def words(e): return [w for w in struct.unpack("<1024I", e.flash[LOG - 0x800000:][:0x1000]) if w != 0xFFFFFFFF]
+
+
+def test_a_dead_stack_is_reset_after_5_minutes_with_the_tape_saved(start):
+    silent = lambda op, p: None                                   # the controller never answers
+    e = start(4 * MINUTE + 50_000, prepare=lambda e: setattr(e, "hci_command", silent))
+    assert e.advertised is None and e.resets == 0
+    e.go(15_000)
+    assert e.resets == 1
+    old = [r for r in e.records if r.boot == 1]
+    assert old[-1].fields["reason"] == 16 and any(r.type == "STILL" for r in old)
+    del e.hci_command
+    e.go(5 * MINUTE + 10_000)
+    assert e.resets == 2 and e.advertised == "Circa" and words(e) == [HEALTHY] + [0xFFFFFF00] * 3
+    h = e.ask("HELLO")
+    assert h["cause"] == 3 and e.ask("CONFIRM_HEALTHY")["status"] == "OK"
+    e.ble_disconnect()
+    assert e.go(10 * MINUTE).resets == 2
+
+
+def test_a_link_that_does_not_end_when_asked_is_a_dead_stack_too(start):
+    e = start(3000)
+    asked = []
+    def ignore(uc, *_):
+        asked.append(e.now)
+        uc.reg_write(ringemu.UC_ARM_REG_R0, 0)
+        uc.reg_write(ringemu.UC_ARM_REG_PC, uc.reg_read(ringemu.UC_ARM_REG_LR))
+    at = symbols()["le_disconnect"] & ~1
+    e.uc.hook_add(ringemu.UC_HOOK_CODE, ignore, begin=at, end=at)
+    e.ask("HELLO")
+    e.go(4 * MINUTE)
+    assert e.connected and e.resets == 0 and 20 <= len(asked) <= 25
+    e.go(MINUTE + 30_000)
+    assert e.resets == 1 and not e.connected and e.advertised == "Circa"
+
+
+def test_a_phone_in_a_loop_does_not_fill_the_tape(start):
+    e = start()
+    count = lambda *kinds: sum(r.type in kinds for r in e.records)
+    for _ in range(20): t = e.set_time()
+    assert abs(t["uptime"] * 1000 + t["uptime_ms"] - e.now) < 300 and count("TIME") == 1        # answered as ever
+    e.set_time(60); assert count("TIME") == 2                     # another zone, another clock: written
+    e.ask("TIME_SET", utc=UTC0 + e.now // 1000 + 100, utc_ms=0, offset_min=60); assert count("TIME") == 3
+    e.set_time(60); assert count("TIME") == 4
+    e.go(200); e.set_time(60); assert count("TIME") == 4
+    for _ in range(8):
+        e.go(8000); e.ask("STATUS")
+    e.set_time(60); assert count("TIME") == 5
+    got = [e.ask("WORKOUT", on=i % 2 ^ 1, type=0)["status"] for i in range(20)]
+    assert got[:6] == ["OK"] * 6 and set(got[6::2]) == {"NOT_NOW"} and count("EVENT") <= 7
+    for _ in range(8):
+        e.go(8000); e.ask("STATUS")
+    assert e.ask("WORKOUT", on=1, type=0)["status"] == "OK" and quiet(e)
 
 
 # ---- a day

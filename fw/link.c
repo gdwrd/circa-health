@@ -18,6 +18,7 @@
 #define SECOND 1000u
 #define CONFIG_AT 0x100                                 /* logical address; under 0xE4 is the factory's, 0x200 and 0x400 are stock's */
 #define UTC_MIN 1767225600u
+#define DEAF_MS (300 * SECOND)                          /* neither a link nor advertising for so long: the stack is dead */
 #define PACKET 244
 #define UUID(n) 0x46, 0x48, 0x6E, 0x5D, 0x23, 0xD3, 0x5E, 0x8B, 0x2C, 0x4C, 0x98, 0x2F, n, 0x00, 0x0F, 0xE1
 #define U16(v) LO_WORD(v), HI_WORD(v)
@@ -59,7 +60,7 @@ static struct
     uint8_t id;
     uint16_t mtu, sent, hello_at;                       /* hello_at: `sent` with the HELLO reply, 0 = none on the way */
     uint16_t interval;                                  /* ms, times latency: what a connection event costs */
-    uint32_t since, active, counted;
+    uint32_t active, counted, asked;                    /* asked: when we last asked for the link's end */
     uint16_t done_seen;
     uint8_t reply[20], reply_length;
     uint8_t leaving;                                    /* REBOOT or GO_TO_RESCUE, answered */
@@ -71,7 +72,7 @@ uint8_t streaming;
 static uint8_t stream_over;                             /* a STREAM_END not yet out: its reason */
 static uint32_t stream_until;
 static uint16_t stream_count[2];
-static struct { bool on, ready; uint16_t interval; uint32_t fast_until, last_link, counted, spent; } adv;
+static struct { bool on; uint16_t interval; uint32_t fast_until, last_link, counted, spent, alive; } adv;     /* alive: last seen advertising, or with a link in use */
 
 bool link_up(void) { return li.up; }
 void link_fast_adv(void) { adv.fast_until = now_ms() + 60 * SECOND; }
@@ -203,6 +204,8 @@ static bool mark_rescue(void)
 }
 
 static bool clock_set;
+static uint32_t clock_at, clock_is;                     /* the last TIME frame: its uptime, and UTC less uptime */
+static int16_t clock_offset;
 
 static uint8_t hello(uint8_t *a)
 {
@@ -238,8 +241,15 @@ static uint8_t run(uint8_t op, const uint8_t *c, uint32_t n, uint8_t *a, uint8_t
     {
         tape_time_t f = {get32(c), (uint16_t)get16(c + 4), (int16_t)get16(c + 6), (uint32_t)(command.at / 1000), (uint16_t)(command.at % 1000)};
         if (f.utc < UTC_MIN || f.utc_ms > 999 || f.offset_min < -720 || f.offset_min > 840) { return BAD_ARGUMENT; }
-        tape_append(&ring.tape, TAPE_TIME, &f, sizeof f, f.uptime);
-        clock_set = true;
+        /* the same clock again within a minute writes nothing: a phone in a loop would push unsent data out */
+        if (!clock_set || f.uptime - clock_at >= 60 || f.offset_min != clock_offset || f.utc - f.uptime - clock_is + 1 > 2)
+        {
+            tape_append(&ring.tape, TAPE_TIME, &f, sizeof f, f.uptime);
+            clock_set = true;
+            clock_at = f.uptime;
+            clock_is = f.utc - f.uptime;
+            clock_offset = f.offset_min;
+        }
         memcpy(a, &f.uptime, 6);
         *length = 6;
         return OK;
@@ -291,6 +301,7 @@ static uint8_t run(uint8_t op, const uint8_t *c, uint32_t n, uint8_t *a, uint8_t
     case LOG_ACK:
         v = get32(c);
         if (v > ring.tape.pos) { return BAD_POSITION; }
+        if (ring.acked_guess) { ring.acked_guess = false; ring.acked = 0; }
         if (ring.acked < ring.tape.oldest) { ring.acked = ring.tape.oldest; }
         if (v > ring.acked) { ring.acked = v; }
         put32(a, ring.acked);
@@ -387,20 +398,19 @@ static void count_time(uint32_t t)
 
 static void advertise(uint32_t t)
 {
-    uint32_t want = !passed(t, adv.fast_until) ? 1000 : t - adv.last_link >= 7200 * SECOND ? 5000 : ring.config[KEY_ADV_MS];
+    uint32_t want = !passed(t, adv.fast_until) ? 1000 : t - adv.last_link >= 7200 * SECOND || ring_empty() ? 5000 : ring.config[KEY_ADV_MS];
     uint16_t units = (uint16_t)(want * 8 / 5);
+    T_GAP_DEV_STATE s;
     if (passed(t, adv.fast_until)) { adv.fast_until = t; }                  /* never so old that it looks like the future */
-    if (!adv.ready || li.up) { return; }
-    if (adv.on)
-    {
-        if (want != adv.interval && le_adv_stop() == GAP_CAUSE_SUCCESS) { adv.ready = false; }      /* the stack says when it has stopped; then below */
-        return;
-    }
+    adv.on = false;
+    if (li.up || le_get_gap_param(GAP_PARAM_DEV_STATE, &s) != GAP_CAUSE_SUCCESS) { return; }        /* asked each time: an event could get lost */
+    adv.on = s.gap_adv_state == GAP_ADV_STATE_ADVERTISING;
+    if (adv.on && want != adv.interval) { le_adv_stop(); }                  /* the stack says when it has stopped; then below */
+    if (s.gap_init_state != GAP_INIT_STATE_STACK_READY || s.gap_adv_state != GAP_ADV_STATE_IDLE || le_get_active_link_num()) { return; }
     adv.interval = (uint16_t)want;
     le_adv_set_param(GAP_PARAM_ADV_INTERVAL_MIN, sizeof units, &units);
     le_adv_set_param(GAP_PARAM_ADV_INTERVAL_MAX, sizeof units, &units);
-    adv.on = le_adv_start() == GAP_CAUSE_SUCCESS;
-    adv.ready = !adv.on;                                /* until the stack reports the next change; refused: again in 2 s */
+    le_adv_start();                                     /* refused: again in 2 s */
 }
 
 static void on_bt_status(T_IO_MSG *io)
@@ -408,15 +418,7 @@ static void on_bt_status(T_IO_MSG *io)
     T_LE_GAP_MSG msg;
     uint32_t t = now_ms();
     memcpy(&msg, &io->u.param, sizeof io->u.param);
-    if (io->subtype == GAP_MSG_LE_DEV_STATE_CHANGE)
-    {
-        T_GAP_DEV_STATE s = msg.msg_data.gap_dev_state_change.new_state;
-        bool idle = s.gap_adv_state == GAP_ADV_STATE_IDLE && s.gap_adv_sub_state != GAP_ADV_TO_IDLE_CAUSE_CONN;     /* then: once it is over */
-        adv.ready = s.gap_init_state == GAP_INIT_STATE_STACK_READY && s.gap_conn_state == GAP_CONN_DEV_STATE_IDLE
-                    && (idle || s.gap_adv_state == GAP_ADV_STATE_ADVERTISING);
-        adv.on = s.gap_adv_state == GAP_ADV_STATE_ADVERTISING;
-    }
-    else if (io->subtype == GAP_MSG_LE_CONN_STATE_CHANGE)
+    if (io->subtype == GAP_MSG_LE_CONN_STATE_CHANGE)
     {
         uint8_t s = msg.msg_data.gap_conn_state_change.new_state;
         if (s == GAP_CONN_STATE_CONNECTED)
@@ -426,7 +428,7 @@ static void on_bt_status(T_IO_MSG *io)
             li.up = true;
             li.id = msg.msg_data.gap_conn_state_change.conn_id;
             li.mtu = 23;
-            li.since = li.active = li.counted = t;
+            li.active = li.counted = t;
             done = failed_at = 0;
             le_get_gap_param(GAP_PARAM_LE_REMAIN_CREDITS, &n);
             credits = n;
@@ -444,8 +446,6 @@ static void on_bt_status(T_IO_MSG *io)
             command.length = 0;
             streaming = stream_over = 0;
             adv.last_link = t;
-            adv.on = false;
-            adv.ready = true;                           /* the stack reports no change of its own for this */
         }
     }
     else if (io->subtype == GAP_MSG_LE_CONN_PARAM_UPDATE) { conn_param(); }
@@ -468,6 +468,8 @@ void link_run(uint32_t t)
     count_time(t);
     if (li.leaving && !li.reply_length) { leave(t); return; }
     advertise(t);
+    if (adv.on) { adv.alive = t; }
+    if (t - adv.alive >= DEAF_MS) { li.leaving = REBOOT; li.leave_at = t; li.reply_length = 0; wake_by(t); return; }
     if (!li.up) { return; }
     if (done != li.done_seen)
     {
@@ -493,7 +495,8 @@ void link_run(uint32_t t)
         if (notify(p, sizeof p, 1)) { stream_over = 0; }
     }
     uint32_t idle = li.commanded ? 10 * SECOND : 20 * SECOND;
-    if (t - li.active >= idle) { le_disconnect(li.id); li.active = t; } else { wake_by(li.active + idle); }
+    if (t - li.active < idle) { adv.alive = t; wake_by(li.active + idle); }
+    else if (t - li.asked >= 10 * SECOND) { le_disconnect(li.id); li.asked = t; }
 }
 
 void link_setup(void)
@@ -511,6 +514,6 @@ void link_start(void *event_queue, void *io_queue)
 {
     config_load();
     link_fast_adv();
-    adv.last_link = now_ms();
+    adv.last_link = adv.alive = now_ms();
     gap_start_bt_stack(event_queue, io_queue, 32);
 }

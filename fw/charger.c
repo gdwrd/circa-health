@@ -34,13 +34,20 @@ static bool wait(uint32_t reg, uint32_t bit)
     return false;
 }
 
+/* The queue is empty before the last byte is on the wire: a transfer is over when the bus is idle too. */
+static void bus_idle(void) { for (int i = TRIES; i-- && (REG(I2C + 0x70) & 5) != 4;) {} }
+
 static int charger_read(uint8_t reg)
 {
+    int v;
     (void)REG(I2C + 0x54);                              /* clear the last transfer's error */
     for (int i = 32; REG(I2C + 0x78) & 0x1F; (void)REG(I2C + 0x10)) { if (!i--) { return -1; } }        /* a stuck controller */
     REG(I2C + 0x10) = reg;
     REG(I2C + 0x10) = 0x300;                            /* read one byte, stop */
-    return wait(I2C + 0x70, 8) ? (int)(REG(I2C + 0x10) & 0xFF) : -1;
+    if (!wait(I2C + 0x70, 8)) { return -1; }
+    v = (int)(REG(I2C + 0x10) & 0xFF);
+    bus_idle();
+    return v;
 }
 
 static void charger_write(uint8_t reg, uint8_t value)
@@ -48,7 +55,7 @@ static void charger_write(uint8_t reg, uint8_t value)
     (void)REG(I2C + 0x54);
     REG(I2C + 0x10) = reg;
     REG(I2C + 0x10) = value | 0x200;
-    wait(I2C + 0x70, 4);
+    bus_idle();                                         /* else the next user of the bus could cut the byte off */
 }
 
 void charger_setup(void)

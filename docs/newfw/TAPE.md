@@ -36,7 +36,7 @@ only grows. Sector number `n` lies in physical sector `n mod 14`.
 |---|---|---|
 | `01` BOOT, 12 | 0 reset cause · 1..2 firmware build · 3..4 battery mV · 5 flags (bit 0: UTC carried over the reset) · 6..9 last known UTC s, or 0 · 10..11 **boot number** | uptime in the new boot |
 | `02` TIME, 14 | 0..3 UTC s · 4..5 UTC ms · 6..7 minutes from UTC, i16 · 8..11 uptime s · 12..13 uptime ms | same uptime |
-| `03` STATUS, 8 | 0 state · 1 reason · 2..3 battery mV · 4 percent · 5 charger bits · 6 unsent KB · 7 dropped windows | now |
+| `03` STATUS, 8 | 0 state · 1 reason · 2..3 battery mV · 4 percent · 5 charger bits · 6 unsent KB (`PROTOCOL.md`, LOG_ACK) · 7 dropped windows | now |
 | `10` MOTION, 16 × 1..6 | one block an epoch, below; consecutive epochs, oldest first | end of the last epoch |
 | `11` STILL, 4 | 0 units of 30 s · 1, 2, 3 mean x, y, z, i8, 16 mg | end of the run |
 | `12` EVENT, 2, 3 or 5 | 0 code · then the value in the fewest of 1, 2 or 4 bytes | when it happened |
@@ -117,5 +117,8 @@ A frame holds at most 60 s. The next frame of a window starts at the last beat o
 
 ## Size
 
-By NF4 4.4's assumptions the frames of a day come to 40 to 42 KB before losses, in line with its figures. Page ends then cost **about
-11 to 12 %, not 4 %**, because BEATS frames of about 75 bytes leave large gaps: 46 to 47 KB a day, 1.1 to 1.2 days in 56 KB (estimate).
+**Measured** in the emulator over a scripted day with main's default of 450 minutes of light: 55 to 62 KB a day, page ends included, so the tape holds about a day
+(`MAIN.md` section 7). BEATS are over half of it. The phone syncs hourly; without a sync main goes into economy mode after about 15 hours.
+
+The older estimate, for 120 windows of 300 s at night: by NF4 4.4's assumptions the frames of a day come to 40 to 42 KB before losses, in line with its figures. Page ends then cost **about
+11 to 12 %, not 4 %**, because BEATS frames of about 75 bytes leave large gaps: 46 to 47 KB a day.

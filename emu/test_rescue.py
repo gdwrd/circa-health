@@ -196,7 +196,10 @@ def test_rescue_sets_the_charger_up_first(fw):
     e.go(12_000)
     assert regs[1] == 0xA4
     e.charging = True
-    assert ask(e, v1(3), "6e40fff0") == v1(3, 41, 1)
+    e.go(10_000)                                                          # looked at every 10 s
+    buses = lambda: sum(t["kind"] in ("bus", "adc") for t in e.trace)
+    n = buses()
+    assert ask(e, v1(3), "6e40fff0", ms=1000) == v1(3, 41, 1) and buses() == n      # the answer's own task leaves the bus alone
 
 
 def test_rescue_lives_with_a_dead_charger_bus(fw, monkeypatch):
@@ -696,6 +699,56 @@ def test_flash_that_does_not_take_a_write_stops_the_update(fw, monkeypatch):
     e = start(fw, before)
     monkeypatch.setattr(e, "rom_flash_write_locked", lambda: 1, raising=False)
     assert e.update(fw.main_stub) == FLASH_FAILED and at(e.flash, MAIN, 0x1A000) == at(before, MAIN, 0x1A000)
+
+
+def test_an_erase_of_the_log_that_fails_stops_the_install(fw, monkeypatch):
+    """The mark "stay in the rescue" would still be there: the new main would never start."""
+    before = ring(fw, stub(fw), [HEALTHY, ASKED])
+    e = start(fw, before)
+    real = rescue_emu.Emu.rom_flash_erase_locked
+    monkeypatch.setattr(rescue_emu.Emu, "rom_flash_erase_locked", lambda self: 0 if self.arg(1) & 0xFFFFF000 == LOG else real(self))
+    assert e.update(stub(fw, version=b"RT09_NF_again")) == FLASH_FAILED
+    assert at(e.flash, MAIN, FTL - MAIN) == at(before, MAIN, FTL - MAIN) and e.resets == 0
+    monkeypatch.undo()
+    assert takes_an_update(fw, e)
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+@pytest.mark.parametrize("word, bit", [(0, 0), (0, 17), (0, 30), (5, 3), (5, 12), (5, 17), (5, 30), (900, 20)])
+def test_a_bit_of_the_log_that_stays_0_does_not_keep_main_from_running(fw, monkeypatch, word, bit, confirmed):
+    real, erased = rescue_emu.Emu.rom_flash_erase_locked, []
+    def erase(self):
+        if self.arg(1) & 0xFFFFF000 != LOG: return real(self)
+        r, a = real(self), LOG + 4 * word
+        self.w32(a, 0xFFFFFFFF & ~(1 << bit))
+        erased.append(self.now)
+        return r
+    monkeypatch.setattr(rescue_emu.Emu, "rom_flash_erase_locked", erase)
+    log = [HEALTHY] * confirmed + [STARTED]
+    log += [FREE] * (word + 1 - len(log))
+    log[word] &= ~(1 << bit)
+    e = start(fw, ring(fw, stub(fw), log)).go(130_000)                     # the window, at most once more
+    if (word, bit) != (0, 17): assert e.advertised == MAIN_NAME and len(erased) <= 1
+    if e.advertised == MAIN_NAME: ask(e, b"\x04")
+    assert lives(e) and e.update(stub(fw, version=b"RT09_NF_again")) is None        # an install erases it as well
+    n = len(erased)
+    e.go(130_000)
+    assert e.advertised == MAIN_NAME and len(erased) - n <= 1
+    e.go(200_000)
+    assert e.advertised == MAIN_NAME and len(erased) - n <= 1
+
+
+def test_a_log_that_cannot_be_used_leaves_the_rescue_open_without_an_erase_a_minute(fw, monkeypatch):
+    """A bit that stays 0 in the last word: "full" for ever."""
+    real, erased = rescue_emu.Emu.rom_flash_erase_locked, []
+    def erase(self):
+        r = real(self)
+        if self.arg(1) & 0xFFFFF000 == LOG: self.w32(LOG + 4092, 0xFFFFFFFE); erased.append(self.now)
+        return r
+    monkeypatch.setattr(rescue_emu.Emu, "rom_flash_erase_locked", erase)
+    e = start(fw, ring(fw, stub(fw), [FREE] * 1023 + [0xFFFFFFFE])).go(600_000)
+    assert lives(e) and len(erased) == 1 and e.resets == 0
+    assert e.update(fw.rescue) is None and lives(e.go(3000))               # and still takes files
 
 
 # ---- gate 9

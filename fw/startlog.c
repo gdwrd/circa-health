@@ -27,10 +27,13 @@ void start_go_to_rescue(void)
 
 void start_phone_answered(void) { answered = os_sys_time_get(); }
 
+__attribute__((weak)) void start_ending(void) {}
+
 void start_feed(void)
 {
     if (!confirmed) { confirmed = 1 + log_confirmed(); }
     if (os_sys_time_get() < answered + (confirmed == 2 ? 72 * 60 : 15) * MINUTES) { WDG_Restart(); return; }      /* no difference: `answered` may be the later one */
     mark(MARK_END, 0x0F);
+    start_ending();
     WDG_SystemReset(RESET_ALL, SW_RESET_APP_START);
 }

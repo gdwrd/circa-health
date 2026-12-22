@@ -34,6 +34,17 @@ static bool erase(uint32_t sector)
     return flash_erase_locked(FLASH_ERASE_SECTOR, sector);
 }
 
+/* Empties the start log.  A bit that stays 0 would make it "spoilt" (or "stay in the rescue") after every erase, and main would never run:
+   the words up to it are used up as "window over", which count for nothing, and one more behind them is the last. */
+bool log_empty(void)
+{
+    if (!erase(LOG_BASE) || log_confirmed()) { return false; }          /* a healthy word still there: nothing was erased */
+    int n = log_used();
+    for (int i = 0; i < n; i++) { if ((uint8_t)(log_word(i) >> 8 * MARK_RESCUE) == 0xFF) { flash_auto_write_locked(LOG_BASE + 4 * i, LOG_SERVED); } }
+    if (n && n < LOG_WORDS) { flash_auto_write_locked(LOG_BASE + 4 * n, LOG_SERVED); }
+    return true;
+}
+
 /* What the phone's file says it is: the wrapper's board and version, then main's or the app slot's header.  p: the file's first
    part.  Only this decides that the ROM may ever see the image, so nothing but id 0x2793 for this board gets by. */
 static bool acceptable(const uint8_t *p)
@@ -100,12 +111,13 @@ static uint8_t verify(void)
     return hash_is(&ctx, STAGE_BASE + 0x174) ? OK : BAD_HASH;
 }
 
-/* Ends in a reset.  The log goes first: a new build starts unconfirmed, and if the power fails here the old one does. */
-static void install(void)
+/* Ends in a reset.  The log goes first: a new build starts unconfirmed, and if the power fails here the old one does.  Returns only
+   when the log cannot be emptied, with nothing else touched: an old mark in it could keep the new main from ever starting. */
+static uint8_t install(void)
 {
     uint32_t length = size - WRAP;
 
-    erase(LOG_BASE);
+    if (!log_empty()) { return FLASH_FAILED; }
     if (raw32(STAGE_BASE) == MAIN_MAGIC)
     {
         for (uint32_t s = (length - 1) & ~(SECTOR - 1);; s -= SECTOR)   /* the header's sector last: until then the hash is wrong */
@@ -121,6 +133,7 @@ static void install(void)
     }
     else { flash_auto_write_locked(STAGE_BASE, raw32(STAGE_BASE) & ~((uint32_t)NOT_READY << 16)); }       /* one store: the ROM copies it at the next start */
     WDG_SystemReset(RESET_ALL, DFU_ACTIVE_RESET);
+    return OK;
 }
 
 static uint8_t handle(uint8_t type, uint8_t *p, uint16_t n)
@@ -176,7 +189,7 @@ void update_receive(const uint8_t *data, uint16_t len, void (*send)(uint8_t *ans
     have = 0;
     type = packet[1];
     if (modbus(0xFFFF, packet + HEAD, need) != get16(packet + 4)) { status = BAD_CRC; }
-    else if (type == INSTALL && state == END) { install(); return; }    /* no answer: the ring restarts */
+    else if (type == INSTALL && state == END) { status = install(); }   /* no answer when it works: the ring restarts */
     else { status = handle(type, packet + HEAD, need); }
     state = status ? 0 : type;
     crc = modbus(0xFFFF, &status, 1);

@@ -84,6 +84,7 @@ static bool bus_read(uint8_t chip, uint8_t reg, void *to, uint32_t n)
         if (have) { idle = TRIES; }
         while (have-- && got < n) { p[got++] = (uint8_t)REG(I2C + 0x10); }
     }
+    bus_idle();                                         /* the stop condition comes after the last byte */
     return true;
 }
 
@@ -189,8 +190,10 @@ int accel_read(int16_t (*xyz)[3], bool *lost)
 
 bool accel_posture(int16_t xyz[3])
 {
-    if (!bus_read(ACCEL, 0x28, xyz, 6)) { return false; }
-    for (int i = 0; i < 3; i++) { xyz[i] = (int16_t)(xyz[i] >> range); }
+    uint8_t mode;
+    int16_t v[3];
+    if (!bus_read(ACCEL, 0x20, &mode, 1) || mode != 0x20 || !bus_read(ACCEL, 0x28, v, 6)) { return false; }
+    for (int i = 0; i < 3; i++) { xyz[i] = (int16_t)(v[i] >> range); }
     return true;
 }
 
@@ -216,11 +219,7 @@ bool light_start(uint8_t led)
 
 bool light_led(uint8_t led) { return bus_set(OPTIC, 0x42, led); }
 
-void light_stop(void)
-{
-    bus_set(OPTIC, 0x7B, 0xA5);
-    bus_set(OPTIC, 0x7B, 0x00);
-}
+bool light_stop(void) { return bus_set(OPTIC, 0x7B, 0xA5) && bus_set(OPTIC, 0x7B, 0x00); }
 
 int light_read(uint16_t *green, struct light *out)
 {
