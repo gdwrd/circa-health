@@ -114,6 +114,7 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
         }
         var phq by remember { mutableStateOf(false) } // the questionnaire, opened by the `phq` notification
         if (phq) PhqSheet { phq = false }
+        var reportsWeek by remember { mutableStateOf(false) } // Reports opens on the last week
         // Today consumes a journal link once its sheet opens (it may still be waiting for the backend check).
         LaunchedEffect(link) {
             when (link?.first) {
@@ -124,7 +125,7 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
                 "journal" -> { go(TabItem.Today); if (link.second == null) onLinkHandled() }
                 "workout" -> go(TabItem.Activity) // Activity consumes it once it shows that day
                 "today" -> { go(TabItem.Today); onLinkHandled() }
-                "reports" -> { go(TabItem.Today); nav.navigate("reports") { launchSingleTop = true }; onLinkHandled() }
+                "reports" -> { go(TabItem.Today); reportsWeek = false; nav.navigate("reports") { launchSingleTop = true }; onLinkHandled() }
                 "phq" -> { phq = true; onLinkHandled() }
                 null -> {}
                 else -> onLinkHandled()
@@ -134,6 +135,8 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
         // One day for Sleep, Activity and Body; a cold start begins at today. Reports and Trends keep their own.
         var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
         var settingsPage by remember { mutableStateOf<String?>(null) } // the page Settings opens on: Today's setup rows set it, the gear clears it
+
+        var trend by remember { mutableStateOf<String?>(null) } // the metric Trends opens on; Trends clears it
 
         Scaffold(
             containerColor = AppTheme.colors.background,
@@ -148,6 +151,8 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             CompositionLocalProvider(
                 LocalBottomBar provides inner.calculateBottomPadding(),
                 LocalOpenSettings provides { settingsPage = null; nav.navigate("settings") { launchSingleTop = true } },
+                LocalOpenTrend provides { trend = it; go(TabItem.Trends) },
+                LocalOpenReports provides { reportsWeek = it; nav.navigate("reports") { launchSingleTop = true } },
                 LocalOpenBreathe provides (if (backend == true) ({ nav.navigate("breathe") { launchSingleTop = true } }) else null),
             ) {
             SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) {
@@ -155,15 +160,15 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
                 composable(TabItem.Today.route) {
                     CompositionLocalProvider(LocalNavScope provides this) {
                         TodayScreen(backend, { nav.navigate("breathe") }, journalDate, onLinkHandled, { settingsPage = it; nav.navigate("settings") { launchSingleTop = true } }) {
-                            nav.navigate("reports") { launchSingleTop = true }
+                            reportsWeek = false; nav.navigate("reports") { launchSingleTop = true }
                         }
                     }
                 }
-                composable("reports") { CompositionLocalProvider(LocalNavScope provides this) { ReportScreen(backend) { nav.popBackStack() } } }
+                composable("reports") { CompositionLocalProvider(LocalNavScope provides this) { ReportScreen(backend, reportsWeek) { nav.popBackStack() } } }
                 composable(TabItem.Sleep.route) { SleepScreen(backend, date, { date = it }) }
                 composable(TabItem.Activity.route) { ActivityScreen(backend, date, { date = it }, link?.takeIf { it.first == "workout" }?.second, onLinkHandled) }
                 composable(TabItem.Body.route) { BodyScreen(backend, date, { date = it }) }
-                composable(TabItem.Trends.route) { TrendsScreen(backend, link?.first == "month", link?.first == "insights", onLinkHandled) }
+                composable(TabItem.Trends.route) { TrendsScreen(backend, link?.first == "month", link?.first == "insights", trend, { trend = null }, onLinkHandled) }
                 composable("breathe") { BreatheScreen { nav.popBackStack() } }
                 composable("settings") {
                     val prev = nav.previousBackStackEntry?.destination?.route

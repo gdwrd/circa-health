@@ -120,6 +120,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
     var bp by remember { mutableStateOf<List<Triple<LocalDate, Int, Int>>>(emptyList()) }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    val scores = dayScores("readiness", refreshing)
     suspend fun loadDay() {
         Api.hr(ctx, date).obj()?.let { hrDay ->
             breaths = (hrDay["breaths"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
@@ -167,7 +168,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
     }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
         if (!loaded) return@LargeTitleScaffold
-        item { DayPicker(date, onDate) }
+        item { DayPicker(date, scores, "readiness", onChange = onDate) }
         item {
             Section("Heart rate") {
                 val pts = hr.orEmpty()

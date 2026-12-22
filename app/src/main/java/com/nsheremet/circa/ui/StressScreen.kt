@@ -93,6 +93,7 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
     var starts by remember { mutableStateOf<List<Double>>(emptyList()) }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    val scores = dayScores("readiness", refreshing)
     suspend fun load() {
         Api.today(ctx, date).obj()?.let { data = it }
         val midnight = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
@@ -116,7 +117,7 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
         scope.launch { refreshing = true; try { load(); Api.today(ctx).obj()?.let { today = it } } finally { refreshing = false } }
     }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
-        item { DayPicker(date, onDate) }
+        item { DayPicker(date, scores, "readiness", onChange = onDate) }
         today?.let { t -> item { Resilience(t) { detail = true } } }
         val d = data ?: return@LargeTitleScaffold
         val st = d["stress"].obj()

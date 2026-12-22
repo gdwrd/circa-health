@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,12 +20,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Settings as SettingsIcon
 import androidx.compose.material3.Button
@@ -43,6 +49,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,8 +71,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -91,6 +104,8 @@ import com.nsheremet.circa.Prefs.themeMode
 import com.nsheremet.circa.R
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.flow.first
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -317,6 +332,12 @@ val LocalOpenSettings = compositionLocalOf<(() -> Unit)?> { null }
 /** Opens Breathe (App provides it, only with the backend); Stress and the "I feel…" reply card use it. */
 val LocalOpenBreathe = compositionLocalOf<(() -> Unit)?> { null }
 
+/** Opens Trends, Charts, with the metric of that `/trends` key chosen (App provides it). */
+val LocalOpenTrend = compositionLocalOf<(String) -> Unit> { {} }
+
+/** Opens Reports, on the last finished week when true (App provides it). */
+val LocalOpenReports = compositionLocalOf<(Boolean) -> Unit> { {} }
+
 object AppTheme {
     val colors: AppColors @Composable get() = LocalColors.current
 }
@@ -442,19 +463,66 @@ fun dayLabel(date: LocalDate): String = LocalDate.now().let { today ->
     }
 }
 
-/** ‹ label ›: "Today", "Yesterday" or "Tue 5 Nov"; › is dead at today, ‹ at the 90-day floor. */
+/** The day scores of [metric] (a `/trends` key) as far back as [DayPicker] goes; empty until they arrive, read again after each pull to refresh. */
 @Composable
-fun DayPicker(date: LocalDate, onChange: (LocalDate) -> Unit) {
-    val c = AppTheme.colors
+internal fun dayScores(metric: String, refreshing: Boolean = false): Map<LocalDate, Int> {
+    val ctx = LocalContext.current
+    var scores by remember { mutableStateOf(emptyMap<LocalDate, Int>()) }
+    LaunchedEffect(refreshing) {
+        if (!refreshing) trend(Api.trends(ctx, metric, DAYS_BACK + 1))?.let { t -> scores = t.value.associate { (x, v) -> t.first.plusDays(x.toLong()) to v.roundToInt() } }
+    }
+    return scores
+}
+
+private const val DAYS_BACK = 90
+
+/** The day strip: seven days up to [today] as open rings of their [scores], older ones by scrolling back; [score] names the score for TalkBack. */
+@Composable
+internal fun DayPicker(date: LocalDate, scores: Map<LocalDate, Int>, score: String, today: LocalDate = LocalDate.now(), onChange: (LocalDate) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val today = LocalDate.now()
-    @Composable
-    fun Chevron(icon: ImageVector, name: String, to: LocalDate, enabled: Boolean) =
-        IconButton({ haptic.tick(); onChange(to) }, enabled = enabled) { Icon(icon, name, tint = if (enabled) c.tint else LocalContentColor.current) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Chevron(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous day", date.minusDays(1), date.isAfter(today.minusDays(90)))
-        Text(dayLabel(date), style = AppType.headline, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-        Chevron(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next day", date.plusDays(1), date.isBefore(today))
+    val reduce = LocalReduceMotion.current
+    val back = ChronoUnit.DAYS.between(date, today).toInt().coerceIn(0, DAYS_BACK)
+    val middle = (back - 3).coerceAtLeast(0) // the first day on the right when the chosen one stands in the middle
+    val list = rememberLazyListState(if (back > 6) middle else 0)
+    LaunchedEffect(date) {
+        snapshotFlow { list.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }.let { l ->
+            // An eighth of slack: seven rounded slots may be a few pixels wider than the row.
+            if (l.visibleItemsInfo.any { it.index == back && it.offset >= -it.size / 8 && it.offset + it.size * 7 / 8 <= l.viewportEndOffset }) return@LaunchedEffect
+        }
+        if (reduce) list.scrollToItem(middle) else list.animateScrollToItem(middle)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val slot = maxOf(maxWidth / 7, 48.dp)
+        LazyRow(Modifier.fillMaxWidth().selectableGroup(), list, reverseLayout = true) {
+            items(DAYS_BACK + 1) { i ->
+                val day = today.minusDays(i.toLong())
+                val selected = day == date
+                val value = scores[day]
+                val spoken = day.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) + if (value == null) ", no $score score" else ", $score score about $value"
+                Column(
+                    Modifier.width(slot).clip(CircleShape)
+                        .selectable(selected, role = Role.Tab) { if (!selected) { haptic.tick(); onChange(day) } }
+                        .semantics { contentDescription = spoken }
+                        .padding(horizontal = 3.dp)
+                        .background(if (selected) scheme.secondaryContainer else Color.Transparent, CircleShape)
+                        .padding(top = AppSpace.s, bottom = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(AppSpace.xs),
+                ) {
+                    // Only today carries the dot; the stroke of a finished day runs up to its value.
+                    val state = if (value == null) RingState.EMPTY else if (i == 0) RingState.SOLID else RingState.PROGRESS
+                    ScoreRing((value ?: 0) / 100f, Modifier.size(28.dp), state, animate = false)
+                    Text(
+                        day.format(DateTimeFormatter.ofPattern(if (i < 7) "EEE" else "d MMM", Locale.getDefault())),
+                        Modifier.clearAndSetSemantics {}, style = AppType.tab, maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(7.sp, AppType.tab.fontSize, 0.5.sp), // a date fits the pill at a large font too
+                        fontWeight = if (selected) FontWeight.SemiBold else null,
+                        color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -148,6 +148,7 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
     val need = remember { ctx.sleepNeedHours }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    val scores = dayScores("sleep", refreshing)
     suspend fun load() {
         val days = (6 downTo 0).map { date.minusDays(it.toLong()) }
         val all = coroutineScope { days.map { day -> async { Api.sleep(ctx, day.toString()).obj() } }.awaitAll() }
@@ -171,7 +172,7 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
     }, refreshing = refreshing, onRefresh = {
         scope.launch { refreshing = true; try { load() } finally { refreshing = false } }
     }) {
-        item { DayPicker(date, onDate) }
+        item { DayPicker(date, scores, "sleep", onChange = onDate) }
         val d = data ?: return@LargeTitleScaffold
         val ses = d["session"].obj()
         // Under 30 min the clock is steady and the card has nothing to say.

@@ -804,7 +804,7 @@ private fun PastWeeksPage(weeks: List<Pair<String, String?>>, onOpen: (String) -
 }
 
 @Composable
-fun ReportScreen(backend: Boolean?, onBack: () -> Unit) {
+fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit) {
     val c = AppTheme.colors
     val ctx = LocalContext.current
     if (backend != true) return LargeTitleScaffold("Reports", back = onBack) {
@@ -816,6 +816,7 @@ fun ReportScreen(backend: Boolean?, onBack: () -> Unit) {
     var off by remember { mutableStateOf(true) } // writer off or no model: every card shows its fallback
     var writing by remember { mutableStateOf(false) }
     var date by remember { mutableStateOf(LocalDate.now()) }
+    val scores = dayScores("readiness")
     val isToday = date == LocalDate.now()
     val scope = rememberCoroutineScope()
     // DT4: the timeline's events (`/timeline`) and reports.json (update entries, the morning note's time).
@@ -826,16 +827,16 @@ fun ReportScreen(backend: Boolean?, onBack: () -> Unit) {
     // LW5: the last finished week (its Last week card) and the week page's start while it is open.
     var week by remember { mutableStateOf<JsonObject?>(null) }
     var weekList by remember { mutableStateOf<List<ReportCard>>(emptyList()) }
-    var openWeek by rememberSaveable { mutableStateOf<String?>(null) }
+    // The last finished week is the Monday before this week's.
+    val lastMonday = LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).minusWeeks(1).toString()
+    var openWeek by rememberSaveable { mutableStateOf(lastMonday.takeIf { onWeek }) }
     // PW1: the stored weeks before it (start, focus line) and whether their list is open.
     var past by remember { mutableStateOf<List<Pair<String, String?>>>(emptyList()) }
     var pastOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         week = Api.reportWeek(ctx)
         weekList = withContext(Dispatchers.IO) { weekCards(ctx, week) }
-        // Offline: the last finished week is the Monday before this week's.
-        val last = (week?.get("start") as? JsonPrimitive)?.content
-            ?: LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).minusWeeks(1).toString()
+        val last = (week?.get("start") as? JsonPrimitive)?.content ?: lastMonday // offline
         past = withContext(Dispatchers.IO) { pastWeeks(ctx, last) }
     }
     suspend fun loadDay(d: LocalDate) {
@@ -940,7 +941,7 @@ fun ReportScreen(backend: Boolean?, onBack: () -> Unit) {
         }
     }
     LargeTitleScaffold("Reports", back = onBack, action = regenerate.takeIf { isToday && !off && !cards.isNullOrEmpty() }) {
-        item { DayPicker(date) { date = it } }
+        item { DayPicker(date, scores, "readiness") { date = it } }
         val list = cards
         if (list.isNullOrEmpty()) {
             if (loaded) item {

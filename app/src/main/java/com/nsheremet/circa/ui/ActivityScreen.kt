@@ -104,6 +104,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
     var moving by remember { mutableStateOf<JsonObject?>(null) } // manual workout in the edit sheet
     var open by remember { mutableStateOf<Double?>(null) } // start of the expanded workout row
     var refreshing by remember { mutableStateOf(false) }
+    val scores = dayScores("activity", refreshing)
     suspend fun loadDay() {
         Api.activity(ctx, date).obj()?.let { a -> hours = (a["hours"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty() }
         Api.today(ctx, date).obj()?.let { d ->
@@ -129,11 +130,12 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
     }
 
     val c = AppTheme.colors
+    val openTrend = LocalOpenTrend.current
     val today = date == LocalDate.now()
     LargeTitleScaffold("Activity", refreshing = refreshing, onRefresh = {
         scope.launch { refreshing = true; try { load(); loadDay() } finally { refreshing = false } }
     }) {
-        item { DayPicker(date, onDate) }
+        item { DayPicker(date, scores, "activity", onChange = onDate) }
         val hs = hours ?: return@LargeTitleScaffold
         val total = hs.sumOf { it["steps"].num() ?: 0.0 }
         item {
@@ -225,6 +227,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
                     listOf(t.value), c.activity, daySpacing(span), 0, x = 0.0..span, bars = true, usual = usual, hairlines = span >= MONTH,
                     marker = { x -> "${byX[x]?.let { "%,d".format(it.roundToInt()) + " steps" } ?: "—"} · ${t.first.plusDays(x.toLong()).format(fmt)}" },
                 ) { x -> t.first.plusDays(x.toLong()).format(fmt) }
+                TintButton("Open in Trends", Modifier.padding(AppSpace.l)) { openTrend("steps") }
             }
         }
     }

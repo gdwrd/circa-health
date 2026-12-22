@@ -121,11 +121,13 @@ private fun Metric.shown(v: Double) = if (key == "sleep_min" || key == "temp") (
 private val MARKER_AXIS = 49.dp // approx. width of the chart's y-axis labels, so markers align with the plot
 
 @Composable
-fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = false, onLinkHandled: () -> Unit) {
+fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = false, openMetric: String? = null, onMetricOpened: () -> Unit = {}, onLinkHandled: () -> Unit) {
     var seg by rememberSaveable { mutableIntStateOf(0) } // Charts · Insights, as Body's Heart · Stress
     var monthOpen by rememberSaveable { mutableStateOf(openMonth) }
     var ym by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     LaunchedEffect(openMonth) { if (openMonth) { seg = 0; monthOpen = true; ym = YearMonth.now().toString(); onLinkHandled() } }
+    var m by remember { mutableStateOf(METRICS.firstOrNull { it.key == openMetric } ?: METRICS[0]) }
+    LaunchedEffect(openMetric) { if (openMetric != null) { seg = 0; METRICS.firstOrNull { it.key == openMetric }?.let { m = it }; onMetricOpened() } }
     LaunchedEffect(openInsights) { if (openInsights) { seg = 1; onLinkHandled() } }
     if (backend != true) return NoBackendTab("Trends", backend)
     val header = @Composable { Segmented(listOf("Charts", "Insights"), seg) { seg = it } }
@@ -133,7 +135,6 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
     val ctx = LocalContext.current
     var month by remember { mutableStateOf<JsonObject?>(null) }
     LaunchedEffect(ym) { month = runCatching { Api.month(ctx, ym).obj() }.getOrNull() }
-    var m by remember { mutableStateOf(METRICS[0]) }
     // The temperature chip only once a ring has sent a night of it.
     var hasTemp by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { hasTemp = runCatching { parse(Api.trends(ctx, "temp", 365), 1.0)?.v?.isNotEmpty() == true }.getOrDefault(false) }
