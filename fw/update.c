@@ -45,10 +45,22 @@ static bool acceptable(const uint8_t *p)
 
     if (memcmp(p, wrap, 4) || memcmp(p + 0x30, board, sizeof board) || memcmp(p + 0x10, "RT09_", 5)) { return false; }
     if (get32(p + 4) != length) { return false; }
+    if (length & 3) { return false; }                   /* the ROM reads the next header right behind an image: unaligned, it hangs at every reset */
     if (get32(image) == MAIN_MAGIC) { return get32(image + 4) == length && get32(image + 12) == BOARD && length <= MAIN_SIZE; }
     return image[0] == 0x0C && (get16(image + 2) | NOT_READY) == 0x0981 && get16(image + 4) == 0x2793 && get16(image + 6) == 0
         && get32(image + 8) == length - HDR && !memcmp(image + 0x0C, uuid, sizeof uuid)
         && get32(image + 0x28) == SLOT_BASE && entry >= SLOT_BASE + HDR && entry < SLOT_BASE + length;
+}
+
+/* The staging area may hold an image the ROM has installed: "obsolete", but else whole.  A power cut in its erase could give the flag
+   back, and the ROM would copy what is left.  So its UUID goes first, then its id: only stores of zeros, no cut brings them back.
+   The UUID first: an id half way from 0x2793 to 0 can be that of a system image. */
+static bool void_staged(void)
+{
+    for (uint32_t a = STAGE_BASE + 0x0C; a < STAGE_BASE + 0x1C; a += 4) { flash_auto_write_locked(a, 0); }
+    if (raw32(STAGE_BASE + 0x0C) | raw32(STAGE_BASE + 0x10) | raw32(STAGE_BASE + 0x14) | raw32(STAGE_BASE + 0x18)) { return false; }
+    flash_auto_write_locked(STAGE_BASE + 4, 0);
+    return !raw32(STAGE_BASE + 4);
 }
 
 /* The staged file's image part: written in the order it comes, each sector erased when the first byte for it is there. */
@@ -60,6 +72,7 @@ static uint8_t store(uint8_t *p, uint32_t n)
     {
         if (n < WRAP + sizeof(struct main_header) || !acceptable(p)) { return REFUSED; }
         if (p[WRAP] == 0x0C) { p[WRAP + 2] |= NOT_READY; }              /* whatever the file says: only install() makes it ready */
+        if (!void_staged()) { return FLASH_FAILED; }
     }
     p += skip;
     n -= skip;

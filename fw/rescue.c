@@ -16,6 +16,8 @@
 #include "startlog.h"
 
 #define WINDOW_MS 60000
+#define SILENT_MS 3600000                               /* no write for so long: start over, the stack may be dead */
+#define IDLE_MS 180000                                  /* a phone that writes nothing makes room for another */
 #define U16(v) LO_WORD(v), HI_WORD(v)
 #define UUID_1(n) 0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, 0x93, 0xf3, 0xa3, 0xb5, n, 0xff, 0x40, 0x6e
 #define UUID_1C(n) 0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, 0x93, 0xf3, 0xa3, 0xb5, n, 0x00, 0x40, 0x6e
@@ -49,7 +51,7 @@ static uint8_t adv_data[] = {2, GAP_ADTYPE_FLAGS, GAP_ADTYPE_FLAGS_GENERAL | GAP
 uint8_t rescue_why;
 static T_SERVER_ID command_id, update_id, info_id;
 static uint8_t phone;                                   /* its connection */
-static uint64_t last_write;
+static uint64_t last_write;                             /* set by the stack's task: may be later than the app task's `now` */
 static void *event_queue, *io_queue, *app_task;
 
 static void send_update(uint8_t *answer, uint16_t len) { server_send_data(phone, update_id, ATTR_NOTIFY, answer, len, GATT_PDU_TYPE_NOTIFICATION); }
@@ -78,26 +80,29 @@ static void on_cccd(uint8_t conn, T_SERVER_ID id, uint16_t attr, uint16_t bits) 
 static T_APP_RESULT on_server(T_SERVER_ID id, void *data) { return APP_RESULT_SUCCESS; }
 static T_APP_RESULT on_gap(uint8_t type, void *data) { return APP_RESULT_SUCCESS; }
 
+/* On every turn of the app task: a start that failed is tried again. */
+static void advertise(void)
+{
+    T_GAP_DEV_STATE s;
+    if (le_get_gap_param(GAP_PARAM_DEV_STATE, &s) == GAP_CAUSE_SUCCESS
+        && (s.gap_init_state != GAP_INIT_STATE_STACK_READY || s.gap_adv_state != GAP_ADV_STATE_IDLE)) { return; }
+    le_adv_start();
+}
+
 static void on_bt_status(T_IO_MSG *io)
 {
     T_LE_GAP_MSG msg;
     memcpy(&msg, &io->u.param, sizeof io->u.param);
-    if (io->subtype == GAP_MSG_LE_DEV_STATE_CHANGE)
-    {
-        T_GAP_DEV_STATE s = msg.msg_data.gap_dev_state_change.new_state;
-        if (s.gap_init_state == GAP_INIT_STATE_STACK_READY && s.gap_adv_state == GAP_ADV_STATE_IDLE
-            && s.gap_conn_state == GAP_CONN_DEV_STATE_IDLE) { le_adv_start(); }
-    }
-    else if (io->subtype == GAP_MSG_LE_CONN_STATE_CHANGE
-             && msg.msg_data.gap_conn_state_change.new_state == GAP_CONN_STATE_DISCONNECTED) { update_reset(); le_adv_start(); }
+    if (io->subtype == GAP_MSG_LE_CONN_STATE_CHANGE
+        && msg.msg_data.gap_conn_state_change.new_state == GAP_CONN_STATE_DISCONNECTED) { update_reset(); }
 }
 
-/* The window is over: the log says so, then the selector starts main.  A full log is emptied here, keeping "was healthy". */
+/* The window is over: the log says so, then the selector starts main.  A full or spoilt log is emptied here, keeping "was healthy". */
 static void end_window(void)
 {
     int n = log_used();
     uint32_t word = LOG_SERVED;
-    if (n == LOG_WORDS)
+    if (n == LOG_WORDS || !log_sound(n))
     {
         if (log_confirmed()) { word = 0x00FF0000; }
         flash_erase_locked(FLASH_ERASE_SECTOR, LOG_BASE);
@@ -111,7 +116,7 @@ static void app(void *arg)
 {
     uint8_t event;
     T_IO_MSG io;
-    uint64_t now, charger_at = 0;
+    uint64_t now, charger_at = 0, alone = 0;            /* alone: last seen without a phone */
 
     os_msg_queue_create(&io_queue, 32, sizeof(T_IO_MSG));
     os_msg_queue_create(&event_queue, 64, sizeof(uint8_t));
@@ -120,7 +125,10 @@ static void app(void *arg)
     {
         WDG_Restart();
         now = os_sys_time_get();
-        if (rescue_why == RESCUE_WINDOW && now - last_write >= WINDOW_MS) { end_window(); }
+        if (rescue_why == RESCUE_WINDOW && now >= last_write + WINDOW_MS) { end_window(); }
+        if (now >= last_write + SILENT_MS) { WDG_SystemReset(RESET_ALL, SW_RESET_APP_START); }          /* the selector comes back here */
+        if (!le_get_active_link_num()) { alone = now; advertise(); }
+        else if (now >= (alone > last_write ? alone : last_write) + IDLE_MS) { le_disconnect(0); alone = now; }        /* the only link */
         if (now - charger_at >= 10000) { charger_setup(); charger_at = now; }
         if (!os_msg_recv(event_queue, &event, 2000)) { continue; }
         if (event != EVENT_IO_TO_APP) { gap_handle_msg(event); }

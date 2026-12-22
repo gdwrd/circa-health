@@ -12,17 +12,23 @@ int flash_auto_write(uint32_t addr, uint32_t data);     /* ROM: one bare store, 
    print_reset_reason, same rule).  reset_reason_get() cannot tell: the ROM patch makes it 0 after a RESET_ALL too. */
 static bool cold(void) { return !(btaon_fast_read_safe(0x1C4) | btaon_fast_read_safe(0x1C6)); }
 
-/* RESCUE_STAY, RESCUE_WINDOW, or 0: start main */
+/* RESCUE_STAY, RESCUE_WINDOW, or 0: start main.  Truth table: docs/newfw/RESCUE.md section 3. */
 static int decide(int n)
 {
-    uint32_t last = n ? log_word(n - 1) : LOG_FREE;
+    uint32_t last = n ? log_word(n - 1) : LOG_FREE, next = LOG_FREE, w;
     uint8_t rescue = last >> 8 * MARK_RESCUE, end = last >> 8 * MARK_END;
-    int unhealthy = 0;
+    int i, starts = 0, crashes = 0;
 
+    if (!log_sound(n)) { return RESCUE_WINDOW; }        /* the rescue empties the log, */
     if (rescue != 0xFF) { return RESCUE_STAY; }
-    for (int i = n; i-- && !log_healthy(log_word(i));) { unhealthy += (uint8_t)log_word(i) != 0xFF; }
-    if (unhealthy >= 3) { return RESCUE_STAY; }
-    if (n == LOG_WORDS) { return RESCUE_WINDOW; }       /* the rescue empties the log */
+    if (n == LOG_WORDS) { return RESCUE_WINDOW; }       /* a full one too */
+    for (i = n; i && !log_healthy(w = log_word(i - 1)); i--, next = w)
+    {
+        if ((uint8_t)w == 0xFF || w >> 8 * MARK_END != 0xFF) { continue; }      /* the rescue's word, or main ran until its time limit */
+        starts++;
+        crashes += next == LOG_FREE || (uint8_t)next != 0xFF;                   /* no window after it: the watchdog ended it, not the power */
+    }
+    if ((i ? crashes : starts) >= 3) { return RESCUE_STAY; }                    /* i: the build was healthy once */
     if (n && end == 0) { return 0; }                    /* the window was open a moment ago */
     return end != 0xFF || cold() ? RESCUE_WINDOW : 0;
 }

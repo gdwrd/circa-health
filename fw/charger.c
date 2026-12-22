@@ -1,6 +1,7 @@
 /* Charger chip (MP2662, I2C0) and the battery ADC, as Colmi's 3.10.22 drives them: the register values and their order are
    what it writes in the emulator (docs/newfw/RESCUE.md).  The SDK's library has no driver for either.
-   Every wait is bounded: a dead bus must not keep the rescue from advertising. */
+   Every wait is bounded: a dead or stuck bus must not keep the rescue from advertising.
+   Main includes this file too (sensors.c) and calls charger_setup() first thing: RESCUE.md section 4. */
 #include <stdbool.h>
 #include <platform_utils.h>
 #include <rtl876x.h>
@@ -36,7 +37,7 @@ static bool wait(uint32_t reg, uint32_t bit)
 static int charger_read(uint8_t reg)
 {
     (void)REG(I2C + 0x54);                              /* clear the last transfer's error */
-    while (REG(I2C + 0x78) & 0x1F) { (void)REG(I2C + 0x10); }
+    for (int i = 32; REG(I2C + 0x78) & 0x1F; (void)REG(I2C + 0x10)) { if (!i--) { return -1; } }        /* a stuck controller */
     REG(I2C + 0x10) = reg;
     REG(I2C + 0x10) = 0x300;                            /* read one byte, stop */
     return wait(I2C + 0x70, 8) ? (int)(REG(I2C + 0x10) & 0xFF) : -1;
@@ -58,7 +59,9 @@ void charger_setup(void)
     {
         int v = charger_read(want[i][0]);
         if (v < 0) { return; }
-        if (v != want[i][1]) { charger_write(want[i][0], want[i][1]); }
+        if (v == want[i][1]) { continue; }
+        if (want[i][0] == 1 && (charger_read(2) & 0x3F) != 0x01) { return; }   /* 01 enables charging: not before 02 says 16 mA (reset default: 128) */
+        charger_write(want[i][0], want[i][1]);
     }
 }
 
@@ -115,6 +118,9 @@ int battery_percent(void)
         if (raw > high) { high = raw; }
     }
     mv = (int)((sum - low - high) / 8 * 12166 / 10000) - 159;           /* (raw x 0.2511 - 32.7247) x 4.845161 */
+#ifdef MAIN
+    battery_mv = (uint16_t)mv;                          /* sensors.c includes this file */
+#endif
     if (mv >= full[0]) { return 100; }
     for (i = 1; i <= 10; i++)
     {

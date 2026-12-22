@@ -30,7 +30,7 @@ void start_phone_answered(void) { answered = os_sys_time_get(); }
 void start_feed(void)
 {
     if (!confirmed) { confirmed = 1 + log_confirmed(); }
-    if (os_sys_time_get() - answered < (confirmed == 2 ? 72 * 60 : 15) * MINUTES) { WDG_Restart(); return; }
+    if (os_sys_time_get() < answered + (confirmed == 2 ? 72 * 60 : 15) * MINUTES) { WDG_Restart(); return; }      /* no difference: `answered` may be the later one */
     mark(MARK_END, 0x0F);
     WDG_SystemReset(RESET_ALL, SW_RESET_APP_START);
 }

@@ -20,6 +20,14 @@ static inline int log_used(void) { int n = LOG_WORDS; while (n && log_word(n - 1
 static inline bool log_healthy(uint32_t w) { return (w & 0xFFFFFF) == 0xFF0000; }
 static inline bool log_confirmed(void) { for (int i = log_used(); i--;) { if (log_healthy(log_word(i))) { return true; } } return false; }
 
+/* False: the sector holds something else, or an erase of it was cut.  Words are written one after the other, and none gets both a
+   rescue mark and an end mark. */
+static inline bool log_sound(int n)
+{
+    while (n--) { uint32_t w = log_word(n); if (w == LOG_FREE || ((uint8_t)(w >> 8 * MARK_RESCUE) != 0xFF && w >> 8 * MARK_END != 0xFF)) { return false; } }
+    return true;
+}
+
 /* Main's side, compiled into main.  start_feed() is main's only watchdog kick: call it from the app task at least every 2 s.
    It stops kicking and resets into the rescue window when no phone was answered for 72 h, 15 min on a build that was never
    healthy. */

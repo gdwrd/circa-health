@@ -19,6 +19,7 @@ RESCUE_NAME, MAIN_NAME = "Circa rescue", "fw-demo"
 OK, BAD_ORDER, REFUSED, BAD_CRC, FLASH_FAILED, BAD_HASH = range(6)
 FINE, TASK_FAULT, IRQ_FAULT, HANG, ASSERT, SILENT, NO_HEAP = range(7)      # main_stub's switch
 HEALTHY, ASKED, SERVED = 0xFFFF0000, 0xFF00FF00, 0x00FFFFFF
+STARTED, SILENT_END, CARRIED, FREE = 0xFFFFFF00, 0x0FFFFF00, 0x00FF0000, 0xFFFFFFFF
 
 pytestmark = [pytest.mark.skipif(not (ringemu.ROM_FILE and ringemu.ROM_FILE.exists()), reason="needs the ROM dump"),
               pytest.mark.skipif(not ringemu.FLASH_R09.exists(), reason="needs the ring's flash dump"),
@@ -31,7 +32,8 @@ def fw():
     if not get_sdk.SDK.exists(): pytest.skip("needs the SDK: python fw/get_sdk.py")
     if not build.compiler(): pytest.skip("needs arm-none-eabi-gcc (docs/newfw/NF1-toolchain.md section 5)")
     build.build()
-    return type("Files", (), {n: (build.OUT / f"{n}.bin").read_bytes() for n in ("rescue", "main_stub", "first", "hello")})
+    files = {n: (build.OUT / f"{n}.bin").read_bytes() for n in ("rescue", "main_stub", "hello")}
+    return type("Files", (), files | {"first": (build.OUT / "first_stub.bin").read_bytes()})       # first.bin has the real main: test_main.py
 
 
 def stub(fw, trouble=FINE, size=0, version=b"RT09_NF_stub_1", entry=None):
@@ -132,9 +134,57 @@ def test_gate3_and_11_rescue_alone_boots_and_answers(fw, kind):
     assert takes_an_update(fw, e)
 
 
-def test_gate3_rescue_runs_an_hour_without_a_reset(fw):
-    e = start(fw, ring(fw), warm=True).go(3_600_000)          # cold, it would restart once, after the window
-    assert e.resets == 0 and lives(e) and not [t for t in e.trace if t["kind"] in ("fault", "heap")]
+def test_gate3_rescue_runs_an_hour_and_starts_over_when_nobody_wrote(fw):
+    e = start(fw, ring(fw), warm=True).go(3_590_000)          # cold, it would restart once, after the window
+    assert e.resets == 0 and e.advertised == RESCUE_NAME and not [t for t in e.trace if t["kind"] in ("fault", "heap")]
+    e.go(15_000)
+    assert e.resets == 1 and e.advertised == RESCUE_NAME and words(e) == []         # and is back, "stays" as before
+    assert lives(e)
+    e.jump(3_500_000)
+    e.go(1000)
+    assert e.resets == 1 and takes_an_update(fw, e)
+
+
+def test_a_silent_stack_is_reset_after_an_hour_and_the_rescue_stays(fw):
+    e = start(fw, ring(fw, stub(fw), [ASKED]), 0)
+    answer, e.hci_command = e.hci_command, lambda op, p: None             # the controller never answers
+    e.go(5000)
+    assert e.advertised is None
+    e.jump(3_590_000)
+    e.go(1000)
+    assert e.resets == 0
+    e.hci_command = answer
+    e.go(10_000)
+    assert e.resets == 1 and words(e) == [ASKED] and takes_an_update(fw, e)
+
+
+def test_advertising_that_does_not_start_is_tried_again(fw):
+    """le_adv_start() says no (no memory, busy): no state changes, so no event of the stack's would bring the next try."""
+    e, failed = rescue_emu.Emu(ring(fw), build.OUT / "rescue.bin"), []
+    def refuse(uc, *_):
+        if len(failed) < 5:
+            failed.append(e.now)
+            uc.reg_write(ringemu.UC_ARM_REG_R0, 8)                        # GAP_CAUSE_NO_RESOURCE
+            uc.reg_write(ringemu.UC_ARM_REG_PC, uc.reg_read(ringemu.UC_ARM_REG_LR))
+    at_start = rescue_symbols()["le_adv_start"] & ~1
+    e.uc.hook_add(ringemu.UC_HOOK_CODE, refuse, begin=at_start, end=at_start)
+    e.go(30_000, boot=True)
+    assert len(failed) == 5 and e.resets == 0 and takes_an_update(fw, e)
+
+
+def test_a_phone_that_writes_nothing_is_dropped(fw):
+    e = start(fw, ring(fw), warm=True)
+    e.link_up()
+    e.go(170_000)
+    assert e.hci["conn"]
+    e.go(15_000)
+    assert not e.hci["conn"] and e.resets == 0
+    assert lives(e)                                                       # another one gets in
+    for _ in range(3):                                                    # and one that writes now and then stays
+        e.go(150_000)
+        assert e.hci["conn"] and lives(e)
+    e.go(185_000)
+    assert not e.hci["conn"] and takes_an_update(fw, e)
 
 
 def test_rescue_sets_the_charger_up_first(fw):
@@ -154,6 +204,27 @@ def test_rescue_lives_with_a_dead_charger_bus(fw, monkeypatch):
     monkeypatch.setattr(rescue_emu.Emu, "i2c", lambda self, name, off, w, v: 0 if name == "I2C0" and not w else real(self, name, off, w, v))
     e = start(fw, ring(fw)).go(30_000)
     assert e.resets == 0 and takes_an_update(fw, e)
+
+
+def test_rescue_lives_with_a_charger_bus_that_reads_all_ones(fw, monkeypatch):
+    """The receive queue never looks empty: a loop without a limit would keep every start from advertising."""
+    real = rescue_emu.Emu.i2c
+    monkeypatch.setattr(rescue_emu.Emu, "i2c", lambda self, name, off, w, v: 0xFFFFFFFF if name == "I2C0" and not w else real(self, name, off, w, v))
+    e = start(fw, ring(fw)).go(30_000)
+    assert e.resets == 0 and takes_an_update(fw, e)
+
+
+def test_charging_is_never_enabled_before_the_current_limit_is_there(fw, monkeypatch):
+    real, bad = rescue_emu.Emu.mp2662_write, []
+    def write(self, regs, reg, b):
+        if reg != 2 or self.now > 15_000: real(self, regs, reg, b)        # the limit's write gets lost for 15 s
+        if not regs[1] & 8 and regs[2] != 1: bad.append((self.now, reg))
+    monkeypatch.setattr(rescue_emu.Emu, "mp2662_write", write)
+    e = start(fw, ring(fw), 14_000)
+    regs = e.bus["I2C0"]["devs"][7]
+    assert regs[5] == 0x1A and regs[1] == ringemu.MP2662_REGS[1] and not bad
+    e.go(16_000)
+    assert (regs[1], regs[2]) == (0xA4, 1) and not bad
 
 
 # ---- gates 4, 5: the ways in and out
@@ -225,6 +296,107 @@ def test_healthy_starts_do_not_count(fw):
     log = [0xFFFFFF00, 0xFFFFFF00, HEALTHY, 0xFFFFFF00, 0xFFFFFF00]
     assert start(fw, ring(fw, stub(fw), log), warm=True).advertised == MAIN_NAME
     assert start(fw, ring(fw, stub(fw), log + [0xFFFFFF00]), warm=True).advertised == RESCUE_NAME
+
+
+def rescue_symbols(): return {m[2]: int(m[1], 16) for m in re.finditer(r"^ +0x0*([0-9a-f]+) +(\w+)$", (build.OUT / "rescue.map").read_text(), re.M)}
+
+
+@pytest.fixture(scope="module")
+def selector(fw):
+    raw = struct.pack("<4I", 0x00804D43, 0, MAIN + 0x41, 0x39305452).ljust(0x40, b"\0") + BX_LR * 2         # the smallest main
+    return rescue_emu.Selector(ring(fw, mkimg.make_main(raw, b"RT09_NF_small")), rescue_symbols(), MAIN + 0x41)
+
+
+def decision(log, cold):
+    """RESCUE.md section 3's table, written from the text and not from selector.c; main itself is whole."""
+    log = list(log)
+    while log and log[-1] == FREE: log.pop()
+    byte = lambda w, i: w >> 8 * i & 0xFF
+    if any(w == FREE or byte(w, 2) != 0xFF != byte(w, 3) for w in log): return "window"
+    if log and byte(log[-1], 2) != 0xFF: return "stays"
+    if len(log) == 1024: return "window"
+    healthy = max((i for i, w in enumerate(log) if w & 0xFFFFFF == 0xFF0000), default=None)
+    after = log[healthy + 1:] if healthy is not None else log
+    bad = [i for i, w in enumerate(after) if byte(w, 0) != 0xFF == byte(w, 3)]
+    if healthy is not None: bad = [i for i in bad if i + 1 == len(after) or byte(after[i + 1], 0) != 0xFF]
+    if len(bad) >= 3: return "stays"
+    if log and byte(log[-1], 3) != 0xFF: return "window" if byte(log[-1], 3) else "main"
+    return "window" if cold else "main"
+
+
+def sector(log): return struct.pack(f"<{len(log)}I", *log)
+
+
+@pytest.mark.parametrize("log, warm, cold", [
+    ([], "main", "window"), ([STARTED] * 2, "main", "window"), ([STARTED] * 3, "stays", "stays"),
+    ([STARTED, SERVED] * 3, "stays", "stays"),                                            # not confirmed: a power loss counts as well
+    ([HEALTHY] + [STARTED, SERVED] * 9 + [STARTED], "main", "window"),                      # confirmed: it does not
+    ([HEALTHY] + [STARTED] * 3, "stays", "stays"), ([HEALTHY] + [STARTED, STARTED, STARTED, SERVED, STARTED], "stays", "stays"),    # crashes do
+    ([CARRIED] + [STARTED, SERVED] * 9, "main", "main"), ([CARRIED] + [STARTED] * 3, "stays", "stays"),
+    ([SILENT_END, SERVED] * 9, "main", "main"), ([HEALTHY] + [SILENT_END, SERVED] * 9 + [SILENT_END], "window", "window"),
+    ([ASKED], "stays", "stays"), ([0xFF000000], "stays", "stays"), ([HEALTHY] * 1023 + [ASKED], "stays", "stays"),
+    ([HEALTHY] * 1024, "window", "window"), ([0] * 1024, "window", "window"), ([0], "window", "window"), ([STARTED, FREE, STARTED], "window", "window")])
+def test_the_selectors_table(selector, log, warm, cold):
+    assert (selector(sector(log), False), selector(sector(log), True)) == (decision(log, False), decision(log, True)) == (warm, cold)
+
+
+def test_the_selectors_decision_over_every_torn_mark(selector):
+    """Every bit-subset of every mark as the last word, after 0..3 earlier starts of each kind, warm and cold; then full, zeroed,
+    half-erased and random logs.  The compiled selector against the model, and what NF5 promises against the model."""
+    low, seen = lambda n, base: [base & ~(0xFF << n) | b << n for b in range(256)], set()
+    torn = {"start": low(0, STARTED), "healthy": low(8, HEALTHY), "ask": low(16, ASKED) + low(16, 0xFF000000), "served": low(24, SERVED),
+            "silent": [w & 0x0FFFFFFF | b << 28 for w in (STARTED, HEALTHY) for b in range(16)]}
+    before = [p + k * n for p in ([], [HEALTHY], [CARRIED]) for k in ([STARTED], [STARTED, SERVED], [SILENT_END, SERVED], [STARTED, 0x3FFFFFFF]) for n in range(4)]
+    before = [list(b) for b in dict.fromkeys(map(tuple, before))]
+    for b in before:
+        for kind, last in torn.items():
+            for w in last:
+                for cold in (False, True):
+                    want = decision(b + [w], cold)
+                    assert selector(sector(b + [w]), cold) == want, (list(map(hex, b)), hex(w), cold)
+                    seen.add((kind, want))
+                    crashes = sum(x & 0xFF != 0xFF and y & 0xFF != 0xFF for x, y in zip(b, b[1:] + [w]) if x == STARTED)
+                    if kind != "ask" and b[:1] in ([HEALTHY], [CARRIED]) and crashes < 2: assert want != "stays"     # nobody is locked out without crashes
+                    if kind == "ask" and w >> 16 & 0xFF != 0xFF: assert want == "stays"
+                    if len(b) >= 3 and b[-3:] == [STARTED] * 3 and kind == "start": assert want == "stays"
+                    if cold and kind != "served": assert want != "main" or w == FREE and b[-1:] in ([SERVED], [CARRIED])
+                    if want == "main": assert struct.unpack_from("<I", selector.log, 4 * len(b) + (4 if w != FREE else 0))[0] == STARTED
+    assert {k for k, _ in seen} == set(torn) and {("start", "stays"), ("start", "main"), ("start", "window"), ("ask", "stays")} <= seen
+    rnd = random.Random(11)
+    for w in (CARRIED | rnd.getrandbits(24) & 0xFFFF | rnd.getrandbits(8) << 24 for _ in range(2000)):
+        assert selector(sector([w]), False) == decision([w], False) != "stays", hex(w)
+    for kind in range(4):
+        for _ in range(200):
+            full = [rnd.choice((HEALTHY, STARTED, SERVED, SILENT_END)) for _ in range(rnd.choice((1024, 1023, 700)))]
+            raw = {0: sector(full), 1: bytes(0x1000), 2: rnd.randbytes(0x1000),
+                   3: bytes(0xFF if rnd.random() < 0.5 else b for b in sector(full))}[kind]
+            log, cold = struct.unpack(f"<{len(raw) // 4}I", raw), rnd.random() < 0.5
+            assert selector(raw, cold) == decision(log, cold), (kind, len(full))
+            if kind: assert decision(log, cold) == "window"               # a spoilt log is never the end
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_a_silent_main_gets_its_window_every_time(fw, confirmed):
+    """Also after the third time limit, which used to end in "stays"."""
+    first, limit = [HEALTHY] * confirmed, 72 * 3_600_000 if confirmed else 900_000
+    e = start(fw, ring(fw, stub(fw), first), warm=True)
+    for n in range(1, 5):
+        assert e.advertised == MAIN_NAME
+        e.jump(limit - 10_000)
+        e.go(20_000)
+        assert e.advertised == RESCUE_NAME and words(e) == first + [SILENT_END, SERVED] * (n - 1) + [SILENT_END]
+        e.go(62_000)
+    assert e.advertised == MAIN_NAME
+
+
+def test_power_losses_before_a_phone_comes_do_not_lock_out_a_confirmed_main(fw):
+    for log, name in (([HEALTHY], MAIN_NAME), ([], RESCUE_NAME)):
+        flash = ring(fw, stub(fw), log)
+        for _ in range(4):
+            e = start(fw, flash)
+            assert e.advertised == RESCUE_NAME
+            flash = e.go(62_000).flash                                    # the window, main, and the power goes again
+        assert e.advertised == name                                       # a new build that no phone has confirmed ends in the rescue
 
 
 # ---- the ways into the rescue
@@ -335,7 +507,8 @@ def test_gate7_and_10_power_cuts_while_the_rom_installs_a_slot_image(fw, which):
 
 
 def test_gate7_power_cut_in_every_start_log_write(fw):
-    """Marks torn in the middle, many ways: main or the rescue always comes up, and an update goes through."""
+    """Marks torn in the middle, many ways: the rescue stays if the request was begun, otherwise main runs after the window; an
+    update goes through."""
     main, rnd = stub(fw), random.Random(7)
     for before, mark in (([HEALTHY], 0xFFFFFF00), ([0xFFFFFF00], HEALTHY), ([HEALTHY], ASKED), ([HEALTHY], SERVED), ([HEALTHY], 0x0FFFFFFF),
                          ([HEALTHY] * 5, 0xFFFFFF00)):
@@ -347,17 +520,77 @@ def test_gate7_power_cut_in_every_start_log_write(fw):
             e = start(fw, ring(fw, main, log))
             if e.advertised == RESCUE_NAME: assert lives(e)
             e.go(62_000)
-            assert e.advertised in (RESCUE_NAME, MAIN_NAME), f"{torn:#x}"
+            assert e.advertised == (RESCUE_NAME if mark == ASKED and torn >> 16 & 0xFF != 0xFF else MAIN_NAME), f"{torn:#x}"
             if e.advertised == MAIN_NAME: ask(e, b"\x04")
             assert takes_an_update(fw, e), f"{torn:#x}"
     e = start(fw, ring(fw, main, [HEALTHY] * 1024), warm=True).go(62_000)        # emptying a full log
-    for _, flash in power_cuts(ring(fw, main, [HEALTHY] * 1024), e.ops): assert takes_an_update(fw, start(fw, flash))
+    spoilt = [flash for _, flash in power_cuts(ring(fw, main, [HEALTHY] * 1024), e.ops)] + [ring(fw, main, [0] * 1024)]
+    for flash in spoilt:                                                  # a main that is good is not lost: the window, then main
+        e = start(fw, flash)
+        assert lives(e)
+        e.go(62_000)
+        assert e.advertised == MAIN_NAME and words(e)[-1] == STARTED and len(words(e)) <= 4
+        assert takes_an_update(fw, start(fw, flash))
+
+
+def rom_verdicts(monkeypatch):
+    """Where the ROM (0x4C8C) stores the codes for images it refuses, from now on."""
+    seen, real = [], romboot.Uc
+    def uc(*a):
+        u = real(*a)
+        set_model = u.ctl_set_cpu_model                 # no hook may come before it
+        def then_hook(model):
+            set_model(model)
+            u.hook_add(romboot.UC_HOOK_CODE, lambda u, *_: seen.append(u.reg_read(romboot.UC_ARM_REG_R0) + 0x10), begin=0x4C8C, end=0x4C8C)
+        u.ctl_set_cpu_model = then_hook
+        return u
+    monkeypatch.setattr(romboot, "Uc", uc)
+    return seen
+
+
+@pytest.mark.parametrize("second", ["main", "rescue"])
+def test_power_cuts_in_a_second_update_over_an_installed_one(fw, second, monkeypatch):
+    """The staging area still holds the image the ROM installed before, whole but for "obsolete": a cut in its erase that gives
+    the flag back must not make the ROM copy the rest over the rescue."""
+    whole = romboot.boot(romboot.place(ring(fw, stub(fw), [HEALTHY]), staged=romboot.ready(romboot.body(fw.rescue)))).flash
+    head, body = STAGE - 0x800000, STAGE - 0x800000 + 0x900
+    assert at(whole, STAGE, 6) == b"\x0c\x00\x01\x08\x93\x27"             # ready, obsolete, 0x2793
+    def flag_back(flash):                                                 # the reviewer's cut: bit 8 erased, code damaged, the rest as it was
+        flash = bytearray(flash)
+        flash[head + 3] |= 1
+        flash[body:body + 64] = b"\xff" * 64
+        return bytes(flash)
+    assert romboot.boot(flag_back(whole)).copied == [romboot.APP_ID]      # what the zeros prevent
+    e = start(fw, whole)
+    image, staged = {"main": stub(fw, version=b"RT09_NF_new"), "rescue": fw.rescue}[second], {}
+    e.rom_boot_copy = lambda: staged.setdefault("ops", list(e.ops)) and None
+    assert e.update(image) is None
+    ops, seen = staged["ops"], rom_verdicts(monkeypatch)
+    first = ops.index(("erase", STAGE, 0x1000))
+    assert [(k, a - STAGE, d) for k, a, d in ops[:first]] == [("write", a, bytes(4)) for a in (0x0C, 0x10, 0x14, 0x18, 4)]
+    romboot.boot(whole)
+    usual = seen.copy()                                                   # for the empty places of the image table, at every start
+    void = bytearray(whole)
+    for _, a, d in ops[:first]: void[a - 0x800000:a - 0x800000 + 4] = d
+    for flash, why in ((bytes(void), "obsolete"), (flag_back(void), "chip UUID")):
+        seen.clear()
+        b = romboot.boot(flash)
+        assert (b.copied, b.staged, b.entry) == ([], why, SLOT + HDR) and b.ops == [] and seen == usual      # id 0: no code is stored either
+    for seed in range(4 if second == "main" else 1):
+        for i, ((kind, a), flash) in enumerate(power_cuts(whole, ops, seed)):
+            for f in (flash, flag_back(flash)) if i <= first else (flash,):
+                b = romboot.boot(f)
+                assert b.entry == SLOT + HDR and has(b.flash, SLOT, romboot.ready(romboot.body(fw.rescue))), f"{kind} {a:#x}"
+                assert b.copied == [] or has(f, STAGE, romboot.ready(romboot.body(fw.rescue))) and i > first, f"{kind} {a:#x}"
+    for i, ((kind, a), flash) in enumerate(power_cuts(whole, ops, 9)):
+        if i <= first + 1: assert takes_an_update(fw, start(fw, flash))
 
 
 # ---- gate 8 (and 11): what is refused, and what is left after
-def slot_image(fw, **fields):
-    """The rescue's file with header fields changed and everything hashed again, as an attacker or a mistake would."""
-    img = bytearray(romboot.body(fw.rescue))
+def slot_image(fw, more=0, **fields):
+    """The rescue's file with header fields changed (and `more` bytes added) and everything hashed again, as an attacker or a mistake would."""
+    img = bytearray(romboot.body(fw.rescue)) + bytes(more)
+    struct.pack_into("<I", img, 8, len(img) - HDR)
     for (off, fmt), v in {FIELDS[k]: v for k, v in fields.items()}.items(): struct.pack_into(fmt, img, off, v)
     img[0x174:0x194] = hashlib.sha256(img[0xC:0x174] + img[0x194:0x2F0] + img[0x3F0:]).digest()
     return mkimg.wrap(img, b"RT09_NF_x")
@@ -374,8 +607,14 @@ def bad_files(fw):
         img[0x20:0x40] = hashlib.sha256(img[:0x20] + img[0x40:]).digest()
         return mkimg.wrap(img, b"RT09_NF_x")
     def poke(image, off, new): return image[:off] + new + image[off + len(new):]
+    def longer(n):
+        img = bytearray(romboot.body(fw.main_stub)) + bytes(n)
+        struct.pack_into("<I", img, 4, len(img))
+        img[0x20:0x40] = hashlib.sha256(img[:0x20] + img[0x40:]).digest()
+        return mkimg.wrap(img, b"RT09_NF_x")
     m, r = fw.main_stub, fw.rescue
     return {
+        **{f"slot image, length + {n}": (slot_image(fw, more=n), REFUSED) for n in (1, 2, 3)}, **{f"main, length + {n}": (longer(n), REFUSED) for n in (1, 2, 3)},
         "main, one bit wrong": (poke(m, 0x900, bytes([m[0x900] ^ 1])), BAD_HASH), "slot image, one bit wrong": (poke(r, 0x900, bytes([r[0x900] ^ 1])), BAD_HASH),
         "main, cut short": (m[:-100], REFUSED), "slot image, cut short": (r[:-100], REFUSED), "main, bytes added": (m + bytes(100), REFUSED),
         "main over 100 KB": (mkimg.wrap(struct.pack("<4I", 0x00804D43, 0x19004, MAIN + 0x41, 0x39305452) + bytes(0x19004 - 16), b"RT09_NF_x"), REFUSED),
@@ -407,6 +646,14 @@ def test_gate8_and_11_bad_files_are_refused_and_nothing_changes(fw, with_main):
         assert e.advertised == MAIN_NAME
         ask(e, b"\x04")
     assert takes_an_update(fw, e)
+
+
+@pytest.mark.parametrize("more", [1, 3])
+def test_DANGER_the_rom_never_starts_again_with_a_staged_image_of_odd_length(fw, more):
+    """Why such a file is refused: the next header is read unaligned, before the copy and before any watchdog.  With + 2 it installs."""
+    staged = lambda n: romboot.boot(romboot.place(ring(fw), staged=romboot.ready(romboot.body(slot_image(fw, more=n)))))
+    with pytest.raises(ringemu.UcError): staged(more)
+    assert staged(2).copied == staged(4).copied == [romboot.APP_ID]
 
 
 def test_a_file_that_says_it_is_ready_is_not_until_it_was_checked(fw):
@@ -465,7 +712,7 @@ def test_gate9_a_day_in_the_rescue(fw):
     for hour in range(24):
         e.charging = hour % 6 == 0
         e.go(600_000)
-        e.jump(3_000_000)
+        e.jump(2_900_000)                                                 # a write within the hour: without one it starts over
         assert lives(e), hour
         e.ble_disconnect()
         e.go(2000)
@@ -478,6 +725,21 @@ def test_gate9_a_day_of_wear_with_main(): pass
 
 
 # ---- gate 10: from the ROM's own boot code to main
+def test_first_install_over_a_start_log_sector_that_is_not_blank(fw):
+    """The file is shorter than the slot, so whatever stood in the log's sector stays there: the window, the rescue empties it, main."""
+    for left in (random.Random(4).randbytes(0x1000), bytes(0x1000), random.Random(5).randbytes(0x300)):
+        before = bytearray(romboot.place(ringemu.FLASH_R09.read_bytes(), app=romboot.ready(romboot.body(STOCK.read_bytes())), staged=romboot.ready(romboot.body(fw.first))))
+        before[LOG - 0x800000:LOG - 0x800000 + len(left)] = left
+        flash = romboot.boot(bytes(before)).flash
+        assert at(flash, LOG, len(left)) == left
+        for warm in (True, False):
+            e = start(fw, flash, warm=warm)
+            assert lives(e)
+            assert takes_an_update(fw, start(fw, flash, warm=warm))
+            e.go(62_000)
+            assert e.advertised == MAIN_NAME and words(e) == [SERVED, STARTED]
+
+
 def test_gate10_the_rom_installs_the_first_file_and_the_selector_starts_its_main(fw):
     b = romboot.boot(romboot.place(ringemu.FLASH_R09.read_bytes(), app=romboot.ready(romboot.body(STOCK.read_bytes())), staged=romboot.ready(romboot.body(fw.first))))
     assert (b.copied, b.entry, b.resets) == ([romboot.APP_ID], SLOT + HDR, 1)

@@ -1,9 +1,10 @@
 """What the rescue's tests need from the emulator that ringemu.py does not have (yet): a whole flash as the start state, the
 uncached window the selector reads flash through, every flash operation recorded (for power cuts and for "what was written"),
 and a jump in time.  Used by test_rescue.py only."""
-import contextlib, ctypes, io, struct
+import contextlib, ctypes, io, re, struct
 
-from unicorn import UC_PROT_ALL, UC_PROT_READ
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_PROT_ALL, UC_PROT_EXEC, UC_PROT_READ
+from unicorn.arm_const import (UC_CPU_ARM_CORTEX_M0, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP)
 
 import ringemu
 
@@ -27,6 +28,10 @@ class Emu(ringemu.Emu):
 
     @property
     def flash(self): return bytes(self.uc.mem_read(FLASH, SIZE))
+
+    def rom_refuses(self, a, image_id):
+        """The ROM keeps a code only for the ids 0x278D..0x279A (0x4C7A); ringemu.py would store one for any (for ringemu.py)."""
+        return super().rom_refuses(a, image_id) if 0x278D <= image_id < 0x279B else ringemu.REFUSED[0x14]
 
     # ---- every flash operation: ("erase", address, 0x1000) or ("write", address, data)
     def rom_flash_write_locked(self):
@@ -87,6 +92,48 @@ class Emu(ringemu.Emu):
             bad = [m[6] for m in self.notified_v2[n:] if m[6]]
             if bad: return bad[0]
         assert self.resets > resets, f"the update got stuck in state {self.ota}"
+
+
+class Selector:
+    """The compiled selector by itself, for thousands of start logs: one call is one reset, up to main's entry or the rescue's
+    SystemInit.  Only the ROM's watchdog, AON and flash calls are stand-ins; the SHA-256 is the ROM's."""
+    LOG = 0x849000
+
+    def __init__(self, flash, symbols, main_entry):
+        """flash: with rescue and main in place; symbols: of rescue.map."""
+        self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M0)
+        self.chip = (ctypes.c_ubyte * SIZE).from_buffer_copy(flash)
+        for base, size in ((0, 0x100000), (0x200000, 0x40000), (0x40000000, 0x100000)): uc.mem_map(base, size)
+        for base in (FLASH, FLASH + ALIAS): uc.mem_map_ptr(base, SIZE, UC_PROT_READ | UC_PROT_EXEC, ctypes.addressof(self.chip))
+        uc.mem_write(0, ringemu.ROM_FILE.read_bytes())
+        self.entry, self.why, self.cold, self.end = struct.unpack_from("<I", flash, 0x2601C)[0], symbols["rescue_why"], False, None
+        rom = {n: int(a, 16) & ~1 for n, a in re.findall(r"(\w+)\s*=\s*(0x[0-9a-fA-F]+)", (ringemu.SDK / "rom_symbol_gcc.axf").read_text())}
+        arg = lambda i: uc.reg_read((UC_ARM_REG_R0, UC_ARM_REG_R1)[i])
+        def store():
+            a = (arg(0) & ~ALIAS) - FLASH
+            for i, b in enumerate(struct.pack("<I", arg(1))): self.chip[a + i] &= b
+        def stop(why):
+            self.end = why
+            uc.emu_stop()
+        calls = {**{rom[n]: lambda: None for n in ("WDG_ClockEnable", "WDG_Config", "WDG_Enable", "WDG_Restart")},
+                 rom["btaon_fast_read_safe"]: lambda: 0 if self.cold else 1, rom["flash_auto_write"]: store,
+                 symbols["SystemInit"] & ~1: lambda: None, main_entry & ~1: lambda: stop("main")}
+        def standin(uc, _addr, _size, fn):
+            uc.reg_write(UC_ARM_REG_R0, fn() or 0)
+            if not self.end: uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        for a, fn in calls.items(): uc.hook_add(UC_HOOK_CODE, standin, fn, begin=a, end=a)
+
+    def __call__(self, log, cold):
+        """log: bytes of the sector.  Returns "main", "stays" or "window"; the log afterwards is in self.log."""
+        ctypes.memmove(ctypes.addressof(self.chip) + self.LOG - FLASH, log.ljust(0x1000, b"\xff"), 0x1000)
+        self.cold, self.end, ret = cold, None, 0x23FFF0
+        self.uc.mem_write(self.why, b"\0")
+        self.uc.reg_write(UC_ARM_REG_SP, 0x23F000)
+        self.uc.reg_write(UC_ARM_REG_LR, ret | 1)
+        self.uc.emu_start(self.entry | 1, ret)
+        self.log = bytes(self.chip[self.LOG - FLASH:self.LOG - FLASH + 0x1000])
+        return self.end or {1: "stays", 2: "window"}[self.uc.mem_read(self.why, 1)[0]]
 
 
 def power_cuts(flash, ops, seed=0):
