@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,9 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
@@ -91,6 +90,7 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
     var today by remember { mutableStateOf<JsonObject?>(null) } // resilience is 14-day: never follows the picker
     var samples by remember { mutableStateOf<List<Pair<Int, Double>>>(emptyList()) }
     var starts by remember { mutableStateOf<List<Double>>(emptyList()) }
+    var loads by remember { mutableStateOf<Trend?>(null) } // stress load in minutes
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val scores = dayScores("readiness", refreshing)
@@ -110,80 +110,94 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
     }
     // A changed day shows an empty day (not null: that hides the picker) until its load lands.
     LaunchedEffect(date) { if (data != null) data = JsonObject(emptyMap()); samples = emptyList(); starts = emptyList(); load() }
-    LaunchedEffect(Unit) { Api.today(ctx).obj()?.let { today = it } }
+    suspend fun loadLong() {
+        Api.today(ctx).obj()?.let { today = it }
+        trend(Api.trends(ctx, "stress_load", 105))?.let { t -> loads = Trend(t.first, t.value.map { it.first to it.second * 60 }, emptyList()) }
+    }
+    LaunchedEffect(Unit) { loadLong() }
 
     val c = AppTheme.colors
-    LargeTitleScaffold("Body", refreshing = refreshing, onRefresh = {
-        scope.launch { refreshing = true; try { load(); Api.today(ctx).obj()?.let { today = it } } finally { refreshing = false } }
+    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = {
+        scope.launch { refreshing = true; try { load(); loadLong() } finally { refreshing = false } }
     }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
         item { DayPicker(date, scores, "readiness", onChange = onDate) }
-        today?.let { t -> item { Resilience(t) { detail = true } } }
         val d = data ?: return@LargeTitleScaffold
         val st = d["stress"].obj()
-        val zones = listOf(
-            Triple("restored", "Restored", c.zoneRestored), Triple("relaxed", "Relaxed", c.zoneRelaxed),
-            Triple("engaged", "Engaged", c.zoneEngaged), Triple("stressed", "Stressed", c.zoneStressed),
-        ).map { (key, name, col) -> Triple(name, (st?.get(key).num() ?: 0.0).roundToInt() * 30, col) }
-        item {
-            InsetCard {
-                if (zones.all { it.second == 0 }) {
-                    EmptyState(Icons.Rounded.Spa, if (date == LocalDate.now()) "No stress data yet today" else "No stress data for this day", "Stress is read every 30 minutes while you wear the ring.")
-                } else {
-                    Row(Modifier.fillMaxWidth().padding(AppSpace.l), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        zones.filter { it.second > 0 }.forEach { (_, min, col) ->
-                            Box(Modifier.weight(min.toFloat()).height(16.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(col.copy(alpha = 0.75f), col))))
-                        }
+        val zones = c.zones().map { (name, col) -> Triple(name, (st?.get(name.lowercase()).num() ?: 0.0).roundToInt() * 30, col) }
+        item { DayZones(date, zones, samples, starts) }
+        val stressed = st?.get("stressed_hours").num()?.let { it * 60 }?.takeIf { it > 0 }
+        val restorative = d["inputs"].obj()?.get("restorative_min").num()?.takeIf { it > 0 }
+        val mindful = d["breathe"].obj()?.takeIf { (it["today_min"].num() ?: 0.0) > 0 }
+        if (stressed != null || restorative != null || mindful != null) item {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                SectionTitle("Load and recovery")
+                Group {
+                    if (stressed != null) {
+                        val isToday = date == LocalDate.now()
+                        // Today's load is still being counted, so it gets the range without a word.
+                        BandRow(
+                            "Daytime stress load", stressed.takeIf { !isToday }, duration(stressed.roundToInt()), "", usualOn(loads, date, today = false).second,
+                            estimate = true, format = { duration(it.roundToInt()) },
+                        )
                     }
-                    zones.forEach { (name, min, col) ->
-                        Hairline(Modifier.padding(start = AppSpace.l))
-                        Row(Modifier.fillMaxWidth().padding(AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).background(col, CircleShape))
-                            Text(name, style = AppType.body, modifier = Modifier.weight(1f).padding(start = AppSpace.m))
-                            Text(duration(min), style = AppType.body, color = c.secondaryLabel)
+                    if (restorative != null) GroupRow("Calm and still", "Calm heart rate, little movement", trailing = { Text(circa(duration(restorative.roundToInt())), style = AppType.headline) })
+                    if (mindful != null) GroupRow("Mindful minutes", "${mindful["week_min"].num()?.roundToInt() ?: 0} min this week", value = duration(mindful["today_min"].num()!!.roundToInt()))
+                }
+            }
+        }
+        today?.let { t -> item { Resilience(t) { detail = true } } }
+    }
+}
+
+private fun AppColors.zones() = listOf("Restored" to zoneRestored, "Relaxed" to zoneRelaxed, "Engaged" to zoneEngaged, "Stressed" to zoneStressed)
+
+/** The day in one word, then its [zones] (name, minutes, tone) as a bar, in figures and through the day. */
+@Composable
+internal fun DayZones(date: LocalDate, zones: List<Triple<String, Int, Color>>, samples: List<Pair<Int, Double>>, starts: List<Double>) {
+    val c = AppTheme.colors
+    val read = zones.sumOf { it.second }
+    if (read == 0) return InsetCard {
+        EmptyState(Icons.Rounded.Spa, if (date == LocalDate.now()) "No stress data yet today" else "No stress data for this day", "Stress is read every 30 minutes while you wear the ring.")
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xl)) {
+        val most = zones.maxBy { it.second }
+        BodyHero("Stress · ${dayLabel(date)}", "${duration(most.second)} of the ${duration(read)} read while awake", "Mostly ${most.first.lowercase()}")
+        Section("The day in zones") {
+            Row(Modifier.fillMaxWidth().padding(AppSpace.l), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                zones.filter { it.second > 0 }.forEach { (_, min, col) -> Box(Modifier.weight(min.toFloat()).height(16.dp).clip(CircleShape).background(col)) }
+            }
+            zones.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                    pair.forEach { (name, min, col) ->
+                        Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                            Box(Modifier.padding(top = 5.dp).size(10.dp).background(col, CircleShape))
+                            Column {
+                                Text(name, style = AppType.subhead, color = c.secondaryLabel)
+                                Text(if (min == 0) AnnotatedString(duration(0)) else circa(duration(min)), style = AppType.headline)
+                            }
                         }
                     }
                 }
             }
-        }
-        if (samples.isNotEmpty()) item { ThroughTheDay(samples, starts) }
-        val restorative = d["inputs"].obj()?.get("restorative_min").num()
-        val breathe = d["breathe"].obj()
-        val tiles = listOfNotNull(
-            Triple("Daytime stress load", st?.get("stressed_hours").num()?.let { it * 60 }, "in the stressed zone while awake"),
-            Triple("Calm and still", restorative, "calm heart rate, little movement"),
-            breathe?.let { Triple("Mindful minutes", it["today_min"].num(), "${it["week_min"].num()?.roundToInt() ?: 0} min this week") },
-        ).filter { (it.second ?: 0.0) > 0 }
-        if (tiles.isNotEmpty()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                Text("Load and recovery", style = AppType.title, modifier = Modifier.padding(start = AppSpace.xs))
-                tiles.chunked(2).forEach { row -> Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                    row.forEach { (label, min, line) ->
-                        InsetCard(Modifier.weight(1f).fillMaxHeight()) {
-                            Column(Modifier.padding(AppSpace.l)) {
-                                Text(label, style = AppType.footnote, color = c.secondaryLabel)
-                                Text(min?.let { duration(it.roundToInt()) } ?: "—", style = AppType.title)
-                                Text(line, style = AppType.footnote, color = c.secondaryLabel)
-                            }
-                        }
-                    }
-                } }
-            }
+            if (samples.isNotEmpty()) ThroughTheDay(samples, starts, framed = false)
         }
     }
 }
 
-/** `/today.resilience` (14-day, never follows the picker); a tap opens the detail; the Breathe button under it when Breathe can open. */
+/** `/today.resilience` (14-day, never follows the picker); a tap opens the detail; the Breathe button above it when Breathe can open. */
 @Composable
 internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
     val c = AppTheme.colors
     val openBreathe = LocalOpenBreathe.current
     val level = (t["resilience"] as? JsonPrimitive)?.contentOrNull
     val idx = LEVELS.indexOfFirst { it.first == level }
-    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        Section("Resilience") {
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xl)) {
+        openBreathe?.let { open -> TintButton("Breathe") { open() } }
+        Section("Last 14 days") {
             Row(Modifier.clickable(onClick = onDetail), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                    Text("Resilience", style = AppType.body)
                     if (idx < 0) {
                         Text(
                             "Learning · ${(t["baseline_days"] as? JsonPrimitive)?.contentOrNull ?: "?"} days",
@@ -191,7 +205,7 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
                         )
                         Text("Resilience appears once 5 of the last 14 days have data.", style = AppType.subhead, color = c.secondaryLabel)
                     } else {
-                        Text(LEVELS[idx].first.replaceFirstChar { it.uppercase() }, style = AppType.largeTitle)
+                        Text(circa(LEVELS[idx].first.replaceFirstChar { it.uppercase() }), style = AppType.largeTitle)
                         Capsules(idx)
                         Text(LEVELS[idx].second, style = AppType.subhead, color = c.secondaryLabel)
                     }
@@ -202,7 +216,6 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
                 )
             }
         }
-        openBreathe?.let { open -> TintButton("Breathe") { open() } }
     }
 }
 
@@ -212,7 +225,7 @@ private fun zoneOf(v: Double) = if (v <= 25) 0 else if (v <= 50) 1 else if (v <=
 @Composable
 internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double>, accent: Color? = null, height: Dp = 160.dp, framed: Boolean = true) {
     val c = AppTheme.colors
-    val zones = listOf("Restored" to c.zoneRestored, "Relaxed" to c.zoneRelaxed, "Engaged" to c.zoneEngaged, "Stressed" to c.zoneStressed)
+    val zones = c.zones()
     val byX = samples.associate { it.first.toDouble() to it.second }
     val producer = remember { CartesianChartModelProducer() }
     LaunchedEffect(samples) {

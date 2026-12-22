@@ -15,26 +15,24 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -86,7 +84,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.ceil
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Row
@@ -118,6 +116,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
     var workouts by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var breaths by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var bp by remember { mutableStateOf<List<Triple<LocalDate, Int, Int>>>(emptyList()) }
+    var addBp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val scores = dayScores("readiness", refreshing)
@@ -134,11 +133,9 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
         }
         if (date < LocalDate.now()) nextInputs = Api.today(ctx, date.plusDays(1)).obj()?.get("inputs").obj()
     }
-    suspend fun load() {
-        trend(Api.trends(ctx, "rhr", 30))?.let { rhr = it }
-        trend(Api.trends(ctx, "hrv", 30))?.let { hrv = it }
-        Api.settings(ctx)?.let { s -> s["medication_window_h"].num()?.let { windowH = it } }
-        Api.journal(ctx, 30).obj()?.let { j ->
+    // 91 days: as far back as the day strip goes, so a day's doses and its blood pressure reading are known.
+    suspend fun loadJournal() {
+        Api.journal(ctx, 91).obj()?.let { j ->
             val es = (j["entries"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty().reversed() // oldest first
             doses = es.filter { it["kind"].str() == "medication" }.mapNotNull {
                 runCatching { LocalDate.parse(it["date"].str()).atTime(LocalTime.parse(it["value"].str())).atZone(ZoneId.systemDefault()).toEpochSecond() }.getOrNull()
@@ -149,6 +146,12 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                 if (v?.size == 2) runCatching { Triple(LocalDate.parse(e["date"].str()), v[0], v[1]) }.getOrNull() else null
             }.associateBy { it.first }.values.toList()
         }
+    }
+    suspend fun load() {
+        trend(Api.trends(ctx, "rhr", 105))?.let { rhr = it } // the 14 nights before the oldest day of the strip too
+        trend(Api.trends(ctx, "hrv", 30))?.let { hrv = it }
+        Api.settings(ctx)?.let { s -> s["medication_window_h"].num()?.let { windowH = it } }
+        loadJournal()
         loaded = true
     }
     LaunchedEffect(Unit) { load() }
@@ -159,31 +162,30 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
     val haptic = LocalHapticFeedback.current
     var measure by remember { mutableStateOf(false) }
     val inputs = day?.get("inputs").obj()
-    LargeTitleScaffold("Body", action = {
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { haptic.tick(); measure = true }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Favorite, "Measure now", tint = c.tint, modifier = Modifier.size(24.dp))
-        }
-    }, refreshing = refreshing, onRefresh = {
+    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = {
         scope.launch { refreshing = true; try { load(); loadDay() } finally { refreshing = false } }
     }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
-        if (!loaded) return@LargeTitleScaffold
         item { DayPicker(date, scores, "readiness", onChange = onDate) }
+        val beats = hr.orEmpty()
+        if (beats.isNotEmpty()) item {
+            val (resting, usual) = usualOn(rhr, date)
+            BodyHero(
+                (if (date == LocalDate.now()) "Latest, " else "Last, ") + clock(beats.last().first),
+                "${dayLabel(date)} · ${beats.minOf { it.second }.roundToInt()}–${beats.maxOf { it.second }.roundToInt()} bpm",
+                figure = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+                        Text("${beats.last().second.roundToInt()}", style = AppType.display, modifier = Modifier.alignByBaseline())
+                        Text("bpm", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
+                    }
+                },
+            ) { if (resting != null) BandRow("Resting", resting, whole(resting), "bpm", usual) }
+        }
         item {
-            Section("Heart rate") {
-                val pts = hr.orEmpty()
-                if (pts.isEmpty()) Empty() else {
+            val pts = hr.orEmpty()
+            Section("Through the day") {
+                if (pts.isEmpty()) { if (loaded) Empty() } else {
                     val t0 = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond().toDouble()
-                    Text(
-                        if (date == LocalDate.now()) "Latest" else "Last", style = AppType.footnote, color = c.secondaryLabel,
-                        modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l),
-                    )
-                    Value(pts.last().second, "bpm", c.heart)
-                    Text(
-                        "${dayLabel(date)} · ${pts.minOf { it.second }.roundToInt()}–${pts.maxOf { it.second }.roundToInt()} bpm",
-                        style = AppType.subhead, color = c.secondaryLabel,
-                        modifier = Modifier.padding(start = AppSpace.l),
-                    )
                     // x = 5 min slots since midnight (0..287); labels land on 12 AM / 6 AM / 12 PM / 6 PM.
                     // Doses whose active window reaches into the day, in chart x.
                     val now = System.currentTimeMillis() / 1000
@@ -198,8 +200,11 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                     val settling = listOf(inputs to -144.0, nextInputs to 144.0).mapNotNull { (n, off) ->
                         n?.get("wind_down").num()?.let { w -> n?.get("bed_start").num()?.takeIf { it > w }?.let { b -> off + w / 5 to off + b / 5 } }
                     }.filter { it.second > 0 && it.first < 288 }
+                    val holes = heartHoles(xy.map { it.first })
+                    // Each stretch between two holes is its own line, so a time without readings stays blank.
+                    val runs = (listOf(-1.0) + holes.map { it.first } + 288.0).zipWithNext { a, b -> xy.filter { it.first > a && it.first <= b } }.filter { it.isNotEmpty() }
                     Chart(
-                        listOf(xy), c.heart, 72, 0, x = 0.0..287.0,
+                        runs, c.heart, 72, 0, x = 0.0..287.0,
                         decorations = listOfNotNull(
                             settling.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.sleepBand.toArgb(), alpha = (c.sleepBand.alpha * 255).roundToInt(), line = false) },
                             spans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb(), alpha = 31, line = false) },
@@ -229,6 +234,10 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                             }
                         }
                     }
+                    if (holes.isNotEmpty()) Text(
+                        "No readings " + holes.joinToString { (a, b) -> "${clock(t0 + a * SLOT_S)}–${clock(t0 + b * SLOT_S)}" } + ". Blank, not zero.",
+                        style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
+                    )
                     settling.forEach { (a, b) ->
                         Text(
                             "Settling ${clock(t0 + a * SLOT_S)} · asleep ${clock(t0 + b * SLOT_S)}", style = AppType.footnote, color = c.secondaryLabel,
@@ -237,23 +246,102 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                     }
                     shown.forEach { t ->
                         Text(
-                            "Dose ${clock(t.toDouble())} · active until ~${clock(t + windowH * 3600.0)}", style = AppType.footnote, color = c.secondaryLabel,
+                            "Dose ${clock(t.toDouble())} · active until c. ${clock(t + windowH * 3600.0)}", style = AppType.footnote, color = c.secondaryLabel,
                             modifier = Modifier.padding(start = AppSpace.l, bottom = AppSpace.s),
                         )
                     }
                 }
+                TintButton("Measure now", Modifier.padding(AppSpace.l)) { haptic.tick(); measure = true }
             }
         }
         if (breaths.isNotEmpty()) item { BreathingCard(breaths) }
-        item { TrendCard("Resting heart rate · 30 days", rhr, "bpm", c.heart) }
-        item { TrendCard("Heart rate variability · 30 days", hrv, "ms", c.hrv) }
-        if (bp.isNotEmpty()) item { BloodPressureCard(bp) }
+        item { if (loaded) BloodPressureCard(bp.filter { it.first > LocalDate.now().minusDays(30) }) { haptic.tick(); addBp = true } }
+        item {
+            if (loaded) Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                SectionTitle("Last 30 days", "opens in Trends")
+                Group {
+                    MonthRow("Resting heart rate", rhr, "bpm", "rhr")
+                    MonthRow("Heart rate variability", hrv, "ms", "hrv")
+                }
+            }
+        }
+    }
+    if (addBp) ModalBottomSheet(
+        onDismissRequest = { addBp = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        AddReading(date, bp.firstOrNull { it.first == date }?.let { it.second to it.third }) { text ->
+            (Api.addJournal(ctx, date.toString(), "bp", text) != null).also { if (it) { addBp = false; scope.launch { loadJournal() } } }
+        }
     }
     if (measure) ModalBottomSheet(
         onDismissRequest = { measure = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = c.background, shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Box(Modifier.padding(horizontal = AppSpace.l).padding(bottom = AppSpace.xl)) { Section("Heart rate now") { MeasureNow() } }
+    }
+}
+
+/** Holes in the day's readings at [slots] (5-min slots, ascending): over 20 minutes, and over three times the ring's own interval when that is long. */
+internal fun heartHoles(slots: List<Double>): List<Pair<Double, Double>> {
+    val steps = slots.zipWithNext { a, b -> b - a }.sorted()
+    return slots.zipWithNext().filter { (a, b) -> b - a > maxOf(4.0, 3 * steps[steps.size / 2]) }
+}
+
+/** "2 bpm below your baseline of 56". */
+internal fun changeText(latest: Int, base: Int, unit: String): String =
+    if (latest == base) "At your baseline of $base" else "${abs(latest - base)} $unit ${if (latest < base) "below" else "above"} your baseline of $base"
+
+/** The last 30 days of [metric] as one row that opens it in Trends: the latest value, its change from the baseline and a sparkline. */
+@Composable
+private fun MonthRow(title: String, t: Trend?, unit: String, metric: String) {
+    val open = LocalOpenTrend.current
+    val from = LocalDate.now().minusDays(29)
+    val days = t?.value.orEmpty().associate { (x, v) -> t!!.first.plusDays(x.toLong()) to v.roundToInt().toDouble() }.filterKeys { it >= from }
+    if (days.isEmpty()) return GroupRow(title, "Not enough data yet. Keep the ring on; this fills in after a few syncs.") { open(metric) }
+    val latest = days.values.last()
+    val usual = usualRange(days.values.toList())
+    val change = t?.base?.lastOrNull()?.let { "\n" + changeText(latest.roundToInt(), it.second.roundToInt(), unit) }.orEmpty()
+    GroupRow(title, usualText(latest, usual) + change, trailing = {
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${whole(latest)} $unit", style = AppType.headline)
+            Sparkline((0L..29L).map { days[from.plusDays(it)] }, usual)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AppTheme.colors.secondaryLabel)
+    }) { open(metric) }
+}
+
+/** Blood pressure for [date], checked as the Fill in sheet checks it; the server keeps one reading a day, so [old] is shown and replaced. */
+@Composable
+internal fun AddReading(date: LocalDate, old: Pair<Int, Int>?, onSave: suspend (String) -> Boolean) {
+    val c = AppTheme.colors
+    val scope = rememberCoroutineScope()
+    var sys by remember { mutableStateOf(old?.first?.toString().orEmpty()) }
+    var dia by remember { mutableStateOf(old?.second?.toString().orEmpty()) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val text = "$sys/$dia"
+    Column(Modifier.padding(horizontal = AppSpace.l).padding(bottom = AppSpace.xl)) {
+        Section("Blood pressure", dayLabel(date)) {
+            Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NumField(sys, "SYS") { sys = it }
+                    Text(" / ", style = AppType.body, color = c.secondaryLabel)
+                    NumField(dia, "DIA") { dia = it }
+                    Text(" mmHg", style = AppType.body, color = c.secondaryLabel)
+                }
+                Text(
+                    if (old == null) "From a cuff reading; the ring cannot measure blood pressure." else "One reading is kept for each day. Saving replaces ${old.first}/${old.second}.",
+                    style = AppType.footnote, color = c.secondaryLabel,
+                )
+                if (sys.isNotEmpty() && dia.isNotEmpty() && !bpOk(text)) Text("Enter both numbers, for example 120 / 80.", style = AppType.footnote, color = c.error)
+                if (failed) Text("Not saved. Check the connection and try again.", style = AppType.footnote, color = c.error)
+                Button(
+                    { scope.launch { saving = true; failed = false; failed = !onSave(text); saving = false } },
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = bpOk(text) && !saving,
+                ) { Text(if (saving) "Saving…" else "Save") }
+            }
+        }
     }
 }
 
@@ -307,14 +395,8 @@ private fun MeasureNow() {
     ) {
         MeasureRing(sweep.value, pulse.value, bpm, light)
         Text(status, style = AppType.subhead, color = c.secondaryLabel, textAlign = TextAlign.Center)
-        Box(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(AppShape.small)
-                .background(if (measuring) c.background else c.tint.copy(alpha = 0.12f))
-                .clickable(enabled = !measuring, onClick = ::start),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(if (measuring) "Measuring…" else if (bpm != null) "Measure again" else "Measure now",
-                style = AppType.headline, color = if (measuring) c.secondaryLabel else c.tint)
+        Button(::start, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !measuring) {
+            Text(if (measuring) "Measuring…" else if (bpm != null) "Measure again" else "Measure now")
         }
     }
 }
@@ -345,52 +427,74 @@ internal fun MeasureRing(sweep: Float, pulse: Float, bpm: Int?, light: List<Int>
 @Composable
 private fun Empty() = EmptyState(Icons.Rounded.MonitorHeart, "Not enough data yet", "Keep the ring on; this fills in after a few syncs.")
 
-/** One row per breathing session; tap shows its heart rate (x = seconds since start). */
+/** One row per breathing session; tap shows its heart rate (x = seconds since start) and how it felt. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BreathingCard(breaths: List<JsonObject>) {
+internal fun BreathingCard(breaths: List<JsonObject>) {
     val c = AppTheme.colors
-    Section("Breathing") {
-        breaths.forEachIndexed { i, b ->
-            val start = b["start"].num() ?: return@forEachIndexed
-            val secs = ((b["end"].num() ?: start) - start).roundToInt()
-            var open by remember(start) { mutableStateOf(false) }
-            val pts = (b["points"] as? JsonArray)?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { (t - start).roundToInt().toDouble() to it } } } }
-                ?.distinctBy { it.first }?.sortedBy { it.first }.orEmpty()
-            if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
-            Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${clock(start)} · ${b["rounds"].num()?.roundToInt() ?: 0} rounds · ${secs / 60}:%02d".format(secs % 60), style = AppType.body, modifier = Modifier.weight(1f))
-                    if (pts.isNotEmpty()) ExpandChevron(open)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    val hr0 = b["hr_start"].num()
-                    val hr1 = b["hr_end"].num()
-                    val s0 = b["stress_before"].num()
-                    val s1 = b["stress_after"].num()
-                    Text(
-                        (if (hr0 != null && hr1 != null) "HR ${hr0.roundToInt()} → ${hr1.roundToInt()}" else "HR —") +
-                            if (s0 != null && s1 != null) " · stress ${s0.roundToInt()} → ${s1.roundToInt()}" else "",
-                        style = AppType.subhead, color = c.secondaryLabel,
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        SectionTitle("Breathing")
+        Group {
+            breaths.forEach { b ->
+                val start = b["start"].num() ?: return@forEach
+                val secs = ((b["end"].num() ?: start) - start).roundToInt()
+                var open by remember(start) { mutableStateOf(false) }
+                val pts = (b["points"] as? JsonArray)?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { (t - start).roundToInt().toDouble() to it } } } }
+                    ?.distinctBy { it.first }?.sortedBy { it.first }.orEmpty()
+                val hr0 = b["hr_start"].num()
+                val hr1 = b["hr_end"].num()
+                val s0 = b["stress_before"].num()
+                val s1 = b["stress_after"].num()
+                val felt = listOf("before" to "feel_before", "after" to "feel_after").mapNotNull { (at, k) -> b[k].num()?.roundToInt()?.takeIf { it in 1..FACES.size }?.let { at to it - 1 } }
+                val more = pts.isNotEmpty() || felt.isNotEmpty()
+                Column {
+                    GroupRow(
+                        "${clock(start)} · ${b["rounds"].num()?.roundToInt() ?: 0} rounds · ${secs / 60}:%02d".format(secs % 60),
+                        (if (hr0 != null && hr1 != null) "Heart rate ${hr0.roundToInt()} to ${hr1.roundToInt()} bpm" else "No heart rate") +
+                            if (s0 != null && s1 != null) "\nStress ${s0.roundToInt()} to ${s1.roundToInt()}" else "",
+                        lead = {
+                            Notch()
+                            Icon(Icons.Rounded.Air, null)
+                        },
+                        trailing = { if (more) ExpandChevron(open) },
+                        onClick = if (more) ({ open = !open }) else null,
                     )
-                    listOf("feel_before", "feel_after").mapNotNull { b[it].num()?.roundToInt()?.let { f -> FACES.getOrNull(f - 1) } }.forEach {
-                        Icon(it, null, tint = c.breathe, modifier = Modifier.size(16.dp))
+                    if (open && pts.isNotEmpty()) {
+                        val byX = pts.toMap() // points are 5 s apart (backend step): label every 30 s
+                        Chart(listOf(pts), c.breathe, 6, 0, height = 120.dp, marker = { x -> "${byX[x]?.roundToInt()} bpm · ${x.roundToInt()} s" }) { x -> "${x.roundToInt()} s" }
+                    }
+                    if (open && felt.isNotEmpty()) FlowRow(
+                        Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.l),
+                    ) {
+                        felt.forEach { (at, f) ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                                Icon(FACES[f], null, modifier = Modifier.size(24.dp))
+                                Text("${FELT[f]} $at", style = AppType.subhead)
+                            }
+                        }
                     }
                 }
-            }
-            if (open && pts.isNotEmpty()) {
-                val byX = pts.toMap() // points are 5 s apart (backend step): label every 30 s
-                Chart(listOf(pts), c.breathe, 6, 0, height = 120.dp, marker = { x -> "${byX[x]?.roundToInt()} bpm · ${x.roundToInt()} s" }) { x -> "${x.roundToInt()} s" }
             }
         }
     }
 }
 
+/** The five [FACES] in words, as Breathe names them. */
+private val FELT = listOf("Very bad", "Bad", "Okay", "Good", "Very good")
+
 @Composable
-private fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>) {
+internal fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>, onAdd: () -> Unit) {
     val c = AppTheme.colors
+    if (pts.isEmpty()) return Section("Blood pressure", "from your cuff") {
+        Text(
+            "No reading in the last 30 days. The ring cannot measure blood pressure; add what a cuff shows.",
+            style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l),
+        )
+        TintButton("Add reading", Modifier.padding(AppSpace.l), onClick = onAdd)
+    }
     val last = pts.last()
-    val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
-    Section("Blood pressure · 30 days") {
+    val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+    Section("Blood pressure", "from your cuff") {
         Text(
             "Latest · ${last.first.format(fmt)}", style = AppType.footnote, color = c.secondaryLabel,
             modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l),
@@ -420,8 +524,9 @@ private fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>) {
             marker = { x -> "${byX[x]?.let { "${it.second}/${it.third} mmHg" } ?: "—"} · ${first.plusDays(x.toLong()).format(fmt)}" },
         ) { x -> first.plusDays(x.toLong()).format(fmt) }
         Text(
-            "From the cuff readings in your journal.", style = AppType.footnote, color = c.secondaryLabel,
-            modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l),
+            (if (pts.size == 1) "1 day" else "${pts.size} days") + " with a reading in the last 30.", style = AppType.footnote, color = c.secondaryLabel,
+            modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l),
         )
+        TintButton("Add reading", Modifier.padding(AppSpace.l), onClick = onAdd)
     }
 }

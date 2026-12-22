@@ -1056,7 +1056,7 @@ private fun JournalChip(text: String, auto: Boolean = false) {
     }
 }
 
-private fun bpOk(s: String): Boolean {
+internal fun bpOk(s: String): Boolean {
     val n = s.split('/').map { it.toIntOrNull() ?: return false }
     return n.size == 2 && n[0] in 70..250 && n[1] in 40..150
 }
@@ -1207,7 +1207,7 @@ internal fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted:
 }
 
 @Composable
-private fun NumField(value: String, placeholder: String, onChange: (String) -> Unit) {
+internal fun NumField(value: String, placeholder: String, onChange: (String) -> Unit) {
     val c = AppTheme.colors
     BasicTextField(
         value, { onChange(it.filter(Char::isDigit).take(3)) }, singleLine = true,
