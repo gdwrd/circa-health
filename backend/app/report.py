@@ -306,11 +306,29 @@ def _yesterday(d: date, rows: list[dict], facts: list[str] | None) -> dict:
     return _quiet("yesterday", facts, off, "Nothing else stood out yesterday" if facts is None else "A usual day for you")
 
 
-def _night(row: dict, facts: list[str] | None) -> dict | None:
+def _temp(d: date, rows: list[dict], calm: bool) -> str | None:
+    """The night's skin temperature while learning or inside _findings' bands; higher is a finding, colder is not told."""
+    c = _on(rows, d)["c"]
+    t = (c.get("sleep_extra") or {}).get("temp")
+    if not t or "temp" in ((c.get("signals") or {}).get("flags") or {}):  # Body signals flags it before _findings does
+        return None
+    if t["status"] == "learning":
+        return "Still learning your usual skin temperature" if calm else \
+            f"Skin temperature {t['median']:.1f} °C, still learning your usual ({t['nights']} of {t['need']} nights)"
+    if not (g := _dev("temp", rows, d)) or abs(g[0]) >= UNUSUAL * g[1]:
+        return None
+    return "Skin temperature in your usual range" if calm else f"Skin temperature {t['median']:.1f} °C, in your usual range"
+
+
+def _night(d: date, rows: list[dict], facts: list[str] | None, calm: bool) -> dict | None:
     """Always present with a session: the app waits for it. facts None as in _yesterday."""
+    row = _on(rows, d)
     if not row["c"].get("session") or row["inputs"].get("sleep_min") is None:
         return None
-    return _quiet("night", facts, None, "Nothing else stood out last night" if facts is None else "A usual night for you")
+    temp, line = _temp(d, rows, calm), "Nothing else stood out last night" if facts is None else "A usual night for you"
+    if facts:
+        return _quiet("night", facts, temp, line)
+    return _card("night", None, [line, temp], (), " ".join(s + "." for s in (line, temp) if s))  # quiet: the app shows it as is
 
 
 def _tonight(ctx: dict) -> dict | None:
@@ -474,7 +492,7 @@ def cards(d: date, rows: list[dict], ctx: dict) -> list[dict]:
         rest = [t for t in mine if t not in used]
         return rest if rest or not mine else None
 
-    out = [today, _yesterday(d, rows, left("yesterday")), _night(row, left("night")), _tonight(ctx), _body(row, ctx)]
+    out = [today, _yesterday(d, rows, left("yesterday")), _night(d, rows, left("night"), ctx["calm"]), _tonight(ctx), _body(row, ctx)]
     return [c for c in out if c and c["facts"]]
 
 
@@ -545,10 +563,15 @@ def _week_activity(rows: list[dict], before: list[dict], full: bool, base: float
     return _card("week_activity", None, [f for f in facts if f][:MAX_WEEK_FACTS])
 
 
+LEARNING_TEMP = "Still learning your usual skin temperature"
+
+
 def _week_body(start: date, rows: list[dict], wk: list[dict], before: list[dict], full: bool, calm: bool) -> dict | None:
     facts = []
     for key in ("rhr", "hrv", "temp"):  # the week's mean against the 14-day baseline, as the difference
         xs, u = [x for r in wk if (x := GET[key](r)) is not None], _usual(rows, start, key)
+        if xs and u is None and key == "temp":
+            facts.append(LEARNING_TEMP)
         if not xs or u is None:
             continue
         a, (noun, unit, _, hi, lo) = mean(xs), BODY[key]
@@ -576,7 +599,8 @@ def _week_body(start: date, rows: list[dict], wk: list[dict], before: list[dict]
                      f"{'' if calm else gap(dx, u) + ' '}{more if dx > 0 else less} than your usual")
     sig = [f"{r['date']:%A}" for r in wk if (r["c"].get("signals") or {}).get("level") not in (None, "calm")]
     facts.append(sig and f"Body signals above calm on {_join(sig)}")
-    return _card("week_body", None, [f for f in facts if f][:MAX_WEEK_FACTS]) if any(facts) else None
+    # the learning line alone makes no card
+    return _card("week_body", None, [f for f in facts if f][:MAX_WEEK_FACTS]) if any(f and f != LEARNING_TEMP for f in facts) else None
 
 
 MIND_SAME = 0.5  # energy and mood (1 to 5) within half a step of the week before count as about the same

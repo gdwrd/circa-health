@@ -407,7 +407,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         // An event logged today with no night, no earlier episode and no note has nothing to show yet.
         val lt = d["last_time"].obj()?.takeIf { (it["nights"].num() ?: 0.0) > 0 || it["before"].obj() != null || it["price"].obj()?.get("status").str() == "ok" || it["note"].str() != null }
         if (signals != null) next += {
-            BodySignals(signals, lt) { text -> scope.launch { answered(Api.putNote(ctx, lt?.get("key").str().orEmpty(), text), false) } }
+            BodySignals(signals, d["temp"].obj(), lt) { text -> scope.launch { answered(Api.putNote(ctx, lt?.get("key").str().orEmpty(), text), false) } }
         }
         hold?.takeIf { holdGone != day }?.let { h -> next += { HoldCard(h) { ctx.holdDismissed = day; holdGone = day } } }
         // Evening verdict: which band the day turned out to be (0 / 1 / 2), asked once.
@@ -1472,9 +1472,20 @@ private fun flagLine(k: String, delta: Double?, usual: Double?): String? = when 
     else -> null
 }
 
+/** "How this works" for [temp], `/today.temp`: compared once its usual is known, else why it is not. */
+internal fun bodyHow(temp: JsonObject?): String {
+    val hint = "This is a hint that your body may be under strain, not a prediction."
+    if (temp?.get("status").str() == "ok")
+        return "Last night's resting heart rate, HRV, skin temperature, time awake and overnight recovery are compared with your own last 14 nights. $hint"
+    val list = "Last night's resting heart rate, HRV, time awake and overnight recovery are compared with your own last 14 nights."
+    val why = if (temp == null) "There is no skin temperature for last night."
+    else "Skin temperature joins once your usual is known (${temp["nights"].num()?.roundToInt() ?: 0} of ${temp["need"].num()?.roundToInt() ?: 7} nights)."
+    return "$list $why $hint"
+}
+
 /** Drawn only when raised (elevated or high); [lastTime] goes inside the same card, under a hairline. */
 @Composable
-private fun BodySignals(s: JsonObject, lastTime: JsonObject?, onNote: (String) -> Unit) {
+private fun BodySignals(s: JsonObject, temp: JsonObject?, lastTime: JsonObject?, onNote: (String) -> Unit) {
     val c = AppTheme.colors
     var how by remember { mutableStateOf(false) }
     val nights = s["nights"].num()?.roundToInt() ?: 0
@@ -1508,8 +1519,7 @@ private fun BodySignals(s: JsonObject, lastTime: JsonObject?, onNote: (String) -
                     Column(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.m)) {
                         Text("How this works", style = AppType.headline)
                         Text(
-                            "Last night's resting heart rate, HRV, time awake and overnight recovery are compared with your own last 14 nights. " +
-                                "The ring has no temperature sensor, so this is a hint that your body may be under strain, not a prediction.",
+                            bodyHow(temp),
                             style = AppType.subhead, modifier = Modifier.padding(top = AppSpace.xs),
                         )
                     }

@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from app import db, report
+from app import db, report, scoring
 from app.main import app
 
 H = {"Authorization": "Bearer secret"}
@@ -632,7 +632,10 @@ def test_week_overview_and_focus() -> None:
 
 def _temp_rows(nights: int, last: float) -> list[dict]:
     """The last `nights` prior nights at 36.0 °C (an R09), earlier ones without (an R02), then today's."""
-    return [_row(MON - timedelta(i), **({"temp": 36.0} if i <= nights else {})) for i in range(13, 0, -1)] + [_row(MON, temp=last)]
+    rows = [_row(MON - timedelta(i), **({"temp": 36.0} if i <= nights else {})) for i in range(13, 0, -1)] + [_row(MON, temp=last)]
+    prior = [r["inputs"].get("temp") for r in rows[:-1]]
+    rows[-1]["c"]["sleep_extra"] = {"temp": scoring.temp_state(last, prior, (36.0, 0.2) if nights >= 7 else None)}
+    return rows
 
 
 def test_temperature_finding_needs_seven_nights_and_only_higher() -> None:
@@ -641,7 +644,39 @@ def test_temperature_finding_needs_seven_nights_and_only_higher() -> None:
     calm = _cards(_temp_rows(7, 37.2), calm=True)["today"]["facts"]
     assert "Skin temperature higher than your usual: your body may be working on something" in calm
     for rows in (_temp_rows(6, 37.2), _temp_rows(7, 37.0), _temp_rows(7, 35.0)):  # learning; inside 2 bands; colder
-        assert not any("temperature" in f.lower() for c in _cards(rows).values() for f in c["facts"])
+        assert not any("than your usual" in f for c in _cards(rows).values() for f in c["facts"] if "temperature" in f.lower())
+
+
+def test_night_card_tells_temperature_while_learning_or_in_range() -> None:
+    learning = _cards(_temp_rows(2, 35.3))["night"]
+    assert learning["quiet"] and learning["fallback"] == \
+        "A usual night for you. Skin temperature 35.3 °C, still learning your usual (2 of 7 nights)."
+    assert "Still learning your usual skin temperature" in _cards(_temp_rows(2, 35.3), calm=True)["night"]["facts"]
+    ok = _cards(_temp_rows(7, 36.3))["night"]
+    assert ok["quiet"] and ok["fallback"] == "A usual night for you. Skin temperature 36.3 °C, in your usual range."
+    calm = _cards(_temp_rows(7, 36.3), calm=True)["night"]
+    assert calm["fallback"] == "A usual night for you. Skin temperature in your usual range."
+    assert not any(ch.isdigit() for ch in calm["fallback"])
+    for rows in (_temp_rows(7, 37.2), _temp_rows(7, 34.5)):  # higher: the finding only; colder past the bands: nothing
+        cs = _cards(rows).values()
+        assert len([f for c in cs for f in c["facts"] if "emperature" in f]) <= 1
+        assert not any("usual range" in _text(c) or "learning" in _text(c) for c in cs)
+    assert not any("emperature" in _text(c) for c in _cards(_temp_rows(7, 34.5)).values())
+    assert "in your usual range" in _cards(_temp_rows(7, 35.0))["night"]["fallback"]  # colder inside the bands, either side
+    flagged = _temp_rows(7, 36.9)  # raised for Body signals, still inside _findings' bands: not "in your usual range"
+    flagged[-1]["c"]["signals"] = {"level": "elevated", "flags": {"temp": 1.6}, "deltas": {"temp": 0.9}, "usual": {"temp": 36.0}, "streak": 1}
+    assert not any("usual range" in _text(c) for c in _cards(flagged).values())
+    # a night without temperature (an R02) is told exactly as before
+    assert _cards(_rows())["night"]["fallback"] == "A usual night for you."
+
+
+def test_week_body_says_temperature_is_learning() -> None:
+    rows = [_row(MON - timedelta(i)) for i in range(14, 0, -1)] + [_row(MON + timedelta(i), temp=36.0) for i in range(7)]
+    body = next(c for c in report.week_cards(MON, rows, _ctx(mind={}, effects=[]))["cards"] if c["kind"] == "week_body")
+    assert "Still learning your usual skin temperature" in body["facts"]
+    assert report._week_body(MON, rows, rows[-7:], [], False, False) is not None
+    alone = [{**r, "inputs": {"temp": r["inputs"].get("temp")}} for r in rows]  # no other fact: no card
+    assert report._week_body(MON, alone, alone[-7:], [], False, False) is None
 
 
 def test_body_card_temperature_first_night() -> None:
