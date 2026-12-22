@@ -210,7 +210,7 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
         FilledTonalIconButton({ haptic.tick(); editing = true }, IconButtonDefaults.shapes()) { Icon(Icons.Rounded.Edit, "Edit this night") }
     }, refreshing = refreshing, onRefresh = { scope.launch { reload() } }, subtitle = nightLabel(date) + synced) {
         item { DayPicker(date, scores, "sleep", onChange = onDate) }
-        val d = data ?: return@LargeTitleScaffold
+        val d = data ?: return@LargeTitleScaffold loading()
         val ses = d["session"].obj()
         val extra = d["sleep_extra"].obj()
         val today = date == LocalDate.now()
@@ -286,7 +286,7 @@ private fun Hero(d: JsonObject, startS: Double, endS: Double, past: List<Double>
             val spoken = "Time asleep, ${if (edited) "" else "about "}${duration(min)}"
             Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = spoken }) {
                 Text("Time asleep", style = AppType.subhead, color = c.secondaryLabel)
-                Text(if (edited) figure else circa("") + figure, style = AppType.display)
+                Text(if (edited) figure else circa("", AppType.display) + figure, style = AppType.display)
             }
             ScoreRing(
                 (score ?: 0) / 100f, Modifier.size(88.dp), if (score == null) RingState.EMPTY else RingState.SOLID,

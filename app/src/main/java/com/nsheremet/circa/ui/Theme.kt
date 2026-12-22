@@ -111,11 +111,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
-import kotlin.math.floor
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import com.patrykandpatrick.vico.compose.common.fill
 
 /** One-file design system: Material 3 Expressive roles as tokens, type scale, shapes, spacing and the shared composables. */
 
@@ -142,23 +137,12 @@ class AppColors(s: ColorScheme) {
     val readiness = s.primary
     val activity = s.primary
     val heart = s.primary
-    val hrv = s.primary
     val breathe = s.primary
-    val sleepLight = s.primary
-    val readinessLight = s.primary
-    val breatheLight = s.primary
     val pill = s.primary
     val energy = s.primary
 
-    /** Mind, Mood and the feelings: the second series beside [energy]. */
-    val mind = s.tertiary
+    /** Mood: the second series beside [energy]. */
     val mood = s.tertiary
-    val overstimulated = s.tertiary
-    val numb = s.tertiary
-    val anxious = s.tertiary
-    val irritable = s.tertiary
-    val focused = s.tertiary
-    val foggy = s.tertiary
 
     val stageAwake = s.outline
     val stageRem = s.tertiary
@@ -172,17 +156,6 @@ class AppColors(s: ColorScheme) {
     val signalElevated = step(0.65f)
     val signalHigh = s.primary
 
-    /** Alpha of the blurred glow under large rings. */
-    val glow = 0.35f
-    val moodGood = Color.Transparent
-    val moodFair = Color.Transparent
-    val moodLow = Color.Transparent
-    val nightTop = Color.Transparent
-    val nightBottom = Color.Transparent
-    val pushWash = Color.Transparent
-    val steadyWash = Color.Transparent
-    val easyWash = Color.Transparent
-    val restWash = Color.Transparent
     /** The regularity median band and the settling span on the heart chart. */
     val sleepBand = s.primary.copy(alpha = 0.15f)
     /** A change up or down is not a verdict: its sign or arrow says the direction. */
@@ -190,9 +163,6 @@ class AppColors(s: ColorScheme) {
     val badText = s.onSurface
     /** Launcher icon background (res ic_launcher bg), for the mark shown as the app icon. */
     val brandTile = Color(0xFF0B0B10)
-
-    /** Gradient partner of a colour (the arc head): flat, every colour pairs with itself. */
-    fun light(c: Color): Color = c
 }
 
 /** Circa's own palettes: the `circa` blocks of docs/design/m3/kit.css, role by role. */
@@ -314,8 +284,7 @@ object AppSpace {
     val xl = 20.dp
 }
 
-/** The default is what the two widgets read outside AppTheme: Circa's light palette, its grey one step paler to read on their dark tile too. */
-private val LocalColors = staticCompositionLocalOf { AppColors(CircaLight.copy(onSurfaceVariant = CircaLight.outline)) }
+private val LocalColors = staticCompositionLocalOf<AppColors> { error("AppColors outside AppTheme") }
 
 /** True when the system animator scale is 0 (Settings > Accessibility > Remove animations). */
 val LocalReduceMotion = staticCompositionLocalOf { false }
@@ -448,11 +417,21 @@ fun EmptyState(icon: ImageVector, title: String, line: String) {
     }
 }
 
-/** Tab without a backend: large title and the "Scores need the backend" empty state (blank while the probe runs). */
+/** The one loading look: the open ring's gap travels round it once. */
+@Composable
+internal fun Loading() = Box(Modifier.fillMaxWidth().padding(vertical = AppSpace.m), contentAlignment = Alignment.Center) {
+    ScoreRing(0f, Modifier.size(56.dp), RingState.LOADING, label = "Loading")
+}
+
+/** [Loading] as a page's item; nothing once the server is known to be unreachable, as the scaffold's line says that. */
+internal fun LazyListScope.loading() { if (!Api.unreachable.value) item { Loading() } }
+
+/** Tab without a backend: large title and the "Scores need the backend" empty state ([loading] while the probe runs). */
 @Composable
 fun NoBackendTab(title: String, backend: Boolean?, action: (@Composable () -> Unit)? = null) = LargeTitleScaffold(title, action = action) {
     // A configured server that is down is not "set the URL": the scaffold's "Server unreachable" line says it.
-    if (backend == false && !Api.unreachable.value) item { InsetCard { EmptyState(Icons.Rounded.CloudOff, "Scores need the backend", "Set the server URL and token in Settings.") } }
+    if (backend == null) loading()
+    else if (!backend && !Api.unreachable.value) item { InsetCard { EmptyState(Icons.Rounded.CloudOff, "Scores need the backend", "Set the server URL and token in Settings.") } }
 }
 
 fun dayLabel(date: LocalDate): String = LocalDate.now().let { today ->
@@ -545,17 +524,6 @@ internal fun Section(title: String, note: String? = null, content: @Composable C
         SectionTitle(title, note)
         InsetCard(content = content)
     }
-}
-
-@Composable
-internal fun Value(v: Double, unit: String, color: Color) {
-    Text(
-        buildAnnotatedString {
-            append("%,d".format(v.roundToInt()))
-            withStyle(SpanStyle(fontSize = 17.sp, color = AppTheme.colors.secondaryLabel)) { append(" $unit") }
-        },
-        style = AppType.largeTitle, modifier = Modifier.padding(start = AppSpace.l),
-    )
 }
 
 /** Full-width tonal button; [main] fills it, for the one main action of a screen. */

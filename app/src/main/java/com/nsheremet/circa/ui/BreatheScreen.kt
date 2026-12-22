@@ -235,13 +235,13 @@ fun BreatheScreen(onBack: () -> Unit) {
                         ScoreRing(done / rounds.toFloat(), Modifier.size(200.dp), RingState.PROGRESS) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(mss((endMs - startMs) / 1000), style = AppType.display)
-                                Text("$done rounds", style = AppType.subhead, color = c.secondaryLabel)
+                                Text(count(done, "round"), style = AppType.subhead, color = c.secondaryLabel)
                             }
                         }
                         if (samples.isNotEmpty()) {
                             Row {
                                 Text("${samples.first().second}", Modifier.alignByBaseline(), style = AppType.largeTitle)
-                                Text(" → ", style = AppType.title, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
+                                Text(" to ", style = AppType.title, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                                 Text("${samples.last().second}", Modifier.alignByBaseline(), style = AppType.largeTitle)
                                 Text(" bpm", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                             }

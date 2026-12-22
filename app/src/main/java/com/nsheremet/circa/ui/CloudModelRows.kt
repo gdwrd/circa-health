@@ -9,10 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -140,7 +144,7 @@ private fun ModelPicker(provider: String, key: String, current: String, onDismis
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(m.name, style = AppType.body, color = if (cur) c.tint else c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                         if (m.free) Text("  Free", style = AppType.footnote, color = c.goodText)
-                                        if (cur) Text("  ✓", style = AppType.body, color = c.tint)
+                                        if (cur) Icon(Icons.Rounded.Check, "Chosen", Modifier.padding(start = AppSpace.s).size(20.dp), tint = c.tint)
                                     }
                                     if (m.name != m.id) Text(m.id, style = AppType.footnote, color = c.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }

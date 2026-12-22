@@ -152,7 +152,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
         scope.launch { refreshing = true; try { load(); loadDay() } finally { refreshing = false } }
     }, subtitle = date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) + synced) {
         item { DayPicker(date, scores, "activity") { linked = false; onDate(it) } }
-        val hs = hours ?: return@LargeTitleScaffold
+        val hs = hours ?: return@LargeTitleScaffold loading()
         val total = hs.sumOf { it["steps"].num() ?: 0.0 }
         val rows = hs.mapNotNull { o -> o["h"].num()?.let { Hour(it.toInt(), o["steps"].num() ?: 0.0, o["worn"].str() == "true") } }
         if (total <= 0.0) item {
@@ -167,8 +167,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
             item {
                 InsetCard {
                     CardTitle("Through the day", modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l))
-                    val most = rows.maxByOrNull { it.steps }
-                    Box(Modifier.semantics { if (most != null) contentDescription = "Steps by hour, most at ${clock(LocalTime.of(most.h, 0))}: ${whole(most.steps)}" }) { HourlySteps(rows) }
+                    HourlySteps(rows)
                 }
             }
             item {
@@ -269,10 +268,7 @@ private fun AddWorkout(date: LocalDate, onDismiss: () -> Unit, edit: JsonObject?
         text = {
             Column {
                 KINDS.forEach { (k, name) ->
-                    Text(
-                        name + if (k == kind) "  ✓" else "", style = AppType.body, color = if (k == kind) c.tint else c.label,
-                        modifier = Modifier.fillMaxWidth().clickable { kind = k }.padding(vertical = AppSpace.m),
-                    )
+                    PickRow(name, k == kind) { kind = k }
                 }
                 Hairline()
                 listOf("Start" to start, "End" to end).forEach { (name, t) ->
@@ -511,7 +507,8 @@ internal fun HourlySteps(rows: List<Hour>, height: Dp = 160.dp) {
         rangeProvider = CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = 23.0, minY = 0.0, maxY = top),
     )
     fun hour(x: Double) = clock(LocalTime.of(x.toInt(), 0)).replace(":00 ", " ")
-    ScrubChartHost(
+    val most = rows.maxByOrNull { it.steps }
+    Box(Modifier.semantics { if (most != null) contentDescription = "Steps by hour, most at ${clock(LocalTime.of(most.h, 0))}: ${whole(most.steps)}" }) { ScrubChartHost(
         rememberCartesianChart(
             layer,
             startAxis = startAxis(step),
@@ -521,7 +518,7 @@ internal fun HourlySteps(rows: List<Hour>, height: Dp = 160.dp) {
             },
         ),
         producer, height,
-    )
+    ) }
 }
 
 private val KINDS = listOf("walk" to "Walk", "ride" to "Ride", "workout" to "Workout")

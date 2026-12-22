@@ -120,6 +120,7 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             when (link?.first) {
                 "trends" -> { go(TabItem.Trends); onLinkHandled() }
                 "sleep" -> { go(TabItem.Sleep); onLinkHandled() }
+                "body" -> go(TabItem.Body) // Body consumes it once its segment is chosen
                 "month" -> go(TabItem.Trends) // Trends consumes it once the month card is open
                 "insights" -> go(TabItem.Trends) // Trends consumes it once Insights is selected
                 "journal" -> { go(TabItem.Today); if (link.second == null) onLinkHandled() }
@@ -134,7 +135,8 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
         val journalDate = link?.takeIf { it.first == "journal" }?.second
         // One day for Sleep, Activity and Body; a cold start begins at today. Reports and Trends keep their own.
         var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
-        var settingsPage by remember { mutableStateOf<String?>(null) } // the page Settings opens on: Today's setup rows set it, the gear clears it
+        var settingsPage by remember { mutableStateOf<String?>(null) } // the page Settings opens on: Today's setup rows and Reports set it, the gear clears it
+        fun settings(page: String?) { settingsPage = page; nav.navigate("settings") { launchSingleTop = true } }
 
         var trend by remember { mutableStateOf<String?>(null) } // the metric Trends opens on; Trends clears it
 
@@ -150,7 +152,7 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             // Content scrolls under the floating toolbar; LargeTitleScaffold pads its list end by this.
             CompositionLocalProvider(
                 LocalBottomBar provides inner.calculateBottomPadding(),
-                LocalOpenSettings provides { settingsPage = null; nav.navigate("settings") { launchSingleTop = true } },
+                LocalOpenSettings provides { settings(null) },
                 LocalOpenTrend provides { trend = it; go(TabItem.Trends) },
                 LocalOpenReports provides { reportsWeek = it; nav.navigate("reports") { launchSingleTop = true } },
                 LocalOpenBreathe provides (if (backend == true) ({ nav.navigate("breathe") { launchSingleTop = true } }) else null),
@@ -159,22 +161,18 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             NavHost(nav, startDestination = TabItem.Today.route) {
                 composable(TabItem.Today.route) {
                     CompositionLocalProvider(LocalNavScope provides this) {
-                        TodayScreen(backend, { nav.navigate("breathe") }, journalDate, onLinkHandled, { settingsPage = it; nav.navigate("settings") { launchSingleTop = true } }) {
+                        TodayScreen(backend, { nav.navigate("breathe") }, journalDate, onLinkHandled, { settings(it) }) {
                             reportsWeek = false; nav.navigate("reports") { launchSingleTop = true }
                         }
                     }
                 }
-                composable("reports") { CompositionLocalProvider(LocalNavScope provides this) { ReportScreen(backend, reportsWeek) { nav.popBackStack() } } }
+                composable("reports") { CompositionLocalProvider(LocalNavScope provides this) { ReportScreen(backend, reportsWeek, { settings("Reports") }) { nav.popBackStack() } } }
                 composable(TabItem.Sleep.route) { SleepScreen(backend, date, { date = it }) }
                 composable(TabItem.Activity.route) { ActivityScreen(backend, date, { date = it }, link?.takeIf { it.first == "workout" }?.second, onLinkHandled) }
-                composable(TabItem.Body.route) { BodyScreen(backend, date, { date = it }) }
+                composable(TabItem.Body.route) { BodyScreen(backend, date, { date = it }, link?.takeIf { it.first == "body" }?.let { it.second ?: "heart" }, onLinkHandled) }
                 composable(TabItem.Trends.route) { TrendsScreen(backend, link?.first == "month", link?.first == "insights", trend, { trend = null }, onLinkHandled) }
                 composable("breathe") { BreatheScreen { nav.popBackStack() } }
-                composable("settings") {
-                    val prev = nav.previousBackStackEntry?.destination?.route
-                    val from = TabItem.entries.firstOrNull { it.route == prev }?.label ?: if (prev == "reports") "Reports" else "Today"
-                    SettingsScreen(hasPermissions, requestPermissions, from, settingsPage) { nav.popBackStack() }
-                }
+                composable("settings") { SettingsScreen(hasPermissions, requestPermissions, settingsPage) { nav.popBackStack() } }
             }
             } }
             }
@@ -229,7 +227,3 @@ internal fun TabBar(current: String?, onSelect: (TabItem) -> Unit) {
         }
     }
 }
-
-/** Today still calls this; one no-backend empty state everywhere. */
-@Composable
-internal fun PlaceholderTab(title: String, backend: Boolean?, action: (@Composable () -> Unit)? = null) = NoBackendTab(title, backend, action)

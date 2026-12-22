@@ -5,21 +5,28 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +45,23 @@ class PartsTest {
         rule.onNodeWithText("Heart").assertIsSelected()
         rule.onNodeWithText("Mind").assertIsNotSelected().performClick().assertIsSelected()
         rule.onNodeWithText("Heart").assertIsNotSelected()
+    }
+
+    @Test fun theWholeRowIsTheSwitch() {
+        var ring by mutableStateOf(false)
+        var travel by mutableStateOf(false)
+        rule.setContent {
+            AppTheme(dark = false) {
+                Group {
+                    GroupRow("Ring battery", checked = ring, onCheck = { ring = it })
+                    WholeDayRow("Travelled", "travel", Icons.Rounded.Flight, travel, { travel = it })
+                }
+            }
+        }
+        rule.onNodeWithText("Ring battery").assertIsOff().performClick().assertIsOn()
+        rule.onNodeWithText("Travelled").assertIsOff().performClick().assertIsOn()
+        rule.onAllNodes(isToggleable()).assertCountEquals(2) // the switch inside is not a second one
+        assertEquals(listOf(true, true), listOf(ring, travel))
     }
 
     @Test fun groupRowsStandTwoDpApart() {

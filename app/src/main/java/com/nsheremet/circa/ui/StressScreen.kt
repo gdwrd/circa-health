@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
@@ -108,8 +108,7 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
             starts = (h["breaths"] as? JsonArray)?.mapNotNull { it.obj()?.get("start").num()?.let { t -> (t - midnight) / 1800 } }.orEmpty()
         }
     }
-    // A changed day shows an empty day (not null: that hides the picker) until its load lands.
-    LaunchedEffect(date) { if (data != null) data = JsonObject(emptyMap()); samples = emptyList(); starts = emptyList(); load() }
+    LaunchedEffect(date) { data = null; samples = emptyList(); starts = emptyList(); load() }
     suspend fun loadLong() {
         Api.today(ctx).obj()?.let { today = it }
         trend(Api.trends(ctx, "stress_load", 105))?.let { t -> loads = Trend(t.first, t.value.map { it.first to it.second * 60 }, emptyList()) }
@@ -122,7 +121,7 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
     }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
         item { DayPicker(date, scores, "readiness", onChange = onDate) }
-        val d = data ?: return@LargeTitleScaffold
+        val d = data ?: return@LargeTitleScaffold loading()
         val st = d["stress"].obj()
         val zones = c.zones().map { (name, col) -> Triple(name, (st?.get(name.lowercase()).num() ?: 0.0).roundToInt() * 30, col) }
         item { DayZones(date, zones, samples, starts) }
@@ -180,7 +179,7 @@ internal fun DayZones(date: LocalDate, zones: List<Triple<String, Int, Color>>, 
                     }
                 }
             }
-            if (samples.isNotEmpty()) ThroughTheDay(samples, starts, framed = false)
+            if (samples.isNotEmpty()) ThroughTheDay(samples, starts)
         }
     }
 }
@@ -205,7 +204,7 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
                         )
                         Text("Resilience appears once 5 of the last 14 days have data.", style = AppType.subhead, color = c.secondaryLabel)
                     } else {
-                        Text(circa(LEVELS[idx].first.replaceFirstChar { it.uppercase() }), style = AppType.largeTitle)
+                        Text(circa(LEVELS[idx].first.replaceFirstChar { it.uppercase() }, AppType.largeTitle), style = AppType.largeTitle)
                         Capsules(idx)
                         Text(LEVELS[idx].second, style = AppType.subhead, color = c.secondaryLabel)
                     }
@@ -221,9 +220,9 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
 
 private fun zoneOf(v: Double) = if (v <= 25) 0 else if (v <= 50) 1 else if (v <= 75) 2 else 3
 
-/** 30-min stress columns across the day, each in its zone colour ([accent]: all in one). [framed] false: the chart alone (inside a report card). */
+/** 30-min stress columns across the day, each in its zone colour ([accent]: all in one). */
 @Composable
-internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double>, accent: Color? = null, height: Dp = 160.dp, framed: Boolean = true) {
+internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double>, accent: Color? = null, height: Dp = 160.dp) {
     val c = AppTheme.colors
     val zones = c.zones()
     val byX = samples.associate { it.first.toDouble() to it.second }
@@ -242,7 +241,9 @@ internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double
         columnCollectionSpacing = 1.dp,
         rangeProvider = CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = 47.0, minY = 0.0, maxY = 100.0),
     )
-    val chart = @Composable {
+    val most = samples.maxBy { it.second }
+    val spoken = "Stress through the day, highest ${most.second.roundToInt()} of 100 at ${clock(LocalTime.of(most.first / 2, most.first % 2 * 30))}, ${zones[zoneOf(most.second)].first.lowercase()}"
+    Box(Modifier.semantics { contentDescription = spoken }) {
         ScrubChartHost(
             rememberCartesianChart(
                 layer,
@@ -256,8 +257,6 @@ internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double
             producer, height,
         )
     }
-    if (!framed) return chart()
-    Section("Through the day") { chart() }
 }
 
 /** Five capsules; the first idx+1 fill one after another (600 ms total), at once under reduce-motion. */
@@ -295,7 +294,7 @@ private fun ResilienceDetail(onBack: () -> Unit) {
         "Resilience",
         back = onBack,
     ) {
-        val l = load ?: return@LargeTitleScaffold
+        val l = load ?: return@LargeTitleScaffold loading()
         val lv = l.mapNotNull { it.second }
         val rv = ready.mapNotNull { it.second }
         if (lv.size < 5 || rv.size < 5) {
@@ -343,11 +342,11 @@ private fun Bar(name: String, value: String, frac: Double, color: Color) {
     }
 }
 
-/** [title] null: the chart alone (inside a report card). [unit] follows a column's value in the marker; [goal] draws a dashed line. */
+/** [title] null: the chart alone (inside a report card). [unit] follows a column's value in the marker; [goal] draws a dashed line. [name] is what TalkBack calls it. */
 @Composable
 internal fun MiniChart(
     title: String?, pts: List<Pair<LocalDate, Double?>>, color: Color, column: Boolean,
-    height: Dp = 140.dp, unit: String = " h", goal: Double? = null,
+    height: Dp = 140.dp, unit: String = " h", goal: Double? = null, name: String = title.orEmpty().substringBefore(" ·"),
 ) {
     val c = AppTheme.colors
     val first = pts.firstOrNull()?.first ?: return
@@ -379,8 +378,13 @@ internal fun MiniChart(
     }
     val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
     val byX = xy.toMap()
+    // Rounded as shown, so that the word never disagrees with the figures.
+    fun shown(v: Double) = if (column) (v * 10).roundToInt() / 10.0 else v.roundToInt().toDouble()
+    val figure = { v: Double -> if (column) "%.1f$unit".format(v) else whole(v) }
+    val days = xy.map { shown(it.second) }
+    val spoken = usualSpoken("$name, last ${pts.size} days", "latest ${figure(days.last())}", days.last(), usualRange(days), figure)
     val chart = @Composable {
-        ScrubChartHost(
+        Box(Modifier.semantics { contentDescription = spoken }) { ScrubChartHost(
             rememberCartesianChart(
                 layer,
                 startAxis = startAxis(top / 2),
@@ -391,7 +395,7 @@ internal fun MiniChart(
                 decorations = listOfNotNull(goal?.let { dashedLine(it, c.secondaryLabel) }),
             ),
             producer, height,
-        )
+        ) }
     }
     if (title == null) return chart()
     Section(title) { chart() }

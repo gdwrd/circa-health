@@ -39,6 +39,9 @@ class BandTest {
     @Test fun texts() {
         assertEquals("In your usual · 52–57", usualText(54.0, 52.0..57.0))
         assertEquals("Learning your usual", usualText(54.0, null))
+        val time = { v: Double -> duration(v.toInt()) }
+        assertEquals("0–30 min", rangeText(0.0..30.0, time))
+        assertEquals("45 min–1 h 20 min", rangeText(45.0..80.0, time))
         assertEquals("Resting heart rate, 54 bpm, in your usual, 52 to 57", usualSpoken("Resting heart rate", "54 bpm", 54.0, 52.0..57.0))
     }
 }

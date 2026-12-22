@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -71,7 +72,10 @@ class TrendsScreenTest {
 
     @Test fun aMetricFromAnotherTabIsChosenAndScrolledTo() {
         show("steps")
-        rule.waitUntil(10_000) { runCatching { rule.onNodeWithText("one metric over time").assertIsDisplayed() }.isSuccess }
+        // The week's rows come last and push the explorer down; the page scrolls to it only after them.
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("Resting heart rate, last 7 days", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithText("30 D").assertIsDisplayed() }.isSuccess }
+        rule.onNodeWithText("one metric over time").assertIsDisplayed()
         rule.onNodeWithText("30 D").assertIsDisplayed().assertIsSelected()
         rule.onNodeWithText("Late meal").assertExists()
         rule.onNodeWithText("2 days").assertExists() // two entries on one day are one notch
@@ -82,7 +86,7 @@ class TrendsScreenTest {
         show()
         rule.onNodeWithText("one metric over time").assertIsNotDisplayed()
         rule.onNodeWithContentDescription("Resting heart rate, last 7 days, average", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("Against the week before: Sleep ▲2 · Readiness ▼1 · Activity the same").assertExists()
+        rule.onNodeWithText("Against the week before: Sleep up 2 · Readiness down 1 · Activity the same").assertExists()
         rule.onNodeWithText("Read the week").performScrollTo().performClick()
         assertEquals(listOf(true), opened)
     }
@@ -96,7 +100,7 @@ class TrendsScreenTest {
     @Test fun theMonthOpensInPlace() {
         show(month = true)
         rule.onNodeWithContentDescription("Previous month").assertExists()
-        rule.onNodeWithText("Alcohol → sleep score −6 over 9 nights").assertExists()
+        rule.onNodeWithText("Alcohol: sleep score −6 over 9 nights").assertExists()
         rule.onNodeWithText("averages so far").performScrollTo().performClick()
         rule.onNodeWithContentDescription("Previous month").assertDoesNotExist()
     }

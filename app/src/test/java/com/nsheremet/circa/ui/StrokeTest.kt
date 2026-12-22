@@ -1,5 +1,6 @@
 package com.nsheremet.circa.ui
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,6 +23,14 @@ class StrokeTest {
         }
         assertEquals(300f, ringArc(1.4f, RingState.SOLID, 0, radius).dot, 0f)
         assertEquals(RingArc(300f, 300f), ringArc(1f, RingState.PROGRESS, 0, radius))
+    }
+
+    @Test fun sizesGrowWithTheRingAndNeverGetTooThin() {
+        val small = RingSizes(28f, 1f)
+        val large = RingSizes(300f, 2f)
+        assertArrayEquals(floatArrayOf(3f, 1.5f, 14 - 3 * RING_DOT - 1), floatArrayOf(small.stroke, small.hair, small.radius), 0.001f)
+        assertArrayEquals(floatArrayOf(27f, 4f, 150 - 27 * RING_DOT - 2), floatArrayOf(large.stroke, large.hair, large.radius), 0.001f)
+        assertTrue(large.clear() > large.clear(0.5f)) // the dot is wider than the round end of a stroke
     }
 
     @Test fun lessSureIsAWiderGap() {

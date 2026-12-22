@@ -1,7 +1,6 @@
 package com.nsheremet.circa.ui
 
 import android.graphics.Typeface
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -12,8 +11,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,16 +52,10 @@ import com.patrykandpatrick.vico.core.cartesian.marker.CartesianMarker
 import com.patrykandpatrick.vico.core.cartesian.marker.DefaultCartesianMarker
 import com.patrykandpatrick.vico.core.common.component.TextComponent
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import kotlin.math.roundToInt
 import kotlin.math.ceil
 import kotlin.math.floor
-import androidx.compose.material.icons.rounded.MonitorHeart
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
@@ -204,12 +195,13 @@ internal fun trend(json: JsonElement?): Trend? {
     return Trend(first, col("value"), col("baseline"))
 }
 
-/** y range and step for [ys] with 3 to 5 round ticks: 1-2-5 steps (from 5 once values reach 20), 15-30-60… for [minutes]; from 0 for [zero]. */
+/** y range and step for [ys] with 3 to 5 round ticks: 1-2-5 steps (from 5 once values reach 20), 15-30-60… for [minutes]; from 0 for [zero]. Values within 3 of each other may step by 0.5. */
 internal fun roundTicks(ys: List<Double>, zero: Boolean, minutes: Boolean = false): Triple<Double, Double, Double> {
     val min = if (zero) 0.0 else ys.min()
     val max = ys.max()
     val steps = if (minutes) generateSequence(15.0) { it * 2 } else generateSequence(1.0) { it * 10 }.flatMap { sequenceOf(it, it * 2, it * 5) }
-    val s = steps.filter { it >= 5 || max < 20 }.first { ceil(max / it) - floor(min / it) <= 4 }
+    val fine = !zero && !minutes && max - min < 3
+    val s = (if (fine) sequenceOf(0.5) + steps else steps.filter { it >= 5 || max < 20 }).first { ceil(max / it) - floor(min / it) <= 4 }
     var lo = floor(min / s) * s
     var hi = maxOf(ceil(max / s) * s, lo + s)
     if (hi - lo < 2 * s) if (zero || lo < s) hi += s else lo -= s // never fewer than 3 ticks
@@ -236,33 +228,6 @@ internal fun dayColumns(color: Color) = rememberLineComponent(
     fill = fill(color), thickness = 9.dp,
     shape = CorneredShape.rounded(topLeftPercent = 30, topRightPercent = 30),
 )
-
-@Composable
-internal fun TrendCard(title: String, t: Trend?, unit: String, color: Color, bars: Boolean = false) {
-    val c = AppTheme.colors
-    Section(title) {
-        if (t == null || t.value.isEmpty()) return@Section EmptyState(Icons.Rounded.MonitorHeart, "Not enough data yet", "Keep the ring on; this fills in after a few syncs.")
-        // Rounded as shown, so that the word never disagrees with the figures beside it.
-        val shown = t.value.map { it.second.roundToInt().toDouble() }
-        val usual = usualRange(shown)
-        Column(Modifier.clearAndSetSemantics { contentDescription = usualSpoken(title, "latest ${whole(shown.last())} $unit", shown.last(), usual) }) {
-            Text(
-                "Latest", style = AppType.footnote, color = c.secondaryLabel,
-                modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l),
-            )
-            Value(shown.last(), unit, color)
-            Text(usualText(shown.last(), usual), style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l))
-        }
-        val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-        val byX = t.value.toMap()
-        // The first value is x 0 (see trend), so the axis starts at the first day with data.
-        val span = maxOf(t.value.last().first, 1.0)
-        Chart(
-            listOf(t.value), color, daySpacing(span), 0, x = 0.0..span, bars = bars, usual = usual, hairlines = span >= MONTH,
-            marker = { x -> "${byX[x]?.let { "%,d".format(it.roundToInt()) + " $unit" } ?: "—"} · ${t.first.plusDays(x.toLong()).format(fmt)}" },
-        ) { x -> t.first.plusDays(x.toLong()).format(fmt) }
-    }
-}
 
 /**
  * [series] 0 is the main line, or columns from 0 with [bars]; series 1 (optional) is a second line in [second].
@@ -297,7 +262,7 @@ internal fun Chart(
     ScrubChartHost(
         rememberCartesianChart(
             layer,
-            startAxis = startAxis(step, CartesianValueFormatter { _, y, _ -> whole(y) }),
+            startAxis = startAxis(step, CartesianValueFormatter { _, y, _ -> if (step < 1) "%.1f".format(y) else whole(y) }),
             endAxis = if (usual != null) bandAxis(bandRoom(usual, format, bars)) else null,
             bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> label(x) }, spacing, offset),
             marker = rememberScrubMarker(color, marker),

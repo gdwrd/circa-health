@@ -313,8 +313,10 @@ tag and the GitHub release wait for the user's word.
 
 ## Verification at the end
 
-- The standard check passes on the branch head, and `captures/after/` holds every screen in light, dark and at
-  font scale 1.3 under two palettes.
+- The standard check passes on the branch head, and `captures/after/` holds every screen in light and dark. Two
+  short runs stand for the rest (supervisor, 2026-12-22): font scale 1.3, light, over
+  `today,sleep,activity,body-heart,trends-charts,settings`; a second, green palette, light, over
+  `today,settings-appearance`. They are read for clipped or overlapping text only.
 - The four drawings are each defined once (grep for a second ring, band, notch or day line finds none).
 - Every row of the two "old field / old setting, where it is now" lists (ME8, ME17) is present in the build.
 - Not checked by this plan, for the user: the look and the feel on the real phone, the folded and unfolded

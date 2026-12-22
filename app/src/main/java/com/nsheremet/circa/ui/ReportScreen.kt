@@ -51,7 +51,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,7 +83,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -213,40 +211,26 @@ private fun title(kind: String): Pair<String, ImageVector> = when (kind) {
     else -> "Body signals" to Icons.Rounded.MonitorHeart
 }
 
-/** The one loading look of Reports: the stock indicator, still under reduce-motion. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun Waiting() = Box(Modifier.fillMaxWidth().semantics { contentDescription = "Loading" }, contentAlignment = Alignment.Center) {
-    if (LocalReduceMotion.current) LoadingIndicator({ 1f }) else LoadingIndicator()
-}
-
 /**
- * One card. [onOpen] set = the compact form on Today: verdict word and the note's first two sentences, a chevron, no advice.
- * [writing]: a write is running, so a [ReportCard.pending] card shows the loading indicator until its note lands.
+ * One card. [writing]: a write is running, so a [ReportCard.pending] card shows [Loading] until its note lands.
  * [rail] (DT4, the page's hero): the note becomes the timeline's morning node written at [morningAt]; [after] draws the rest of the rail.
  */
 @Composable
 internal fun ReportCardView(
-    card: ReportCard, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null, writing: Boolean = false,
+    card: ReportCard, modifier: Modifier = Modifier, writing: Boolean = false,
     rail: Boolean = false, morningAt: Long? = null, after: (@Composable () -> Unit)? = null, week: JsonObject? = null,
 ) {
-    val waiting = writing && card.pending && onOpen == null
+    val waiting = writing && card.pending
     val c = AppTheme.colors
-    val haptic = LocalHapticFeedback.current
     val hero = card.kind == "today"
     InsetCard(modifier) {
-        Column(
-            Modifier.fillMaxWidth()
-                .then(if (onOpen != null) Modifier.clickable(role = Role.Button) { haptic.tick(); onOpen() } else Modifier)
-                .padding(AppSpace.l),
-        ) {
+        Column(Modifier.fillMaxWidth().padding(AppSpace.l)) {
             val (title, icon) = title(card.kind)
             // DT4: an earlier day's first card is named by its weekday, not "Today".
             val name = if (hero && card.date != LocalDate.now()) card.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault()) else title
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LeadIcon(icon, 28.dp)
                 Text(name, style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.tint, modifier = Modifier.padding(start = AppSpace.s).weight(1f))
-                if (onOpen != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Open report", tint = c.secondaryLabel)
             }
             if (hero) Text(card.verdict.orEmpty().replaceFirstChar { it.titlecase(Locale.getDefault()) }, style = AppType.largeTitle, modifier = Modifier.padding(top = AppSpace.m))
             if (rail) {
@@ -254,51 +238,49 @@ internal fun ReportCardView(
                 RailRow(first = true, last = after == null, node = 28.dp, nodeTop = 0.dp, dot = { LeadIcon(Icons.Rounded.WbSunny, 28.dp) }) {
                     Column {
                         NodeHeader(morningAt?.toDouble(), "Morning")
-                        CardBody(card, onOpen, waiting, hero, week)
+                        CardBody(card, waiting, hero, week)
                     }
                 }
                 after?.invoke()
-            } else CardBody(card, onOpen, waiting, hero, week)
+            } else CardBody(card, waiting, hero, week)
         }
     }
 }
 
 @Composable
-private fun CardBody(card: ReportCard, onOpen: (() -> Unit)?, waiting: Boolean, hero: Boolean, week: JsonObject?) {
+private fun CardBody(card: ReportCard, waiting: Boolean, hero: Boolean, week: JsonObject?) {
     val c = AppTheme.colors
     Column {
             // LW6: the effects card shows its facts as rows in place of the note.
-            if (card.kind == "week_effects" && card.facts.isNotEmpty() && onOpen == null) Column(Modifier.padding(top = AppSpace.xs)) {
+            if (card.kind == "week_effects" && card.facts.isNotEmpty()) Column(Modifier.padding(top = AppSpace.xs)) {
                 card.facts.forEachIndexed { i, f ->
                     if (i > 0) Hairline()
                     Text(clockText(if (f.trimEnd().endsWith(".")) f else f.trimEnd() + "."), style = AppType.note, modifier = Modifier.padding(vertical = AppSpace.m))
                 }
             } else
-            // While writing: the loading indicator (null) first, the written note cross-fades in.
+            // While writing: the loading ring (null) first, the written note cross-fades in.
             Crossfade(
-                if (waiting) null else if (onOpen != null) card.note.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ") else card.note,
+                if (waiting) null else card.note,
                 // Capped measure: the full-width hero on an unfolded screen would run ~100 characters a line.
                 Modifier.padding(top = if (hero) AppSpace.xs else AppSpace.m).widthIn(max = 640.dp).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
                 spring(stiffness = Spring.StiffnessMediumLow), label = "note",
-            ) { if (it == null) Waiting() else Text(clockText(it), style = AppType.note) }
+            ) { if (it == null) Loading() else Text(clockText(it), style = AppType.note) }
             // The fallback already ends with the advice lines: show a row only for a line it does not contain.
             val advice = card.advice.filter { card.written != null || waiting || !card.fallback.contains(it.trim().removeSuffix("."), ignoreCase = true) }
-            if (onOpen == null && advice.isNotEmpty()) {
+            if (advice.isNotEmpty()) {
                 Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.m))
                 AdviceRows(advice)
             }
             // Fixed text from the app, never the model's (PLAN12: Body signals keeps today's rules).
-            if (onOpen == null && card.kind == "body" && card.verdict == "watch") Text(
+            if (card.kind == "body" && card.verdict == "watch") Text(
                 "See a doctor if you feel unwell.", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.m),
             )
-            if (onOpen == null) {
-                val ctx = LocalContext.current
-                var graph by remember { mutableStateOf<(@Composable (Color) -> Unit)?>(null) }
-                LaunchedEffect(card.kind, card.verdict, card.date) { graph = runCatching { graphFor(ctx, card, week) }.getOrNull() }
-                graph?.let { g ->
-                    Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.s))
-                    g(c.tint)
-                }
+            val ctx = LocalContext.current
+            var graph by remember { mutableStateOf<(@Composable (Color) -> Unit)?>(null) }
+            LaunchedEffect(card.kind, card.verdict, card.date) { graph = runCatching { graphFor(ctx, card, week) }.getOrNull() }
+            graph?.let { g ->
+                Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.s))
+                g(c.tint)
             }
     }
 }
@@ -370,7 +352,7 @@ private val MEASURED = mapOf(
 
 @Composable
 private fun eventIcon(kind: String): ImageVector =
-    MEASURED[kind] ?: feelingLooks()[kind]?.first ?: INTAKES.firstOrNull { it.first == kind }?.third ?: Icons.Rounded.HorizontalRule
+    MEASURED[kind] ?: FEELING_ICONS[kind] ?: INTAKES.firstOrNull { it.first == kind }?.third ?: Icons.Rounded.HorizontalRule
 
 /** On the rail: a notch across it for a row with something the user said, else the block of a measured entry, as in [EntryRow]. */
 @Composable
@@ -392,7 +374,7 @@ private fun EventRow(row: List<JsonObject>) {
     }
 }
 
-/** An update entry; no `text` = being written (the loading indicator), the note cross-fades in when it lands. */
+/** An update entry; no `text` = being written ([Loading]), the note cross-fades in when it lands. */
 @Composable
 private fun UpdateEntry(u: JsonObject, what: String) {
     Column {
@@ -401,7 +383,7 @@ private fun UpdateEntry(u: JsonObject, what: String) {
             (u["text"] as? JsonPrimitive)?.content,
             Modifier.padding(top = AppSpace.xs).widthIn(max = 640.dp).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
             spring(stiffness = Spring.StiffnessMediumLow), label = "update",
-        ) { if (it == null) Waiting() else Text(clockText(it), style = AppType.note) }
+        ) { if (it == null) Loading() else Text(clockText(it), style = AppType.note) }
         val advice = (u["advice"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
         if (advice.isNotEmpty()) AdviceRows(advice, Modifier.padding(top = AppSpace.m))
     }
@@ -464,7 +446,7 @@ private suspend fun graphFor(ctx: Context, card: ReportCard, week: JsonObject?):
     if (today != LocalDate.now() && card.kind != "night" && card.kind != "yesterday") return null
     suspend fun weekDays() = Api.week(ctx).obj()?.get("days")
     return when {
-        card.kind == "today" -> daily(weekDays(), "readiness").takeIf(::enough)?.let { p -> { a -> MiniChart(null, p, a, false, GRAPH) } }
+        card.kind == "today" -> daily(weekDays(), "readiness").takeIf(::enough)?.let { p -> { a -> MiniChart(null, p, a, false, GRAPH, name = "Readiness") } }
         card.kind == "night" -> {
             val d = Api.sleep(ctx, today.toString()).obj()
             val s = d?.get("session").obj() ?: return null
@@ -480,7 +462,7 @@ private suspend fun graphFor(ctx: Context, card: ReportCard, week: JsonObject?):
             val st = (Api.stress(ctx, day).obj()?.get("points") as? JsonArray).orEmpty().mapNotNull { o ->
                 o.obj()?.let { p -> p["t"].num()?.let { t -> p["v"].num()?.let { ((t - midnight) / 1800).roundToInt() to it } } }
             }
-            if (st.size >= 2) return { a -> ThroughTheDay(st, emptyList(), a, GRAPH, framed = false) }
+            if (st.size >= 2) return { a -> ThroughTheDay(st, emptyList(), a, GRAPH) }
             val rows = (Api.activity(ctx, day).obj()?.get("hours") as? JsonArray).orEmpty().mapNotNull { it.obj() }
                 .mapNotNull { o -> o["h"].num()?.let { Hour(it.toInt(), o["steps"].num() ?: 0.0, (o["worn"] as? JsonPrimitive)?.content == "true") } }
             if (rows.sumOf { it.steps } <= 0) return null
@@ -493,7 +475,7 @@ private suspend fun graphFor(ctx: Context, card: ReportCard, week: JsonObject?):
             return { a -> Bedtime(b, week, d?.get("plan").obj(), a, framed = false) }
         }
         card.kind == "body" ->
-            daily(Api.trends(ctx, "strain", 14).obj()?.get("points"), "value").takeIf(::enough)?.let { p -> { a -> MiniChart(null, p, a, false, GRAPH) } }
+            daily(Api.trends(ctx, "strain", 14).obj()?.get("points"), "value").takeIf(::enough)?.let { p -> { a -> MiniChart(null, p, a, false, GRAPH, name = "Body signals") } }
         else -> null
     }
 }
@@ -687,7 +669,7 @@ private fun LastWeekCard(overview: ReportCard, range: String, writing: Boolean, 
                 if (writing && overview.pending) null else overview.note,
                 Modifier.padding(top = AppSpace.m).widthIn(max = 640.dp).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
                 spring(stiffness = Spring.StiffnessMediumLow), label = "week",
-            ) { if (it == null) Waiting() else Text(clockText(it), style = AppType.note) }
+            ) { if (it == null) Loading() else Text(clockText(it), style = AppType.note) }
             overview.advice.firstOrNull()?.let {
                 Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.m))
                 AdviceRows(listOf(it))
@@ -713,7 +695,7 @@ private fun WeekPage(start: String, writing: Boolean, past: Boolean = false, onB
         }
     }
     LargeTitleScaffold(if (past) weekRange(start) else "Last week", back = onBack, subtitle = weekRange(start).takeIf { !past }) {
-        if (cards == null) item { Waiting() }
+        if (cards == null) item { Loading() }
         cards?.forEach { card -> item(key = card.kind) { ReportCardView(card, writing = writing, week = reply) } }
     }
 }
@@ -736,11 +718,12 @@ private fun PastWeeksPage(weeks: List<Pair<String, String?>>, onOpen: (String) -
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit) {
+fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onSettings: () -> Unit = {}, onBack: () -> Unit) {
     val c = AppTheme.colors
     val ctx = LocalContext.current
     if (backend != true) return LargeTitleScaffold("Reports", back = onBack) {
-        if (backend == false) item { InsetCard { EmptyState(Icons.Rounded.CloudOff, "Reports need the backend", "Set the server URL and token in Settings.") } }
+        if (backend == null) loading()
+        else item { InsetCard { EmptyState(Icons.Rounded.CloudOff, "Reports need the backend", "Set the server URL and token in Settings.") } }
     }
     var cards by remember { mutableStateOf<List<ReportCard>?>(null) }
     var report by remember { mutableStateOf<JsonElement?>(null) }
@@ -861,7 +844,7 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit)
         item { DayPicker(date, scores, "readiness") { date = it } }
         val list = cards
         if (list.isNullOrEmpty()) {
-            if (!loaded) item { Waiting() }
+            if (!loaded) loading()
             else item {
                 InsetCard {
                     EmptyState(Icons.Rounded.AutoAwesome, if (isToday) "No report yet" else "No report for this day",
@@ -877,7 +860,7 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit)
         else item(key = hero.kind) {
             val day = date.toString()
             val morningAt = (saved["$day/today"] as? JsonObject)?.get("at").num()?.toLong()
-            // Event rows and update entries by time, newest last; while updating, an entry with no text holds the loading indicator.
+            // Event rows and update entries by time, newest last; while updating, an entry with no text holds [Loading].
             // TL1: the morning node stays on top; the rail runs from the day's first wake (every event when there is none), never hiding an action.
             val wake = events.filter { (it["kind"] as? JsonPrimitive)?.content == "wake" }.minOfOrNull { it.t() } ?: 0.0
             val entries: List<Pair<Double, Any>> = (halfHours(events.filter { it.t() >= wake }).map { it.first().t() to it } + updates(saved, day).map { (it["at"].num() ?: 0.0) to it })
@@ -921,16 +904,15 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onBack: () -> Unit)
         } else rest.forEach { card -> item(key = card.kind) { ReportCardView(card, writing = writing) } }
         lastWeek()
         if (off) item {
-            val open = LocalOpenSettings.current
             Group {
                 GroupRow(
                     when {
                         !ctx.reportWriter -> "Turn on written reports"
                         ctx.reportProvider == "phone" -> "Download the model to get written notes"
-                        ctx.cloudKey(ctx.reportProvider).isEmpty() -> "Add your API key in Settings › Reports to get written notes"
-                        else -> "Choose a model in Settings › Reports to get written notes"
+                        ctx.cloudKey(ctx.reportProvider).isEmpty() -> "Add your API key to get written notes"
+                        else -> "Choose a model to get written notes"
                     },
-                    icon = Icons.Rounded.AutoAwesome, onClick = open,
+                    icon = Icons.Rounded.AutoAwesome, onClick = onSettings,
                 )
             }
         }

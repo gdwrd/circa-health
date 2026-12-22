@@ -130,7 +130,7 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
         }
         loaded = true
     }
-    // Read again when the questionnaire closes, as Settings › Mind did.
+    // Read again when the questionnaire closes, and once at the start.
     LaunchedEffect(phqOpen) { if (!phqOpen) load() }
 
     val started = settings?.get("medication_started").str()?.takeIf { it.isNotBlank() }
@@ -141,9 +141,9 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
     val showPhq = settings?.get("phq").str() == "1" || phq.isNotEmpty()
     LargeTitleScaffold("Body", refreshing = refreshing, onRefresh = {
         scope.launch { refreshing = true; try { load() } finally { refreshing = false } }
-    }) {
+    }, subtitle = bodySubtitle(ctx, LocalDate.now())) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
-        if (!loaded) return@LargeTitleScaffold
+        if (!loaded) return@LargeTitleScaffold loading()
         if (!showMood && !showPhq && started == null) item {
             InsetCard { EmptyState(Icons.Rounded.Psychology, "Nothing here yet", "Your mood check-ins, questionnaire results and medication by dose will show here.") }
         }
@@ -489,7 +489,7 @@ internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObj
                 val before = rhr.lastOrNull { (it["date"].str() ?: "") < started && it["baseline"].num() != null }?.get("baseline").num()
                 val after = rhr.lastOrNull { it["baseline"].num() != null }?.takeIf { (it["date"].str() ?: "") >= started }?.get("baseline").num()
                 Text(
-                    if (before != null && after != null) "Since you started ($since): resting HR ${before.roundToInt()} → ${after.roundToInt()} bpm" else "Since you started ($since)",
+                    if (before != null && after != null) "Since you started ($since): resting HR from ${before.roundToInt()} to ${after.roundToInt()} bpm" else "Since you started ($since)",
                     style = AppType.headline,
                 )
                 Text(

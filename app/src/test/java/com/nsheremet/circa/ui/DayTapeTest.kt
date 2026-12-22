@@ -212,7 +212,6 @@ class DayFillTest {
         )
         val until = if (isToday) ((System.currentTimeMillis() - at(y, 0)) / 60_000).toInt() else 1440
         val view = show(dark = isToday) {
-            MyDayCard(y, es, body(y, until)) {}
             fill(y, isToday, es, body(y, until))
         }
         if (!isToday) { rule.onNodeWithText("Morning").performClick(); rule.onNodeWithText("Afternoon").performClick() }

@@ -259,14 +259,13 @@ internal fun partOn(min: Float, atNow: Boolean, today: Boolean): Int? {
 /** An entry's plain icon and its word; [things] = the names of the marks. */
 @Composable
 private fun words(things: List<String>): (DayEntry) -> Pair<ImageVector, String> {
-    val feel = feelingLooks()
     return { e ->
         val k = e.metric.removePrefix("moment_")
         when {
             e.metric == "mood_energy" -> Icons.Rounded.LinearScale to "Energy ${e.v}"
             e.metric == "mood_valence" -> Icons.Rounded.LinearScale to "Mood ${e.v}"
             e.metric.startsWith("mark_") -> Icons.Rounded.Flag to things.getOrNull(e.metric.removePrefix("mark_").toInt() - 1).orEmpty().ifBlank { "Mark" }
-            else -> (feel[k]?.first ?: INTAKES.firstOrNull { it.first == k }?.third ?: Icons.Rounded.HorizontalRule) to intakeLabel(k)
+            else -> (FEELING_ICONS[k] ?: INTAKES.firstOrNull { it.first == k }?.third ?: Icons.Rounded.HorizontalRule) to intakeLabel(k)
         }
     }
 }
@@ -442,38 +441,6 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
     )
 }
 
-// ── Today: the My day card ─────────────────────────────────────────────
-
-/** The day line over the [date]'s [entries] and [body], then the last entry and Fill in; the line and the button both open the sheet. */
-@Composable
-internal fun MyDayCard(date: LocalDate, entries: List<DayEntry>, body: DayBody?, onFill: () -> Unit) {
-    val c = AppTheme.colors
-    val haptic = LocalHapticFeedback.current
-    val mid = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
-    val now = ((System.currentTimeMillis() / 1000 - mid) / 60f).coerceIn(0f, 1440f)
-    val last = entries.lastOrNull()
-    InsetCard {
-        DayLine(
-            mid, now, entries, body,
-            Modifier.clickable(role = Role.Button, onClickLabel = "Fill in") { haptic.tick(); onFill() }.padding(start = AppSpace.s, end = AppSpace.s, top = 14.dp, bottom = AppSpace.s),
-        )
-        Hairline(Modifier.padding(start = AppSpace.l))
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); onFill() }.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.m, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(if (last != null) "Last entry at ${clock(last.ts / 1000.0)}" else "Nothing logged yet today", style = AppType.subhead)
-                Text("Add the rest any time.", style = AppType.footnote, color = c.secondaryLabel)
-            }
-            Text(
-                "Fill in", style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.tint,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(c.tint.copy(alpha = 0.14f)).padding(horizontal = AppSpace.l, vertical = AppSpace.s),
-            )
-        }
-    }
-}
-
 // ── The Fill-in sheet ──────────────────────────────────────────────────
 
 /**
@@ -564,7 +531,7 @@ internal fun MyDaySheet(
                     },
                     nowCard = { f, close -> NowCard(f, today, { onNote("now_$f", it) }, { onDismiss(); onBreathe() }, close) },
                 )
-                if (loaded) DayForm(date.toString(), es, medTime, medStarted, scope, ::write)
+                if (loaded) DayForm(date.toString(), es, medTime, medStarted, scope, ::write) else Loading()
             }
         }
     }
@@ -694,9 +661,8 @@ internal fun DayFill(
         Column(Modifier.padding(AppSpace.l)) {
             StopSlider("Energy", "flat to wired", held("mood_energy")?.v) { toggle("mood_energy", it) }
             StopSlider("Mood", "low to good", held("mood_valence")?.v) { toggle("mood_valence", it) }
-            val looks = feelingLooks()
             FlowRow(Modifier.padding(top = AppSpace.s), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                FEELINGS.forEach { chip("moment_$it", intakeLabel(it), looks.getValue(it).first) }
+                FEELINGS.forEach { chip("moment_$it", intakeLabel(it), FEELING_ICONS.getValue(it)) }
                 things.forEachIndexed { i, name -> if (name.isNotBlank()) chip("mark_${i + 1}", name, Icons.Rounded.Flag) }
             }
         }

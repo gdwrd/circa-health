@@ -17,9 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.DirectionsBike
-import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
@@ -29,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -39,6 +35,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import com.nsheremet.circa.Prefs.ringAddress
@@ -58,28 +56,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
-import com.patrykandpatrick.vico.compose.common.fill
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
-import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
-import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -184,7 +171,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
         item {
             val pts = hr.orEmpty()
             Section("Through the day") {
-                if (pts.isEmpty()) { if (loaded) Empty() } else {
+                if (pts.isEmpty()) { if (hr != null) Empty() else if (!Api.unreachable.value) Loading() } else {
                     val t0 = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond().toDouble()
                     // x = 5 min slots since midnight (0..287); labels land on 12 AM / 6 AM / 12 PM / 6 PM.
                     // Doses whose active window reaches into the day, in chart x.
@@ -203,7 +190,9 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                     val holes = heartHoles(xy.map { it.first })
                     // Each stretch between two holes is its own line, so a time without readings stays blank.
                     val runs = (listOf(-1.0) + holes.map { it.first } + 288.0).zipWithNext { a, b -> xy.filter { it.first > a && it.first <= b } }.filter { it.isNotEmpty() }
-                    Chart(
+                    val (low, high) = pts.minBy { it.second } to pts.maxBy { it.second }
+                    val spoken = "Heart rate through the day, lowest ${low.second.roundToInt()} bpm at ${clock(low.first)}, highest ${high.second.roundToInt()} bpm at ${clock(high.first)}"
+                    Box(Modifier.semantics { contentDescription = spoken }) { Chart(
                         runs, c.heart, 72, 0, x = 0.0..287.0,
                         decorations = listOfNotNull(
                             settling.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.sleepBand.toArgb(), alpha = (c.sleepBand.alpha * 255).roundToInt(), line = false) },
@@ -213,7 +202,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                             windows.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb()) },
                         ),
                         marker = { x -> "${byX[x]?.roundToInt()} bpm · ${clock(t0 + x * SLOT_S)}" },
-                    ) { x -> clock(t0 + x * SLOT_S).replace(":00 ", " ") }
+                    ) { x -> clock(t0 + x * SLOT_S).replace(":00 ", " ") } }
                     // Key to the bands, each swatch painted as DoseWindows paints its band: fill alpha, start line where it has one.
                     val legend = listOfNotNull(
                         windows.takeIf { it.isNotEmpty() }?.let { Triple("Dose", second to 20, true) },
@@ -449,7 +438,7 @@ internal fun BreathingCard(breaths: List<JsonObject>) {
                 val more = pts.isNotEmpty() || felt.isNotEmpty()
                 Column {
                     GroupRow(
-                        "${clock(start)} · ${b["rounds"].num()?.roundToInt() ?: 0} rounds · ${secs / 60}:%02d".format(secs % 60),
+                        "${clock(start)} · ${count(b["rounds"].num()?.roundToInt() ?: 0, "round")} · ${secs / 60}:%02d".format(secs % 60),
                         (if (hr0 != null && hr1 != null) "Heart rate ${hr0.roundToInt()} to ${hr1.roundToInt()} bpm" else "No heart rate") +
                             if (s0 != null && s1 != null) "\nStress ${s0.roundToInt()} to ${s1.roundToInt()}" else "",
                         lead = {

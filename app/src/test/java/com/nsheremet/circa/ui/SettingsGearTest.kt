@@ -72,7 +72,7 @@ class SettingsGearTest {
     }
 
     @Test fun everyGroupOpensItsPageAndBackReturns() {
-        show { SettingsScreen({ true }, {}, "Today") {} }
+        show { SettingsScreen({ true }, {}) {} }
         listOf("Ring", "Phone sensors", "You", "Today and logging", "Reports", "Notifications", "Appearance", "Server and data", "About").forEach { page ->
             rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(page) and hasClickAction())
             rule.onNode(hasText(page) and hasClickAction()).performClick()
@@ -88,7 +88,7 @@ class SettingsGearTest {
     @Test fun appearanceChangesTheAppAtOnce() {
         val ctx = RuntimeEnvironment.getApplication()
         var page = Color.Unspecified
-        show { page = AppTheme.colors.background; SettingsScreen({ true }, {}, "Today", "Appearance") {} }
+        show { page = AppTheme.colors.background; SettingsScreen({ true }, {}, "Appearance") {} }
         rule.onNodeWithText("Circa").performClick()
         rule.runOnIdle { assertEquals(CircaLight.surface, page); assertTrue(ctx.ownColors) }
         rule.onNodeWithText("Dark").performScrollTo().performClick()
@@ -97,13 +97,5 @@ class SettingsGearTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(black)
         rule.onNode(black).performClick()
         rule.runOnIdle { assertEquals(Color.Black, page) }
-    }
-
-    @Test fun firstPageFindsWhatTheOldNamesMeant() {
-        assertEquals("Ring", firstPage("Ring", "Today", ringSet = false, serverSet = false))
-        assertEquals("Server and data", firstPage("Ring", "Today", ringSet = true, serverSet = false))
-        assertEquals("You", firstPage("You", "Today", ringSet = true, serverSet = true))
-        assertEquals("Reports", firstPage(null, "Reports", ringSet = true, serverSet = true))
-        assertEquals(null, firstPage(null, "Sleep", ringSet = true, serverSet = true))
     }
 }

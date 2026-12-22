@@ -109,8 +109,9 @@ fun InsightsScreen(header: @Composable () -> Unit) {
     LaunchedEffect(Unit) { load(); loaded = true }
     LargeTitleScaffold("Trends", refreshing = refreshing, onRefresh = {
         scope.launch { refreshing = true; try { load() } finally { refreshing = false } }
-    }) {
+    }, subtitle = trendsSubtitle(ctx)) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
+        if (!loaded && insights == null) loading()
         exp?.let { x ->
             item {
                 ExperimentCard(
@@ -396,7 +397,7 @@ internal fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Un
                 val d = e?.get("delta").num()
                 val strong = e?.get("strong").str() == "true"
                 if (e != null && d != null) {
-                    Text(circa(metricDelta(metric, d, e["pct"].num())), style = if (strong) AppType.display else AppType.title)
+                    (if (strong) AppType.display else AppType.title).let { Text(circa(metricDelta(metric, d, e["pct"].num()), it), style = it) }
                     sentence(kind, e)?.let { Text(it, style = AppType.subhead) }
                 }
                 if (!strong) Text("No clear difference in this test.", style = AppType.subhead)

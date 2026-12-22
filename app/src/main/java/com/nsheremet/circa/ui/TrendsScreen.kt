@@ -1,5 +1,6 @@
 package com.nsheremet.circa.ui
 
+import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,7 +115,7 @@ private class Pts(val first: LocalDate, val last: LocalDate, val v: List<Pair<Do
 
 private fun parse(json: JsonElement?, div: Double): Pts? {
     val pts = (json.obj()?.get("points") as? JsonArray)?.mapNotNull { e -> e.obj()?.let { o -> day(o["date"])?.let { it to o } } } ?: return null
-    // From the first day with a value, as trend() in Theme.kt.
+    // From the first day with a value, as trend() in Charts.kt.
     val first = pts.firstOrNull { it.second["value"].num() != null }?.first ?: return null
     fun col(k: String) = pts.filter { it.first >= first }.mapNotNull { (d, o) -> o[k].num()?.let { (d.toEpochDay() - first.toEpochDay()).toDouble() to it / div } }
     return Pts(first, pts.last().first, col("value"))
@@ -196,15 +198,12 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
         door = false
     }
 
-    val today = LocalDate.now()
-    val dates = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-    val synced = ctx.lastSyncMs.takeIf { DateUtils.isToday(it) }?.let { " · synced ${clock(it / 1000.0)}" }.orEmpty()
     LargeTitleScaffold("Trends", refreshing = refreshing, onRefresh = {
         scope.launch {
             refreshing = true
             try { loadWeek(); load(); Api.month(ctx, ym).obj()?.let { month = it } } finally { refreshing = false }
         }
-    }, subtitle = "${today.minusDays(6).format(dates)} – ${today.format(dates)}$synced") {
+    }, subtitle = trendsSubtitle(ctx)) {
         item { header() }
         // One item, so that the explorer exists, and can be scrolled to, while it is still off the screen.
         item {
@@ -217,6 +216,14 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
             }
         }
     }
+}
+
+/** "16 Dec – 22 Dec · synced 19:32": the week Trends starts with. */
+internal fun trendsSubtitle(ctx: Context): String {
+    val today = LocalDate.now()
+    val dates = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+    val synced = ctx.lastSyncMs.takeIf { DateUtils.isToday(it) }?.let { " · synced ${clock(it / 1000.0)}" }.orEmpty()
+    return "${today.minusDays(6).format(dates)} – ${today.format(dates)}$synced"
 }
 
 private val RANGES = listOf(30, 90, 365)
@@ -238,7 +245,7 @@ private fun Explorer(
             }
             Box(Modifier.padding(top = AppSpace.s)) { Segmented(listOf("30 D", "90 D", "1 Y"), RANGES.indexOf(days)) { onDays(RANGES[it]) } }
         }
-        if (!loaded) return@Section Box(Modifier.height(300.dp))
+        if (!loaded) return@Section Box(Modifier.height(300.dp), contentAlignment = Alignment.Center) { Loading() }
         if (d == null || d.v.isEmpty()) return@Section Text(
             "Not enough data yet", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(AppSpace.l),
         )
@@ -271,7 +278,7 @@ private fun Explorer(
                 horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    Text(m.figure(avg), style = AppType.largeTitle, modifier = Modifier.alignByBaseline())
+                    Text(m.figure(avg, AppType.largeTitle), style = AppType.largeTitle, modifier = Modifier.alignByBaseline())
                     if (m.unit.isNotEmpty()) Text(m.unit, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                 }
                 Text("Average of $count\n$word", style = AppType.footnote, color = c.secondaryLabel)
@@ -282,7 +289,7 @@ private fun Explorer(
 }
 
 @Composable
-private fun Metric.figure(v: Double) = format(v).let { if (estimate) circa(it) else AnnotatedString(it) }
+private fun Metric.figure(v: Double, style: TextStyle? = null) = format(v).let { if (estimate) circa(it, style) else AnnotatedString(it) }
 
 /** What was logged as [name], on a hairline of its own under the plot: a notch at each of [at] (0..1) along [plot], where the chart has its first and last day in px (null until it is drawn). */
 @Composable
@@ -367,14 +374,14 @@ private fun stepsText(v: Double) = if (v >= 10_000) "${(v / 1000).roundToInt()} 
 
 private val SCORES = listOf("sleep" to "Sleep", "readiness" to "Readiness", "activity" to "Activity")
 
-/** "Sleep ▲2 · Readiness ▼1 · Activity the same": the score means of [w] against its `previous` block (week and month); null without one to compare. */
+/** "Sleep up 2 · Readiness down 1 · Activity the same": the score means of [w] against its `previous` block (week and month); null without one to compare. */
 internal fun changes(w: JsonObject): String? = SCORES.mapNotNull { (k, label) ->
     val v = w["means"].obj()?.get(k).num()?.roundToInt() ?: return@mapNotNull null
     val p = w["previous"].obj()?.get("means").obj()?.get(k).num()?.roundToInt() ?: return@mapNotNull null
-    label + if (v > p) " ▲${v - p}" else if (v < p) " ▼${p - v}" else " the same"
+    label + if (v > p) " up ${v - p}" else if (v < p) " down ${p - v}" else " the same"
 }.joinToString(" · ").ifEmpty { null }
 
-private fun count(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
+internal fun count(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
 
 /** Closed: the month's three score means and their change (or learning). Open: MonthPicker, best week, totals, workouts, journal effects. */
 @Composable
@@ -446,7 +453,7 @@ private fun MonthCard(mo: JsonObject, ym: YearMonth, open: Boolean, onToggle: ()
                 val who = if (k == "sick") "Feeling unwell" else KIND_LABEL[k] ?: k
                 // Scores read as plain points ("sleep score −6"), the rest in their unit.
                 val change = if (met.endsWith("_score")) d.roundToInt().let { if (it < 0) "−${-it}" else "+$it" } else metricDelta(met, d, null)
-                "$who → ${METRIC[met]?.second ?: met.replace('_', ' ')} $change over ${count(e["n_with"].num()?.toInt() ?: 0, "night")}"
+                "$who: ${METRIC[met]?.second ?: met.replace('_', ' ')} $change over ${count(e["n_with"].num()?.toInt() ?: 0, "night")}"
             }.joinToString("\n"))
         }
     }

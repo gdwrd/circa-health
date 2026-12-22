@@ -2,6 +2,7 @@ package com.nsheremet.circa.ui
 
 import android.content.Context
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
@@ -52,7 +53,6 @@ import com.nsheremet.circa.SampleStore
 import com.nsheremet.circa.pushSample
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -81,7 +81,6 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.selected
 import androidx.glance.appwidget.updateAll
 import com.nsheremet.circa.Prefs.todayJson
 import com.nsheremet.circa.Prefs.todayJsonMs
@@ -133,7 +132,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -248,7 +246,7 @@ private fun synced(ms: Long): String {
     return "synced " + if (on == LocalDate.now()) clock(ms / 1000.0) else on.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
 }
 
-/** Opens a tab the way a notification does; MainActivity is singleTop. */
+/** Opens a tab the way a notification does; MainActivity is singleTop. [date] is the day, or for `body` the segment. */
 private fun Context.openLink(open: String, date: String? = null) =
     startActivity(android.content.Intent(this, com.nsheremet.circa.MainActivity::class.java).putExtra("open", open).putExtra("date", date))
 
@@ -264,7 +262,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
     val ringSet = !ctx.ringAddress.isNullOrBlank()
     val serverSet = ctx.vmUrl.isNotBlank()
     if (backend != true) {
-        if (ringSet && serverSet) return PlaceholderTab("Today", backend)
+        if (ringSet && serverSet) return NoBackendTab("Today", backend)
         return LargeTitleScaffold("Today") { item { SetupCard(ringSet, serverSet, false, onSetup) } }
     }
     // The Settings gear comes from LargeTitleScaffold (via LocalOpenSettings); Breathe is on the reply card.
@@ -331,7 +329,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         scope.launch { refreshing = true; try { load() } finally { refreshing = false } }
     }, subtitle = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) + " · " + synced(ctx.lastSyncMs)) {
         if (!ringSet || !serverSet) item { SetupCard(ringSet, serverSet, birthSet, onSetup) }
-        val d = data ?: return@LargeTitleScaffold
+        val d = data ?: return@LargeTitleScaffold loading()
         // Until the 14-day baseline is full (backend "learning" ends at 5 days, when baselines start).
         val n = d["baseline_days"].str()?.substringBefore('/')?.toIntOrNull() ?: 0
         val day = d["date"].str().orEmpty() // the server's day, never the phone's clock
@@ -430,8 +428,8 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
 /** A figure inside a ring; it shrinks to [room], so a large font never runs over the stroke. */
 @Composable
 private fun RingFigure(score: Int?, style: TextStyle, room: Dp) = Text(
-    if (score == null) AnnotatedString("—") else circa("$score"), Modifier.widthIn(max = room), maxLines = 1, softWrap = false, style = style,
-    autoSize = TextAutoSize.StepBased(9.sp, style.fontSize, 0.5.sp),
+    if (score == null) AnnotatedString("—") else circa("$score", style), Modifier.widthIn(max = room), maxLines = 1, softWrap = false, style = style,
+    autoSize = TextAutoSize.StepBased(6.sp, style.fontSize, 0.5.sp),
 )
 
 /** The answer first: the readiness ring, beside it the word, one sentence and the usual band; then "why" and the way into the day's report. */
@@ -527,7 +525,7 @@ private fun TwoScores(d: JsonObject) {
     }
 }
 
-/** The last readings, each on its usual band where its days are known; a row opens its trend, blood oxygen the Sleep tab. [hr] = today's pulse. */
+/** The last readings, each on its usual band where its days are known; a row opens its trend, blood oxygen the Sleep tab, heart rate and stress the Body tab. [hr] = today's pulse. */
 @Composable
 private fun Vitals(d: JsonObject, past: Map<String, List<Double>>, temps: List<Double>, hr: List<Double>) {
     val ctx = LocalContext.current
@@ -552,12 +550,15 @@ private fun Vitals(d: JsonObject, past: Map<String, List<Double>>, temps: List<D
             val bpm = now?.get("hr").num()?.roundToInt()
             GroupRow(
                 "Heart rate", if (hr.isEmpty()) "No readings yet today" else "Today ${whole(hr.min())}–${whole(hr.max())}",
-                value = bpm?.let { "$it bpm" } ?: "—", trailing = if (hr.isEmpty()) null else ({ Sparkline(hr, null) }),
-            )
+                value = bpm?.let { "$it bpm" } ?: "—", trailing = if (hr.isEmpty()) null else ({
+                    Sparkline(hr, null)
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AppTheme.colors.secondaryLabel)
+                }),
+            ) { ctx.openLink("body", "heart") }
             val st = d["stress"].obj()
             val most = listOf("restored", "relaxed", "engaged", "stressed").filter { (st?.get(it).num() ?: 0.0) > 0 }.maxByOrNull { st?.get(it).num() ?: 0.0 }
             val stressed = ((st?.get("stressed_hours").num() ?: 0.0) * 60).roundToInt()
-            GroupRow("Stress", if (most == null) "No readings yet today" else "Mostly $most" + if (stressed > 0) " · stressed for ${duration(stressed)}" else "")
+            GroupRow("Stress", if (most == null) "No readings yet today" else "Mostly $most" + if (stressed > 0) " · stressed for ${duration(stressed)}" else "") { ctx.openLink("body", "stress") }
         }
     }
 }
@@ -644,7 +645,6 @@ private fun DaySoFar(d: JsonObject, body: DayBody?, evening: Boolean, today: Lis
     val haptic = LocalHapticFeedback.current
     val zone = ZoneId.systemDefault()
     val now = d["now"].obj()
-    val feel = feelingLooks()
     val had = INTAKES.associate { it.first to it.third }
     var fix by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
     var fixed by remember { mutableIntStateOf(0) } // re-reads the store after a fix, even when `/today` comes back the same
@@ -672,7 +672,7 @@ private fun DaySoFar(d: JsonObject, body: DayBody?, evening: Boolean, today: Lis
                 t, "Dose", now?.get("dose_end").str()?.takeIf { t.format(DateTimeFormatter.ofPattern("HH:mm")) == now?.get("dose").str() }?.let { "Active until c. ${clock(it)}" },
                 Icons.Rounded.Medication, onTap = onFill,
             )
-            else -> DayRow(t, intakeLabel(k), null, feel[k]?.first ?: had[k] ?: Icons.Rounded.HorizontalRule, onTap = fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
+            else -> DayRow(t, intakeLabel(k), null, FEELING_ICONS[k] ?: had[k] ?: Icons.Rounded.HorizontalRule, onTap = fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
         }
     } +
         workouts.mapNotNull { w ->
@@ -1097,9 +1097,7 @@ internal fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted:
     fun run(block: suspend () -> Boolean) = write { if (!block()) notSaved(ctx) }
     @Composable fun switches(rows: List<Triple<String, String, ImageVector>>) = rows.forEach { (kind, label, icon) ->
         val e = es.firstOrNull { it.kind == kind }
-        WholeDayRow(label, kind, icon, {
-            DaySwitch(e != null) { on -> run { if (on) Api.addJournal(ctx, date, kind) != null else e == null || Api.deleteJournal(ctx, e.id) } }
-        })
+        WholeDayRow(label, kind, icon, e != null, { on -> run { if (on) Api.addJournal(ctx, date, kind) != null else e == null || Api.deleteJournal(ctx, e.id) } })
     }
     val doses = es.filter { it.kind == "medication" }.sortedBy { it.value }
     var editing by remember { mutableStateOf<Entry?>(null) }
@@ -1161,10 +1159,8 @@ internal fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted:
         Group {
             val shownKinds = asked(es, ctx.hiddenTiles)
             switches(QUESTIONS.filter { it.first in shownKinds })
-            WholeDayRow("Medication", "medication", Icons.Rounded.Medication, {
-                DaySwitch(doses.isNotEmpty()) { on ->
-                    run { if (on) Api.addJournal(ctx, date, "medication", medTime) != null else doses.map { Api.deleteJournal(ctx, it.id) }.all { it } }
-                }
+            WholeDayRow("Medication", "medication", Icons.Rounded.Medication, doses.isNotEmpty(), { on ->
+                run { if (on) Api.addJournal(ctx, date, "medication", medTime) != null else doses.map { Api.deleteJournal(ctx, it.id) }.all { it } }
             })
             doses.forEachIndexed { i, d ->
                 GroupRow(if (i == 0) "Dose" else if (i == 1) "Second dose" else "Dose ${i + 1}", lead = { Spacer(Modifier.width(40.dp)) }, trailing = {
@@ -1223,13 +1219,16 @@ internal fun NumField(value: String, placeholder: String, onChange: (String) -> 
     )
 }
 
-/** One row of "The whole day": [icon], [label], a button that opens one line of why, then [trailing], or [below] for what needs the full width. */
+/** One row of "The whole day": [icon], [label], a button that opens one line of why, then a switch when [checked] is set (the whole row flips it), or [below] for what needs the full width. */
 @Composable
-private fun WholeDayRow(label: String, kind: String, icon: ImageVector, trailing: @Composable () -> Unit = {}, below: @Composable ColumnScope.() -> Unit = {}) {
+internal fun WholeDayRow(label: String, kind: String, icon: ImageVector, checked: Boolean? = null, onCheck: (Boolean) -> Unit = {}, below: @Composable ColumnScope.() -> Unit = {}) {
     val c = AppTheme.colors
+    val haptic = LocalHapticFeedback.current
+    var on by remember(checked) { mutableStateOf(checked) } // flips at once; the journal re-keys it after the reload
     var why by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s),
+        Modifier.fillMaxWidth().then(on?.let { v -> Modifier.toggleable(v, role = Role.Switch) { haptic.tick(); on = it; onCheck(it) } } ?: Modifier)
+            .heightIn(min = 64.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s),
         horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
     ) {
         LeadIcon(icon)
@@ -1237,20 +1236,12 @@ private fun WholeDayRow(label: String, kind: String, icon: ImageVector, trailing
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label, style = AppType.body, modifier = Modifier.weight(1f))
                 IconButton({ why = !why }) { Icon(Icons.Outlined.Info, "Why: $label", tint = c.secondaryLabel, modifier = Modifier.size(20.dp)) }
-                trailing()
+                on?.let { AppSwitch(it) }
             }
             AnimatedVisibility(why) { Text(WHY[kind].orEmpty(), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(bottom = AppSpace.xs)) }
             below()
         }
     }
-}
-
-/** The switch flips at once; the journal re-keys it after the reload. */
-@Composable
-private fun DaySwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
-    val haptic = LocalHapticFeedback.current
-    var on by remember(checked) { mutableStateOf(checked) }
-    AppSwitch(on, { haptic.tick(); on = it; onChange(it) })
 }
 
 // Same words as backend notify.LOGGED, so the card and the notification read alike.
@@ -1349,7 +1340,7 @@ private fun WhatIfRing(name: String, b: JsonObject, modifier: Modifier) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$name: readiness $median, usually $lo to $hi." }) {
                 val w = 3.dp.toPx()
-                drawArc(c.readinessLight, -60f - 3f * lo, -(3f * (hi - lo)).coerceAtLeast(1f), false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
+                drawArc(c.readiness, -60f - 3f * lo, -(3f * (hi - lo)).coerceAtLeast(1f), false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
             }
             // The line around it already says the number to TalkBack.
             ScoreRing(median / 100f, Modifier.size(60.dp).clearAndSetSemantics {}) { Text(circa("$median"), style = AppType.headline) }
@@ -1552,18 +1543,12 @@ private fun NoteDialog(note: String?, onDismiss: () -> Unit, onNote: (String) ->
 
 internal val FEELINGS = listOf("overstimulated", "numb", "anxious", "irritable", "focused", "foggy")
 
-/** Each feeling's icon and colour: the six offered, then the old four, no longer offered but held by earlier days. */
-@Composable
-internal fun feelingLooks(): Map<String, Pair<ImageVector, Color>> {
-    val c = AppTheme.colors
-    return mapOf(
-        "overstimulated" to (Icons.Rounded.GraphicEq to c.overstimulated), "numb" to (Icons.Rounded.AcUnit to c.numb),
-        "anxious" to (Icons.Rounded.Air to c.anxious), "irritable" to (Icons.Rounded.LocalFireDepartment to c.irritable),
-        "focused" to (Icons.Rounded.TrackChanges to c.focused), "foggy" to (Icons.Rounded.Cloud to c.foggy),
-        "tired" to (Icons.Rounded.Bedtime to c.sleep), "flat" to (Icons.Rounded.HorizontalRule to c.stageCore),
-        "wired" to (Icons.Rounded.Bolt to c.stageAwake), "good" to (Icons.Rounded.WbSunny to c.readiness),
-    )
-}
+/** Each feeling's icon: the six offered, then the old four, no longer offered but held by earlier days. */
+internal val FEELING_ICONS = mapOf(
+    "overstimulated" to Icons.Rounded.GraphicEq, "numb" to Icons.Rounded.AcUnit, "anxious" to Icons.Rounded.Air,
+    "irritable" to Icons.Rounded.LocalFireDepartment, "focused" to Icons.Rounded.TrackChanges, "foggy" to Icons.Rounded.Cloud,
+    "tired" to Icons.Rounded.Bedtime, "flat" to Icons.Rounded.HorizontalRule, "wired" to Icons.Rounded.Bolt, "good" to Icons.Rounded.WbSunny,
+)
 
 /** The reply card (`now_<key>` note) a scale tap opens: Energy 1-2 tired, Energy 5 wired, Mood 1-2 low; else none. */
 internal fun replyFor(scale: String, v: Int) = when {
@@ -1612,7 +1597,7 @@ internal fun StopSlider(name: String, ends: String, value: Int?, onPick: (Int) -
     )
 }
 
-/** The "I had" chips in order: kind (`moment_<kind>`, or "dose" = a medication journal row), label, icon. Settings › My day tiles hides any of them. */
+/** The "I had" chips in order: kind (`moment_<kind>`, or "dose" = a medication journal row), label, icon. Settings › Today and logging hides any of them. */
 internal val INTAKES = listOf(
     Triple("coffee", "Coffee", Icons.Rounded.Coffee), Triple("alcohol", "Alcohol", Icons.Rounded.WineBar),
     Triple("meal", "Meal", Icons.Rounded.Restaurant), Triple("dose", "Dose", Icons.Rounded.Medication),

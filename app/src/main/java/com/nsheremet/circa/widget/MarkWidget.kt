@@ -46,7 +46,7 @@ private val NAMES = stringPreferencesKey("names") // only the redraw trigger; th
 private const val HOUR_MS = 60 * 60 * 1000L
 
 /**
- * Home-screen widget: one tap marks the first named thing (Settings › Things to mark). Undo is in the app.
+ * Home-screen widget: one tap marks the first named thing (Settings › Today and logging). Undo is in the app.
  * shortcut: slot 1 only (the first named thing), add a configuration screen if a second thing needs a widget
  */
 class MarkWidget : GlanceAppWidget() {

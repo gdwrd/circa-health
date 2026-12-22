@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -92,10 +94,10 @@ internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: Im
     colors = FilterChipDefaults.filterChipColors(labelColor = AppTheme.colors.label, iconColor = AppTheme.colors.tint),
 )
 
-/** The Material switch with a check or a cross in its thumb. */
+/** The Material switch with a check or a cross in its thumb. It only shows the state: the row it ends is what is tapped, so that TalkBack reads both as one. */
 @Composable
-internal fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) = Switch(
-    checked, onChange, enabled = enabled,
+internal fun AppSwitch(checked: Boolean, enabled: Boolean = true) = Switch(
+    checked, null, enabled = enabled,
     thumbContent = { Icon(if (checked) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(SwitchDefaults.IconSize)) },
 )
 
@@ -132,7 +134,7 @@ internal fun Group(modifier: Modifier = Modifier, content: @Composable () -> Uni
     }
 }
 
-/** Row of a [Group]: [icon] in a circle (or any [lead]), title over [supporting], then [value] and [trailing]; a row that opens something ends in a chevron. */
+/** Row of a [Group]: [icon] in a circle (or any [lead]), title over [supporting], then [value] and [trailing]; a row that opens something ends in a chevron. With [checked] the whole row is a switch. */
 @Composable
 internal fun GroupRow(
     title: String,
@@ -142,12 +144,17 @@ internal fun GroupRow(
     value: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    checked: Boolean? = null,
+    onCheck: (Boolean) -> Unit = {},
     onClick: (() -> Unit)? = null,
 ) {
     val c = AppTheme.colors
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
-            .then(if (onClick != null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                if (checked != null) Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheck)
+                else if (onClick != null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick) else Modifier,
+            )
             .heightIn(min = 64.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s),
         horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -157,6 +164,19 @@ internal fun GroupRow(
             if (!supporting.isNullOrEmpty()) Text(supporting, style = AppType.subhead, color = c.secondaryLabel)
         }
         if (value != null) Text(value, style = AppType.headline)
-        if (trailing != null) trailing() else if (onClick != null && enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
+        if (checked != null) AppSwitch(checked, enabled) else if (trailing != null) trailing() else if (onClick != null && enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
+    }
+}
+
+/** One choice of a dialog's list: the chosen one is in primary with a check. */
+@Composable
+internal fun PickRow(text: String, chosen: Boolean, onClick: () -> Unit) {
+    val color = if (chosen) AppTheme.colors.tint else AppTheme.colors.label
+    Row(
+        Modifier.fillMaxWidth().selectable(chosen, role = Role.RadioButton, onClick = onClick).padding(vertical = AppSpace.m),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = AppType.body, color = color, modifier = Modifier.weight(1f))
+        if (chosen) Icon(Icons.Rounded.Check, null, tint = color)
     }
 }

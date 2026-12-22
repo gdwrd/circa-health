@@ -63,9 +63,12 @@ internal fun bandPosition(value: Double, usual: ClosedFloatingPointRange<Double>
 
 internal fun whole(v: Double) = "%,d".format(v.roundToInt())
 
-/** "52–57", or "54" when both limits read the same. */
-internal fun rangeText(usual: ClosedFloatingPointRange<Double>, format: (Double) -> String = ::whole): String =
-    listOf(format(usual.start), format(usual.endInclusive)).distinct().joinToString("–")
+/** "52–57", or "54" when both limits read the same; minutes name their unit once, "0–30 min". */
+internal fun rangeText(usual: ClosedFloatingPointRange<Double>, format: (Double) -> String = ::whole): String {
+    val (lo, hi) = format(usual.start) to format(usual.endInclusive)
+    val minutes = listOf(lo, hi).all { it.endsWith(" min") && 'h' !in it }
+    return if (lo == hi) lo else (if (minutes) lo.removeSuffix(" min") else lo) + "–" + hi
+}
 
 /** "In your usual · 52–57", or "Learning your usual" without a range. */
 internal fun usualText(value: Double?, usual: ClosedFloatingPointRange<Double>?, format: (Double) -> String = ::whole): String = when {

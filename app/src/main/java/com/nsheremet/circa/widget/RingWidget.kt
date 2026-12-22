@@ -43,6 +43,7 @@ import com.nsheremet.circa.Prefs.todayJson
 import com.nsheremet.circa.Prefs.todayJsonMs
 import com.nsheremet.circa.ui.RING_DOT
 import com.nsheremet.circa.ui.RING_SPAN
+import com.nsheremet.circa.ui.RingSizes
 import com.nsheremet.circa.ui.RingState
 import com.nsheremet.circa.ui.calmWord
 import com.nsheremet.circa.ui.ringArc
@@ -144,27 +145,28 @@ private fun Ring(d: JsonObject?, label: String, key: String, size: Dp, calm: Boo
         Image(ImageProvider(stroke), null, GlanceModifier.fillMaxSize(), colorFilter = ColorFilter.tint(c.primary))
         if (!calm && !pending) Row(verticalAlignment = Alignment.Bottom) {
             // An estimate, written as circa() writes it; Glance text has no spans.
-            if (score != null) Text("c. ", GlanceModifier.padding(bottom = (size.value * 0.03f).dp), TextStyle(color = c.onSurfaceVariant, fontSize = (size.value * 0.15f).sp))
+            if (score != null) Text("c. ", GlanceModifier.padding(bottom = (size.value * 0.03f).dp), TextStyle(color = c.onSurfaceVariant, fontSize = maxOf(11f, size.value * 0.15f).sp))
             Text(score?.toString() ?: "–", style = TextStyle(color = c.onSurface, fontSize = (size.value * 0.3f).sp, fontWeight = FontWeight.Bold))
         }
     }
 }
 
-/** The hairline track, and the stroke with its dot, as white masks. Sizes are those of ScoreRing, angles come from [ringArc]; [size] in dp. */
+/** The hairline track, and the stroke with its dot, as white masks. Sizes come from [RingSizes] and angles from [ringArc], as ScoreRing's do; [size] in dp. */
 internal fun ringBitmaps(size: Float, density: Float, progress: Float, state: RingState, nights: Int): Pair<Bitmap, Bitmap> {
     val px = (size * density).roundToInt()
     val track = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val stroke = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val mid = px / 2f
-    val w = maxOf(3 * density, px * 0.09f)
-    val r = mid - w * RING_DOT - density
+    val sizes = RingSizes(px.toFloat(), density)
+    val w = sizes.stroke
+    val r = sizes.radius
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = -1; strokeCap = Paint.Cap.ROUND }
     fun arc(on: Bitmap, a: Float, b: Float, width: Float) {
         p.style = Paint.Style.STROKE
         p.strokeWidth = width
         if (b - a > 0.5f) Canvas(on).drawArc(mid - r, mid - r, mid + r, mid + r, -60f - a, a - b, false, p)
     }
-    val hair = (if (size < 40) 1.5f else 2f) * density
+    val hair = sizes.hair
     if (state == RingState.EMPTY) arc(track, 0f, RING_SPAN, hair)
     else {
         val g = ringArc(progress, state, nights, r / w)
@@ -173,7 +175,7 @@ internal fun ringBitmaps(size: Float, density: Float, progress: Float, state: Ri
         val at = Math.toRadians(-60.0 - g.dot)
         Canvas(stroke).drawCircle(mid + r * cos(at).toFloat(), mid + r * sin(at).toFloat(), w * RING_DOT, p)
         p.alpha = 90 // GlanceTheme has no outlineVariant: outline at 35 % over the background gives its tone, light and dark
-        arc(track, g.dot + Math.toDegrees(((w * RING_DOT + 4 * density) / r).toDouble()).toFloat(), RING_SPAN, hair)
+        arc(track, g.dot + sizes.clear(), RING_SPAN, hair)
     }
     return track to stroke
 }

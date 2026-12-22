@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,10 +25,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Heart, Stress and Mind under one tab titled "Body"; each screen keeps its own loading. */
+/** Heart, Stress and Mind under one tab titled "Body"; each screen keeps its own loading. [link] ("heart" or "stress", from Today) opens that segment on today. */
 @Composable
-fun BodyScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (LocalDate) -> Unit = {}) {
+fun BodyScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (LocalDate) -> Unit = {}, link: String? = null, onLinkHandled: () -> Unit = {}) {
     var seg by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(link) { if (link != null) { seg = if (link == "stress") 1 else 0; onDate(LocalDate.now()); onLinkHandled() } }
     val header = @Composable { Segmented(listOf("Heart", "Stress", "Mind"), seg) { seg = it } }
     when (seg) {
         0 -> HeartScreen(backend, date, onDate, header)
