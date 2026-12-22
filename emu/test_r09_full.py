@@ -1,9 +1,10 @@
-"""The patched R09 images of patch_r09_full.py (tags RT09_3.10.22_ca0002, _ca0003 and _ca0004) in the emulator.  Every
+"""The patched R09 images of patch_r09_full.py (tags RT09_3.10.22_ca0002 .. _ca0005) in the emulator.  Every
 test that takes `built` runs on each: stock behaviour kept, what ca0001 does, the RY02 tests of FW1, FW12, FW4 (auto-off),
 FW6 and FW16, the install through the stock update and the ways back.  The tests that take `ca3` are the motion log's
 (ca0003 only): the RY02 tests of FW8, what the log does to the rest of the flash, what it does with a log area that is
 not blank, and the log across restarts and updates.  The tests that take `ca4` are the optical patches' (ca0004 only):
-light copy, wear state, and a measurement stop at every point of a sample batch.  Nothing here touches a ring.
+light copy, wear state, and a measurement stop at every point of a sample batch.  The tests that take `ca5` are the
+honest values' (ca0005 only), each on stock too.  Nothing here touches a ring.
 
 Run: python -m pytest -q -p no:faulthandler test_r09_full.py
 """
@@ -29,6 +30,9 @@ SITES = {0x83244E: "73b0f0bd", 0x8280A2: "7e70be70", 0x832E76: "00f0c4fa", 0x826
          0x8267C0: "07658200", 0x826730: "905d0000"}                                                # two literals
 LOG_SITE = {0x82731A: "fff74aff"}           # ca0003: qc_app's call of the clock step
 OPT_SITES = {0x8378AA: "fdf7e4f9", 0x836CC6: "01f0f2fa", 0x8366D0: "fff7befc"}    # ca0004: queue read, chip stop, wear detector
+HONEST_CALL = {0x835398: "fff7cbfb"}        # ca0005: the adjusted temperature's store
+HONEST = {0x82A076: "2838b528", 0x82A17E: "962807d2", 0x82A1A4: "fcf712fb", 0x8341F0: "2839b429",       # ca0005: edits in
+          0x83426E: "283db52d", 0x8342E4: "282c06da", 0x834B96: "f1f719fe"}                             # place, no call
 VERSION = bytes([0x93])
 low6 = lambda b: bytes(v & 0xC0 if i % 2 == 0 else v for i, v in enumerate(b))     # FW12 counter bits out
 seq_of = lambda n: (n[3] & 63) | (n[5] & 63) << 6 | (n[7] & 63) << 12
@@ -47,7 +51,7 @@ def built(request):
 def test_build_changes_only_the_hooks_the_tag_the_header_and_the_wrapper(built):
     stock = STOCK.read_bytes()
     assert full.patch(stock, V) == built and (V != 2 or hashlib.sha256(built).hexdigest() == CA2_SHA256)
-    sites = SITES | (LOG_SITE if V >= 3 else {}) | (OPT_SITES if V >= 4 else {})
+    sites = SITES | (LOG_SITE if V >= 3 else {}) | (OPT_SITES if V >= 4 else {}) | (HONEST_CALL | HONEST if V >= 5 else {})
     tags = (0x1D, off(0x827EB8), off(0x82D6F4), off(0x82F0E8))
     assert all(stock[t:t + 6] == b"260420" and built[t:t + 6] == TAG for t in tags)
     assert all(stock[off(s):off(s) + 4].hex() == code for s, code in sites.items())
@@ -62,7 +66,7 @@ def test_build_changes_only_the_hooks_the_tag_the_header_and_the_wrapper(built):
     assert hashlib.sha256(body[0xC:0x174] + body[0x194:0x2F0] + body[0x3F0:]).digest() == body[0x174:0x194]
     end = ca1.BASE + len(body)
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
-    for site in sites.keys() - {0x8267C0, 0x826730}:                # each call goes into the appended code
+    for site in sites.keys() - {0x8267C0, 0x826730} - HONEST.keys():               # each call goes into the appended code
         ins = next(md.disasm(built[off(site):off(site) + 4], site))
         assert ins.mnemonic == "bl" and NEW <= int(ins.op_str[1:], 16) < end, hex(site)
     cb, bss = (struct.unpack_from("<I", built, off(s))[0] for s in (0x8267C0, 0x826730))
@@ -78,7 +82,7 @@ def test_build_changes_only_the_hooks_the_tag_the_header_and_the_wrapper(built):
 @pytest.mark.parametrize("scenario", [
     stock_tests.test_r09_image_boots_to_idle, stock_tests.test_r09_answers_the_phone_as_the_real_ring_did,
     stock_tests.test_r09_real_time_heart_rate_tracks_fake_pulse,
-    lambda: stock_tests.test_r09_temperature_adjustment(33.0, 0xA6)])     # the 13:30 half-hour slot is stored
+    lambda: stock_tests.test_r09_temperature_adjustment(33.0, 0x82 if V >= 5 else 0xA6)])     # the 13:30 half-hour slot is stored
 def test_stock_r09_tests_pass_on_the_built_image(built, monkeypatch, scenario):
     used, emu = [], ringemu.Emu
     monkeypatch.setattr(stock_tests, "R09", CA)
@@ -132,7 +136,7 @@ def test_startup_zeroes_the_patch_ram_and_still_loads_the_overlay(built):
 def test_every_other_sub_type_answers_as_stock(built):
     # Not a1 01 / a1 06: on the R09 they zero the factory calibration.  07 / 08 are the stock R09's own commands, a1 05
     # its own packet (in every raw mode); 0d / 0e are ca0003's, 0a / 0b / 0f ca0004's.  While 07 runs (mode byte 0) we send nothing.
-    ours = {2: (), 3: (0x0D, 0x0E), 4: (0x0A, 0x0B, 0x0D, 0x0E, 0x0F)}[V]
+    ours = {2: (), 3: (0x0D, 0x0E), 4: (0x0A, 0x0B, 0x0D, 0x0E, 0x0F)}[min(V, 4)]
     subs = [s for s in (0x00, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x17, 0xFE) if s not in ours]
     cmds = [(3000 + 100 * i, bytes([0xA1, s])) for i, s in enumerate(subs)]
     cmds += [(4500, bytes([0xA1, 3])), (5000, bytes.fromhex("a1073412")), (8200, bytes([0xA1, 8])),
@@ -959,6 +963,93 @@ def test_measurement_stop_at_every_point_of_a_sample_batch(ca4, copy, cut):
         assert [n[:3] for n in rest(e)] == [n[:3] for n in rest(stock)] and len(rest(e)) > 2 * len(STEPS)
 
 
+# ---- ca0005: honest values (docs/FIRMWARE-R09.md 10).  Every test runs stock too: what it invents, what ca0005 sends.
+CA5 = IMAGE[5]
+PULSE_OUT = 0x83557A                        # the pulse getter's return while the algorithm holds a value (0x83556C)
+chip_reads = lambda e: [ev["t"] for ev in e.trace if ev["kind"] == "bus" and ev.get("dev") == ringemu.VC30 and ev["tx"] == "ff"]
+
+
+@pytest.fixture(scope="module")
+def ca5():
+    out = full.patch(STOCK.read_bytes(), 5)
+    CA5.write_bytes(out)
+    return out
+
+
+def pulse(image, bpm, force=None):
+    """Lying still, heart-rate log on (every 5 minutes), clock 13:29:30, a live 69 01 from 4 s.  With `force` the pulse
+    getter returns that value to every caller: the vendor's algorithm gives no value under 43 on the model's pulse, at
+    any rate.  Returns the 13:30 slot of the log (command 15) and the live values the ring sent once it had one."""
+    old, ringemu.PULSE_BPM = ringemu.PULSE_BPM, bpm
+    try:
+        e = ringemu.Emu(quiet_mem=True, trace=True, image=image, kernel="model")
+        e.still = True
+        for t, c in ((3000, "16020105"), (3500, "01261220132930"), (4000, "6901"), (100000, "15801a276b")): e.command(t, bytes.fromhex(c))
+        if force is not None:
+            e.uc.hook_add(ringemu.UC_HOOK_CODE, lambda uc, *a: uc.reg_write(ringemu.UC_ARM_REG_R0, force), begin=PULSE_OUT, end=PULSE_OUT)
+        go(e, 104000)
+    finally:
+        ringemu.PULSE_BPM = old
+    log = [n for n in e.notified if n[0] == 0x15]
+    slots = log[1][6:15] + b"".join(n[2:15] for n in log[2:]) if log[1:] else bytes(288)     # an empty day: one packet
+    assert len(slots) >= 288 and not any(slots[:162]) and not any(slots[163:])
+    live = [n[3] for n in e.notified if n[:2] == HR and not n[2]]
+    assert len(live) == 61 and not any(live[:51])                   # 500 ms apart; the first 51 carry no value on either
+    return slots[162], set(live[51:])
+
+
+@pytest.mark.parametrize("bpm, force, ours, stock_log, stock_live", [
+    (60, 35, 35, range(40, 50), range(95, 99)),     # under 40: stock stores a random 40..49 and sends a random 95..98
+    (130, None, 130, range(95, 105), [130]),        # over 120 with a still hand: stock stores a random 95..104
+    (60, 0, 0, range(40, 50), range(95, 99))])      # no value: ca0005 stores nothing and sends 0
+def test_pulse_is_stored_and_sent_as_measured(ca5, bpm, force, ours, stock_log, stock_live):
+    log, live = pulse(STOCK, bpm, force)
+    assert log in stock_log and live <= set(stock_live)
+    assert pulse(CA5, bpm, force) == (ours, {ours})
+
+
+def temperature(image, skin_c):
+    """Temperature log on, clock 13:29:00: a live 69 0B from 4 s, stopped at 36 s, a live 69 0C from 38 s, the 13:30
+    measurement from 63.5 s, the day's V2 record at 118 s.  Returns every temperature byte the ring sent or stored."""
+    e = ringemu.Emu(quiet_mem=True, trace=True, image=image, kernel="model")
+    e.skin_c = skin_c
+    for t, c in ((3000, "3a030201"), (3500, "01261220132900"), (4000, "690b"), (36000, "6a0b"), (38000, "690c")): e.command(t, bytes.fromhex(c))
+    e.command(118000, bytes.fromhex("bc2501003e8102"), v2=True)
+    go(e, 120000)
+    assert struct.unpack("<i", e.uc.mem_read(full.TEMP_RAW, 4))[0] == round(skin_c * 10)      # what the driver measured
+    day = b"".join(e.notified_v2)
+    sent = lambda head, i: {n[i] for n in e.notified if n[:2] == bytes.fromhex(head)}
+    return {"live": sent("690b", 3) - {0}, "stopped": sent("6a0b", 2), "all": sent("690c", 8) - {0}, "event": sent("7327", 2),
+            "slots": {i: v for i, v in enumerate(day[8:]) if v}, "ram": e.uc.mem_read(full.TEMP_BYTE, 1)[0]}, e
+
+
+@pytest.mark.parametrize("skin_c, ours, stock", [(33.0, 130, 0xA6), (37.2, 172, 182)])
+def test_temperature_is_stored_and_sent_as_measured(ca5, skin_c, ours, stock):
+    # tenths of a degree minus 200: no squeeze toward 36 under 36.0, no +1.0 from 36.0
+    for image, byte in ((STOCK, stock), (CA5, ours)):
+        got = temperature(image, skin_c)[0]
+        assert got == {"live": {byte}, "stopped": {byte}, "all": {byte}, "event": {byte}, "slots": {27: byte}, "ram": byte}, image.name
+
+
+def test_no_temperature_reading_is_stored_and_sent_as_none(ca5):
+    # The sensor at 5.0 C: under the image's 10.0 C floor, no reading.  Stock stores 36.0 at second 50 of the half-hour
+    # measurement and sends a random 36.0..36.9 live; ca0005 sends 0, stores nothing and ends the measurement as stock.
+    stock, e0 = temperature(STOCK, 5.0)
+    assert stock["live"] and stock["live"] <= set(range(160, 170)) and stock["slots"] == {27: 160} and stock["event"] == {160}
+    got, e = temperature(CA5, 5.0)
+    assert got == {"live": set(), "stopped": {0}, "all": set(), "event": set(), "slots": {}, "ram": 0}
+    assert chip_reads(e)[-1] == chip_reads(e0)[-1] < 116000
+
+
+def test_update_installs_ca0005_over_ca0004_and_the_earlier_commands_answer(ca5, ca4):
+    asks = [(14000, VERSION), (14300, bytes([0xA1, 0x11])), (14600, LOG0E), (14900, WEAR_ASK), (15200, ON), (16200, OFF)]
+    e, flags = update(CA4, [(2500, VERSION), (3000, ca5)] + asks, 17500)
+    assert e.resets == 1 and e.ota["state"] == 5 and flags == [0xFFFF] + INSTALLED and not e.hung
+    assert [n[:15] for n in words(e) if n[0] == 0x93] == [b"\x933.10.22_ca0004", b"\x933.10.22_ca0005"]
+    assert [n[2] for n in a1(e, 0x11)] == list(range(6)) and len(a1(e, 0x0E)) == len(a1(e, 0x0F)) == 1 and a1(e, 0x14) and not a1(e, 0xFF)
+    assert bytes(e.uc.mem_read(ca1.BASE + 4, len(ca5) - ca1.WRAP - 4)) == ca5[ca1.WRAP + 4:]
+
+
 # R09-20: the same on the flash of the user's ring.  firmware/flash_r09.bin and firmware/dump_r09_20261221/ were read off
 # the ring while it ran ca0001 (ringprobe dump, 2026-12-21); they hold its address and calibration and stay local.
 DUMP, PARTS = ringemu.HERE / "firmware" / "flash_r09.bin", ringemu.HERE / "firmware" / "dump_r09_20261221"
@@ -1022,7 +1113,7 @@ def test_ca0001_on_the_ring_flash_answers_as_the_ring(kernel):
 
 @on_the_ring
 @KERNELS
-@pytest.mark.parametrize("name", ["stock", "ca0001", "ca0002", "ca0003", "ca0004"])
+@pytest.mark.parametrize("name", ["stock", "ca0001", "ca0002", "ca0003", "ca0004", "ca0005"])
 def test_update_on_the_ring_flash_installs_restarts_and_answers(kernel, name):
     # From the ring's flash as dumped (ca0001 installed, its staged copy marked used), the phone sends the image.  The
     # flags go the way INSTALLED says, and both copies end as the ring's did after the real install of ca0001: the app

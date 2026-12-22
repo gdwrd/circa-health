@@ -210,7 +210,7 @@ Flash:
 - The staged update file must fit `0x84E000`..`0x872000` (147,456 bytes): the stock image body is 137,580 bytes, so a
   patched image may add at most 9,876 bytes before it reaches the history area. This is the tighter limit.
 - The built images (`emu/patch_r09_full.py`) end at `0x847EC8` (`ca0002`, 1,372 bytes added), `0x8483A0` (`ca0003`,
-  2,612) and `0x848504` (`ca0004`, 2,968 of the 9,876): from `ca0003` on the image runs past `0x848000`, into the range
+  2,612), `0x848504` (`ca0004`, 2,968) and `0x848524` (`ca0005`, 3,000 of the 9,876): from `ca0003` on the image runs past `0x848000`, into the range
   the second bullet calls unnamed.
 - Motion-log area: `0x87D000` is taken (temperature). `0x87E000`..`0x880000` (8 KB, two sectors) is named nowhere in
   the image and reads blank in the emulator. Confidence low until it is read on the ring.
@@ -604,6 +604,7 @@ addresses differ (`emu/R09.md`): never install a `ca000x` build on a ring that r
 | `RT09_3.10.22_ca0002.bin` | 139,032 | `b96499c81480361e4a8144dff2be07bd3d02614fb23174ae8fdc85eec418923b` | `0x847EC8` | crash record (`A1 11`, `A1 13`), every accelerometer sample (`A1 14`), motion-only stream (`A1 15` / `16`), double tap (`A1 09`). The first build that changes the startup: `.bss` length, the scheduler-start call, the watchdog callback | none |
 | `RT09_3.10.22_ca0003.bin` | 140,272 | `e56a53e9ceecdc934332103489d978f8dd81596abd3a13984cdda183d22124ba` | `0x8483A0` | motion log (`A1 0D` / `0E`) | `0x87E000`..`0x880000` |
 | `RT09_3.10.22_ca0004.bin` | 140,628 | `bc1106d0fad4656cc2745a01090b547f42054ae88ba7a9b61c64138267c79ce4` | `0x848504` | light copy (`A1 0A` / `0B` / `0C`), wear state (`A1 0F`) | none new |
+| `RT09_3.10.22_ca0005.bin` | 140,660 | `d2218bdfe81dcc9a2068615c98e1117070d772223d63f44a6a46c506503374a1` | `0x848524` | honest values: pulse and temperature stored and sent as measured (section 10) | none new |
 | `RT09_3.10.22_260420/RT09_3.10.22_260420.bin` | 137,660 | `5e85bb1a2fc0c4d2f25dd7ef8927bf00b17d15c78b60851f0183fe0aa4d71d2e` | `0x84796C` | stock: the way back | |
 | `RT09_3.10.21_251107/RT09_3.10.21_251107.bin` | 137,492 | `ac833c69852ccfeae7b4f4ae18b664d26a036f96ecc23e6111f78b88b11c23f2` | | older stock: the way back with a record on a real ring (`emu/R09-hardware.md` 4) | |
 
@@ -627,13 +628,13 @@ Rebuild and compare: `python emu/patch_r09.py`, `python emu/patch_r09_full.py` (
   the ring's own upper stack: `ca0001` starts without a reset and gives the ring's version texts (`93`, and
   characteristics 2A26 / 2A27 through the ring's stack), the ring's `16 01` answer, its three stored days (`BC 25`),
   and memory reads (`A1 10`) of ROM, flash and RAM return the bytes read from the ring. From there the emulated
-  update installs stock, `ca0001`, `ca0002`, `ca0003` and `ca0004`: each restarts once and answers, the app copy ends
+  update installs stock, `ca0001`, `ca0002`, `ca0003`, `ca0004` and `ca0005`: each restarts once and answers, the app copy ends
   with flag `0x0901` and the staged copy with `0x0801`, as on the ring, with blank flash behind both. Re-installing
   `ca0001` gives the ring's flash back byte for byte, but for the 4 KB block `0x84C000` where the image saves its
-  settings. `ca0002`..`ca0004` start from the ring's free-RAM bytes as from zeros. Nothing found speaks against
+  settings. `ca0002`..`ca0005` start from the ring's free-RAM bytes as from zeros. Nothing found speaks against
   installing `ca0002`, `ca0003` or `ca0004`.
 - Numbers at this point: `emu/test_ringemu.py` 102 passed, 1 skipped; `emu/test_r09_patch.py` + `emu/test_r09_full.py`
-  199 passed with the ring's dump files in place, 183 passed and 16 skipped without them.
+  199 passed with the ring's dump files in place, 183 passed and 16 skipped without them. With `ca0005`: 255 passed with the dump files in place.
 
 ### 9.3 What is a model, not the ring
 
@@ -658,7 +659,7 @@ record) is placed by the config block, not by the app. On the RY02's dump it is 
 slot and the update temp area. The R09's temp area is `0x84E000` and its update handler takes at most `0x24000`
 bytes, so the R09's app slot is `0x826000`..`0x84A000` and its FTL is `0x84A000`..`0x84E000` (`LAYOUT_RT09` in `emu/ringemu.py`). **The
 ring's config block and image table say the same** (R09-20; value by value in `emu/R09.md`). No build reaches the
-FTL: `ca0004` ends at `0x848504` and the builders refuse a file over `0x24050` bytes. A later patch must not grow
+FTL: `ca0005` ends at `0x848524` and the builders refuse a file over `0x24050` bytes. A later patch must not grow
 past `0x84A000`. On the ring `0x847A4C`..`0x84A000` (behind `ca0001`) and `0x87E000`..`0x880000` (the motion log's
 area) are blank.
 
@@ -735,3 +736,48 @@ At every step the way back is the stock 3.10.22 file, or 3.10.21, through the sa
 - Eight stock command bytes new against the RY02 (`05`, `27`, `28`, `51`, `52`, `60`, `7B`, `7C`) are not traced.
 - The blood-oxygen, HRV and stress values of the stock image are not verified (the fake light has no red / infrared
   difference).
+
+## 10. Honest values (`ca0005`)
+
+`ca0005` = `ca0004` plus one redirected call and seven 4-byte edits in place. Where stock invents a pulse or a
+temperature, `ca0005` stores and sends what was measured, or 0. New code: 32 bytes (`0x848504`..`0x848524`). No RAM,
+no new command, no new flash write. Code room left in the app slot: 6,876 bytes (to `0x84A000`); RAM left: 864 bytes
+(`0x20E8A0`..`0x20EC00`), as after `ca0004`.
+
+| Site | Stock | `ca0005` |
+|---|---|---|
+| `0x835398`, the call of `set_temp` (`0x834B32`) behind the adjustment `0x835368` | stores the adjusted reading minus 200: squeezed toward 36.0 below 36.0, +1.0 from 36.0, never under 34.5; 0 outside 20.1..44.9 | calls the new code: byte `0x20C0F4` = the driver's reading (`0x208580`, tenths of a degree) minus 200, kept in 1..255. The adjustment still runs and still decides whether a reading exists (over 10.0, temperature bit set); only its result is dropped |
+| `0x834B96`, half-hour timer `0x834B50`, second 50 with no reading | stores a random 36.0 or 36.1 | goes to the timer's own stop (`0x834B72`): nothing stored, no `73 27` |
+| `0x82A17E`, live `69 0B` | a byte under 35.0 is sent as a random 36.0..36.9 | the byte is sent |
+| `0x82A076`, live `69 01` | a pulse outside 40..220 becomes 0 | the pulse is sent |
+| `0x82A1A4`, every live `69` type but `0A` and `0B` | a value of 0 is sent as a random 95..98 | 0 is sent |
+| `0x8342E4`, scheduled measurement `0x83428C`, awake | under 40: a random 40..49 is stored; over 120 with a still hand: a random 95..104 | the algorithm's value goes to the log |
+| `0x8341F0`, heart-rate log writer `0x8341EC` | stores 40..220 | stores 1..220: 0 is not stored |
+| `0x83426E`, heart-rate log reader `0x83422A` (command `15`) | shows 40..220 | shows 1..220 |
+
+Byte formats are stock's: pulse in beats, temperature in tenths of a degree minus 200. The app's decoding holds; the
+values change (33.0 on the skin: `A6` on stock, `82` here; 37.2: `B6` and `AC`).
+
+**The vendor's algorithms read what they read on stock.** Checked in the image and in the emulator:
+
+- The pulse getter `0x83556C` and the algorithm's state are not touched: the sleep library (`0x84417C`, `0x8442F6`,
+  `0x8444DC`) and the activity code (`0x830866`) get the same value.
+- The heart-rate log: its descriptor (`0x845560`) is named once (`0x8344A0`) and used by the writer and the reader
+  above only, and the reader's one caller is command `15` (`0x82C02C`).
+- The temperature byte `0x20C0F4`: a read hook over a run with a live and a half-hour measurement saw two readers,
+  the getter `0x834B4C` (its six callers all build packets) and the half-hour store. The raw reading `0x208580` is
+  read by the adjustment and by the new code.
+
+**Left as stock, still invented or altered:**
+
+- `69 06`: the value is the pulse plus a random -1..+1 (`0x82A426`, `0x82A4B6`, `0x82A4EE`, `0x82A598`).
+- Live HRV and stress (`69 08`, `69 0A`, bytes 4 and 5 of `69 0C`): replaced by a random 30..49 when out of range.
+- `69 0C` bytes 9 and 10: a blood-pressure pair `0x83460E` computes from the pulse and a random number (about
+  90..140 and 60..90). No sensor is behind it.
+- In sleep the scheduled measurement stores a value under 70 and measures once more otherwise: stock's rule, no random.
+- A stored temperature byte `FF` (45.5 and over) reads back as 0: the history reader `0x834AE0` does that.
+
+**Emulator limits.** The vendor's algorithm gives no pulse under 43 on the model's light, at any model rate, so the
+tests for 35 and for 0 set the getter's return value (both images). Pulse 130 with a still hand, and every
+temperature case, come from the model through the driver. The random generator is the image's own (state in RAM):
+with fewer calls the later random bytes (the `69 0C` pair) differ from stock's in the same run.

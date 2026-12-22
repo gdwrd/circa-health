@@ -1,4 +1,4 @@
-"""Builds the patched Colmi R09 update files from stock RT09_3.10.22_260420: tags RT09_3.10.22_ca0002, _ca0003 and _ca0004.
+"""Builds the patched Colmi R09 update files from stock RT09_3.10.22_260420: tags RT09_3.10.22_ca0002 .. _ca0005.
 
 ca0002 (no flash write, no optical hook): what ca0001 has (a1 10 memory read, a1 12 AON read) plus, ported from the RY02 set (patch_fw.py, where each is described):
 
@@ -28,6 +28,15 @@ ca0004 = ca0003 plus the optical patches (docs/FIRMWARE-R09.md section 8), no ne
         at the last change).
   FW17  not ported: the R09 has no such race (section 8).
 
+ca0005 = ca0004 plus "honest values" (docs/FIRMWARE-R09.md section 10), no new command, RAM or flash write: what is stored
+and sent is what was measured.
+
+  pulse  the 5-minute log (command 15) holds the algorithm's value, 1..220: no random 40..49 under 40, no random 95..104
+         over 120; nothing found stores nothing.  The 69 replies carry it too, and a 0 stays 0 (no 95..98).
+  temp   the half-hour byte (bc 25) and the live byte (69 0b, 69 0c, 73 27) are the sensor's tenths of a degree - 200,
+         kept in 1..255: no squeeze, no +1.0.  No reading by second 50 ends the measurement with nothing stored (no random
+         36.0 / 36.1); 69 0b sends a reading under 35.0 as it is.
+
 The code up to FAULT_SPIN is the same in all (two routines before it are reassembled in place for ca0003 and ca0004, same
 length), so one address decodes the watchdog latch for every R09 build.
 
@@ -54,8 +63,9 @@ from patch_fw import HDR, WRAP, asm
 from patch_r09 import BASE, DIGEST, MAX_FILE, REPLY, REPLY_CODE, STOCK_SHA256, STOCK_TAG, UNKNOWN_CODE, UNKNOWN_SUB, digest
 
 HERE = Path(__file__).parent
-VERSIONS = (2, 3, 4)                    # build numbers (tags ca0002..), cumulative: 2 = ca0001 + crash record, full-rate
-                                        # samples, motion-only, taps; 3 = 2 + the motion log; 4 = 3 + light copy, wear state
+VERSIONS = (2, 3, 4, 5)                 # build numbers (tags ca0002..), cumulative: 2 = ca0001 + crash record, full-rate
+                                        # samples, motion-only, taps; 3 = 2 + the motion log; 4 = 3 + light copy, wear state;
+                                        # 5 = 4 + honest values
 SAMPLES, MOTION_ON, MOTION_OFF = 0x14, 0x15, 0x16      # a1 sub-types that differ from the RY02's 05, 07, 08
 HOOK = 0x83244E                         # batch read 0x8321D8: its epilogue, the RY02's bytes (ry.EPILOGUE), same frame
 RAW_MODE = 0x209CA5                     # the a1 handler's mode byte, [r7, #1]: 1, 4, 6 stock; MOTION_ONLY ours
@@ -78,6 +88,17 @@ FIFO_READ_CALL, BUS_READ = 0x8378AA, 0x834C76      # the queue read 0x8377AC: it
 CHIP_STOP_CALL, CHIP_WORK = 0x836CC6, 0x8382AE     # the chip stop 0x836CC2: its first bl (r0 = 2: register 7B = a5)
 DETECT_CALL, DETECT = 0x8366D0, 0x836050           # the wear detector's one call: -> 0 no change / 1 not worn / 2 worn
 WEAR_READS = 4                          # detector runs of one measurement before its unchanged state counts as seen
+TEMP_SET_CALL, TEMP_SET = 0x835398, 0x834B32           # ca0005: the sample handler's bl set_temp(adjusted tenths) -> the byte
+TEMP_RAW, TEMP_BYTE = 0x208580, 0x20C0F4                # the driver's reading, tenths of a degree (over 100 here); the stored / sent byte
+HONEST = {  # ca0005, in place, 4 bytes each: site -> (stock, ours)
+    0x834B96: ("bl 0x8267cc", "b 0x834b72\nnop"),                              # half-hour timer, second 50, no byte: random 36.0 / 36.1 -> stop, nothing stored
+    0x82A17E: ("cmp r0, #0x96\nbhs 0x82a192", "cmp r0, #0x96\nb 0x82a192"),    # 69 0b: a byte under 35.0 -> random 36.0..36.9
+    0x82A076: ("subs r0, #0x28\ncmp r0, #0xb5", "b 0x82a192\nnop"),            # 69 01: a pulse outside 40..220 -> 0
+    0x82A1A4: ("bl 0x8267cc", "b 0x82a1ba\nnop"),                              # 69, every type but 0a / 0b: a value of 0 -> random 95..98
+    0x8342E4: ("cmp r4, #0x28\nbge 0x8342f6", "b 0x834318\nnop"),              # HR log, awake: under 40 -> random 40..49; over 120, still -> 95..104
+    0x8341F0: ("subs r1, #0x28\ncmp r1, #0xb4", "subs r1, #1\ncmp r1, #0xdb"), # HR log store: 40..220 only -> 1..220
+    0x83426E: ("subs r5, #0x28\ncmp r5, #0xb5", "subs r5, #1\ncmp r5, #0xdc"), # command 15: slots outside 40..220 read as 0 -> outside 1..220 (blank flash is ff)
+}
 MOVED = {ry.RAW_MODE: RAW_MODE, ry.CHECKSUM: CHECKSUM, ry.QUEUE_PACKET: QUEUE_PACKET, ry.CONNECTED: CONNECTED,
          ry.REPLY | 1: REPLY | 1, ry.STILL_CHECK | 1: STILL_CHECK | 1, ry.STOCK_WDG_CB | 1: STOCK_WDG_CB | 1,
          ry.CLOCK: CLOCK, ry.CLOCK_STEP: CLOCK_STEP, ry.FLASH_WRITE: FLASH_WRITE, ry.FLASH_ERASE: FLASH_ERASE,
@@ -383,6 +404,25 @@ reply:
     bx    r3
 """
 
+# ca0005.  Instead of the sample handler's bl TEMP_SET (r0 = the reading after stock's squeeze / +1.0, not used here;
+# TEMP_SET takes r0 only and clobbers r0-r2).  Stock reaches the call only with a reading over 10.0 C.
+HONEST_TEMP = f"""
+    ldr   r1, =0x{TEMP_RAW:x}
+    ldr   r0, [r1]
+    subs  r0, #200
+    cmp   r0, #1
+    bge   low
+    movs  r0, #1
+low:
+    cmp   r0, #255
+    ble   high
+    movs  r0, #255
+high:
+    ldr   r1, =0x{TEMP_BYTE:x}
+    strb  r0, [r1]
+    bx    lr
+"""
+
 # Called from the a1 handler's fall-through: r5 = the request, r6 = 0, r7 = 0x209CA4 (mode byte at +1), r1 = 0xFF, sp = the
 # zeroed reply, the handler's lr already pushed.  r0 is the charging flag when charging, so the sub-type is loaded again.
 # Other sub-types run the two displaced instructions and go on to a1 ff.  DEBUG_CMD wants the request in r7; the
@@ -493,6 +533,9 @@ def patch(stock: bytes, version: int) -> bytes:
         redirect(DETECT_CALL, asm(f"bl 0x{DETECT:x}", DETECT_CALL), WEAR_SEEN)
         opt = append(OPT_CMD.replace("LOG_CMD", hex(log_cmd | 1)))
         retarget(cmd, cmd3, once(CMD, "cmp   r0, #0x10\n    blo   other", "cmp   r0, #0xa\n    blo   other").replace("DEBUG_CMD", hex(opt | 1)))
+    if version >= 5:                                    # honest values: one call and seven edits in place
+        redirect(TEMP_SET_CALL, asm(f"bl 0x{TEMP_SET:x}", TEMP_SET_CALL), HONEST_TEMP)
+        for site, (old, new) in HONEST.items(): put(site, asm(old, site), asm(new, site))
     # the startup's zero-fill runs on over the overlay's place (copied in afterwards) and TAP_STATE .. WEAR; CRASH stays
     assert TAP_STATE == BSS + BSS_STOCK + 200 and CRASH == WEAR + 8 and REC + 60 <= LOG and LOG + 88 <= 0x20EC00
     assert FAULT_SEL == LIGHT + 1 and WEAR == LIGHT + 4
