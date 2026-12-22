@@ -1,5 +1,5 @@
-"""Builds the update files in fw/build: python fw/build.py.  rescue.bin (selector and rescue), main_stub.bin (a main to test
-them with), first.bin (both, to install over stock) and hello.bin; a .map each.  Needs fw/sdk (get_sdk.py) and a GCC.
+"""Builds the update files in fw/build: python fw/build.py.  main.bin (the firmware), rescue.bin (selector and rescue), first.bin (both, to
+install over stock); for the tests main_stub.bin (a small main), first_stub.bin and hello.bin; a .map each.  Needs fw/sdk (get_sdk.py) and a GCC.
 
 Pinned compiler: Arm GNU Toolchain 14.2.Rel1, used when arm-none-eabi-gcc is on the PATH; else the GCC of Flipper's ufbt.
 """
@@ -55,11 +55,13 @@ def build():
 
     write("hello.bin", mkimg.make(link("hello", [], "main"), VERSION))
     rescue = link("rescue", ["-DRESCUE"], "selector", "rescue", "update", "charger")
-    main = write("main_stub.bin", mkimg.make_main(link("main_stub", ["-DMAIN"], "main", "startlog"), b"RT09_NF_stub_1"))
+    stub = write("main_stub.bin", mkimg.make_main(link("main_stub", ["-DMAIN"], "main", "startlog"), b"RT09_NF_stub_1"))
+    main = write("main.bin", mkimg.make_main(link("main", ["-DMAIN"], "ring", "link", "sensors", "sleep", "tape", "beats", "motion", "startlog"), b"RT09_NF_main_1"))
     entry = mkimg.BASE + mkimg.HDR
     rescue = rescue.ljust(mkimg.RESCUE, b"\xff")
     write("rescue.bin", mkimg.make(rescue, b"RT09_NF_rescue_1", entry))
     write("first.bin", mkimg.make(rescue + main[mkimg.WRAP:], b"RT09_NF_first_1", entry))    # both, for a ring that still has stock
+    write("first_stub.bin", mkimg.make(rescue + stub[mkimg.WRAP:], b"RT09_NF_first_1", entry))   # the same with the stub: for emu/test_rescue.py only
     return OUT / "hello.bin"
 
 

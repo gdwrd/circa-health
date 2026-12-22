@@ -323,6 +323,6 @@ and add a way to lock ourselves out (lost bond, dead phone). Stock leaves the sa
 
 ## 12. To settle elsewhere
 
-- `TAPE.md` still needs codes for reset cause and status reason (NW13).
+- Done with NW13: `TAPE.md` has the codes for reset cause and status reason. How main implements this page: `MAIN.md`.
 - That "healthy" counts per start, and the names of the three rescue functions main calls (healthy, go to rescue, phone answered), belong to NW7.
 - Untested on this stack: `le_update_conn_param`, `le_set_data_len`, send-complete credits. NF1 shows only that the first two reach a handler. The emulator shows the calls, a ring the effect.

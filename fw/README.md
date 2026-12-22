@@ -4,17 +4,20 @@ Plan: `docs/PLAN17.md`; how the build and the image format were found: `docs/new
 
 | File in `fw/build` | What |
 |---|---|
+| `main.bin` | the firmware itself: `docs/newfw/MAIN.md` |
 | `rescue.bin` | selector and rescue: the updater, `docs/newfw/RESCUE.md` |
 | `main_stub.bin` | a main that only answers and misbehaves on demand, to test the rescue with |
-| `first.bin` | both in one file, for a ring that has stock |
+| `first.bin` | rescue and main in one file, for a ring that has stock |
+| `first_stub.bin` | rescue and the stub, for `emu/test_rescue.py` |
 | `hello.bin` | boots, advertises as `fw-demo`, answers two commands (top of `main.c`); for the emulator |
 
-**Hello must never be installed on a ring: it has no updater and there is no way back.** The rescue has only run in the emulator.
+**Hello must never be installed on a ring: it has no updater and there is no way back.** The rescue and main have only run in the emulator.
 
 ```
 python fw/get_sdk.py                                                       # once; needs git
 python fw/build.py                                                         # the files above, and a .map each
 python -m pytest -q -p no:faulthandler emu/test_fw.py emu/test_rescue.py   # in the emulator; needs the ROM and ring dumps; 7 minutes
+python -m pytest -q -p no:faulthandler emu/test_main.py                    # the same for main; half an hour, 15 minutes without the day: -k "not a_day"
 ```
 
 - `get_sdk.py` fetches Realtek's RTL8762E SDK 1.4.1 (headers, ROM symbols, two libraries, `system_rtl876x.c`, about 10 MB) at a

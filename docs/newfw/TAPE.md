@@ -49,8 +49,16 @@ only grows. Sector number `n` lies in physical sector `n mod 14`.
 `L(v) = min(255, round(16 × log2(1 + v)))`.
 
 **Codes.** State: 0 CHARGER, 1 OFF, 2 DAY, 3 SLEEP, 4 WORKOUT, 5 LOW. Epoch length: 0 = 10 s, 1 = 30 s, 2 = 60 s, 3 = 300 s.
-Event: 1 double tap (v2), 2 workout start (value: type), 3 workout stop (type), 4 off, 5 on. Reset cause, status reason, charger bits
-and end reason are plain bytes here; the firmware item that writes them adds their codes to this page.
+Event: 1 double tap (v2), 2 workout start (value: type), 3 workout stop (type), 4 off, 5 on.
+
+| Byte | Codes, as `fw/ring.c` writes them (NW13) |
+|---|---|
+| BOOT, reset cause | 0 unknown · 1 power was gone · 2 watchdog: the firmware hung · 3 asked for by the firmware or the rescue · 4 fault or assert |
+| STATUS, reason | 0 every 10 minutes · 1 start · 2 on the charger · 3 off the charger · 4 taken off · 5 put on · 6 at rest long enough for SLEEP · 7 up again · 8 workout started · 9 workout stopped by the phone · 10 by the 4 h limit · 11 after 15 min still · 12 battery low · 13 economy mode on · 14 full detail again · 15 charger bits changed · 16 restart asked for |
+| STATUS, charger bits | 1 power · 2 charging · 4 full · 8 the charger chip does not answer (then the others are 0) |
+| STATUS, dropped windows | light windows since the last STATUS that were due and gave no clean beat, or that the allowance did not cover; stops at 255 |
+| OPTIC, end reason | 1 its time was up · 2 no contact · 3 no clean beat in 20 s · 4 the state changed · 5 the chip stopped answering · 6 not the end: the summary of a minute of a long window |
+| OPTIC, LED and gain | the LED code (chip register `0x42`) at the end; the gain is fixed in v1 |
 
 **Beats.** Intervals in 1/256 s. The first beat is at frame time + sub-second; each interval leads to the next beat. First interval:
 bits 0..14, bit 15 = low quality. Then, for each interval:
