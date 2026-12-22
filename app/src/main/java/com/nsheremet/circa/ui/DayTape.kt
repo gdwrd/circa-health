@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -476,21 +477,24 @@ internal fun MyDayCard(date: LocalDate, entries: List<DayEntry>, body: DayBody?,
 // ── The Fill-in sheet ──────────────────────────────────────────────────
 
 /**
- * Fill in a day: Yesterday / Today (the server's [today] `/today` body), the tape under its lens, and the tiles that log at the lens time.
- * Writes go to [scope] (outlives the sheet), as [CheckInSheet]'s. [onNote] saves a NowCard note (key, text); [onMore] opens the check-in sheet on day 0 / 1.
+ * Fill in a day, all of it: Yesterday / Today (the server's [today] `/today` body), what its evening suggests, the tape under its lens with the chips
+ * that log at the lens time, then the whole day ([DayForm]). It opens on [start] (0 Yesterday, 1 Today). Writes go to [scope] (outlives the sheet), so
+ * a pending note or blood pressure is saved when the sheet closes. [journal] is what Today holds, [reloadJournal] reads it again. [onNote] saves a
+ * NowCard note (key, text).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MyDaySheet(today: JsonObject, things: List<String>, scope: CoroutineScope, onNote: (String, String) -> Unit, onBreathe: () -> Unit, onMore: (Int) -> Unit, onDismiss: () -> Unit) {
+internal fun MyDaySheet(
+    today: JsonObject, start: Int, journal: List<Entry>, things: List<String>, medTime: String, medStarted: String?, scope: CoroutineScope,
+    reloadJournal: suspend () -> List<Entry>, onNote: (String, String) -> Unit, onBreathe: () -> Unit, onDismiss: () -> Unit,
+) {
     val ctx = LocalContext.current
-    val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val serverDay = runCatching { LocalDate.parse(today["date"].str()) }.getOrDefault(LocalDate.now())
-    var day by remember { mutableIntStateOf(1) }
+    var day by remember(start) { mutableIntStateOf(start) }
     val date = serverDay.minusDays(1L - day)
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = c.background, shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
     ) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = AppSpace.l).padding(bottom = AppSpace.xl),
@@ -503,6 +507,8 @@ internal fun MyDaySheet(today: JsonObject, things: List<String>, scope: Coroutin
             key(date) {
                 var entries by remember { mutableStateOf<List<DayEntry>?>(null) }
                 var body by remember { mutableStateOf<DayBody?>(null) }
+                var es by remember { mutableStateOf(journal.filter { it.date == date.toString() }) }
+                var loaded by remember { mutableStateOf(false) } // the form takes its note and blood pressure from the journal once, so it waits for it
                 var pending by remember { mutableIntStateOf(0) }
                 var writes by remember { mutableIntStateOf(0) }
                 val lock = remember { Mutex() } // writes land in tap order: a scale's cancel before its new value
@@ -510,9 +516,9 @@ internal fun MyDaySheet(today: JsonObject, things: List<String>, scope: Coroutin
                 suspend fun reload(): JsonObject? {
                     val seen = writes
                     val d = Api.today(ctx, date).obj()
-                    val j = parseJournal(Api.journal(ctx, 2))
-                    val es = dayEntries(ctx, date, d, j)
-                    if (pending == 0 && seen == writes) entries = es
+                    val j = reloadJournal()
+                    val read = dayEntries(ctx, date, d, j)
+                    if (pending == 0 && seen == writes) { entries = read; es = j.filter { it.date == date.toString() }; loaded = true }
                     return d
                 }
                 LaunchedEffect(Unit) { val d = reload(); body = dayBody(ctx, date, d) }
@@ -521,6 +527,8 @@ internal fun MyDaySheet(today: JsonObject, things: List<String>, scope: Coroutin
                     scope.launch { try { lock.withLock { block() } } finally { pending--; reload() } }
                 }
                 val failed = { Toast.makeText(ctx, "Not saved. Try again.", Toast.LENGTH_SHORT).show() }
+                // `/today.suggest` belongs to the wake date; what it suggests happened the evening before.
+                today["suggest"].obj()?.takeIf { today["date"].str() == date.plusDays(1).toString() }?.let { Suggestion(date.toString(), it, es, ::write) }
                 DayFill(
                     date, date == serverDay, entries.orEmpty(), body, things, ctx.hiddenTiles,
                     onAdd = { metric, v, at ->
@@ -555,21 +563,21 @@ internal fun MyDaySheet(today: JsonObject, things: List<String>, scope: Coroutin
                         }
                     },
                     nowCard = { f, close -> NowCard(f, today, { onNote("now_$f", it) }, { onDismiss(); onBreathe() }, close) },
-                    onMore = { onMore(day) },
                 )
+                if (loaded) DayForm(date.toString(), es, medTime, medStarted, scope, ::write)
             }
         }
     }
 }
 
 /**
- * The sheet's content for one [date]: readout, tape and part buttons, then "I felt" and "I had". [entries] and [body] are drawn as they are;
+ * The timed part of the sheet for one [date]: readout, tape and part buttons, then "I felt" and "I had". [entries] and [body] are drawn as they are;
  * [onAdd] (metric, scale value, epoch ms) and [onRemove] do the writing. [nowCard] draws the reply card for a feeling (key, close).
  */
 @Composable
 internal fun DayFill(
     date: LocalDate, today: Boolean, entries: List<DayEntry>, body: DayBody?, things: List<String>, hidden: Set<String>,
-    onAdd: (String, Int?, Long) -> Unit, onRemove: (DayEntry) -> Unit, nowCard: @Composable (String, () -> Unit) -> Unit, onMore: () -> Unit,
+    onAdd: (String, Int?, Long) -> Unit, onRemove: (DayEntry) -> Unit, nowCard: @Composable (String, () -> Unit) -> Unit,
 ) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
@@ -677,48 +685,29 @@ internal fun DayFill(
     }
 
     val where = if (atNow) "right now" else "around " + hhmm(lens.toInt())
-    @Composable fun header(title: String) = Row(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, top = 11.dp)) {
-        Text(title, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.weight(1f))
-        Text(where, style = AppType.footnote, color = c.secondaryLabel)
+    // Chosen when logged that day, with the time of the entry in the lens, else of the last one. A tap takes away only the entry in the lens.
+    @Composable fun chip(metric: String, label: String, icon: ImageVector) {
+        val e = held(metric) ?: entries.filter { it.metric == metric }.maxByOrNull { it.ts }
+        Chip(label, e != null, { haptic.tick(); toggle(metric) }, icon, e?.let { clock(it.ts / 1000.0) })
     }
-    val looks = feelingLooks()
-    @Composable fun tiles(row: List<Triple<String, String, Pair<ImageVector, Color?>>>, cols: Int) = Row(Modifier.fillMaxWidth().padding(horizontal = AppSpace.s)) {
-        row.forEach { (metric, label, look) ->
-            NowTile(label, look.first, look.second, held(metric) != null, Modifier.weight(1f)) { toggle(metric) }
-        }
-        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
-    }
-    InsetCard {
-        header("I felt")
-        Column(Modifier.fillMaxWidth().padding(top = AppSpace.s, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-            DotScale("Energy", "Flat", "Wired", c.energy, held("mood_energy")?.v) { toggle("mood_energy", it) }
-            DotScale("Mood", "Low", "Good", c.mood, held("mood_valence")?.v) { toggle("mood_valence", it) }
-            FEELINGS.chunked(3).forEach { row -> tiles(row.map { k -> Triple("moment_$k", intakeLabel(k), looks.getValue(k)) }, 3) }
-            things.withIndex().filter { it.value.isNotBlank() }.chunked(3).forEach { row ->
-                tiles(row.map { (i, name) -> Triple("mark_${i + 1}", name, Icons.Rounded.Flag to c.tint) }, 3)
+    Section("I felt", where) {
+        Column(Modifier.padding(AppSpace.l)) {
+            StopSlider("Energy", "flat to wired", held("mood_energy")?.v) { toggle("mood_energy", it) }
+            StopSlider("Mood", "low to good", held("mood_valence")?.v) { toggle("mood_valence", it) }
+            val looks = feelingLooks()
+            FlowRow(Modifier.padding(top = AppSpace.s), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                FEELINGS.forEach { chip("moment_$it", intakeLabel(it), looks.getValue(it).first) }
+                things.forEachIndexed { i, name -> if (name.isNotBlank()) chip("mark_${i + 1}", name, Icons.Rounded.Flag) }
             }
         }
     }
     // The reply card answers a feeling (or a low / wired scale) logged at now, while it stays in the lens.
     reply?.takeIf { atNow }?.let { (f, _) -> nowCard(f) { reply = null } }
     val intakes = INTAKES.filter { it.first !in hidden }
-    if (intakes.isNotEmpty()) InsetCard {
-        header("I had")
-        Column(Modifier.fillMaxWidth().padding(top = AppSpace.s, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-            intakes.chunked(4).forEach { row ->
-                tiles(row.map { (k, label, icon) -> Triple(if (k == "dose") "dose" else "moment_$k", label, icon to null) }, 4)
-            }
+    if (intakes.isNotEmpty()) Section("I had", where) {
+        FlowRow(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.s), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+            intakes.forEach { (k, label, icon) -> chip(if (k == "dose") "dose" else "moment_$k", label, icon) }
         }
-    }
-    Row(
-        Modifier.fillMaxWidth().clip(AppShape.small).clickable(role = Role.Button) { haptic.tick(); onMore() }.padding(horizontal = AppSpace.xs, vertical = AppSpace.m),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("More about this day", style = AppType.subhead, color = c.tint)
-            Text("Sick, travel, stress, blood pressure, a note", style = AppType.footnote, color = c.secondaryLabel)
-        }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
     }
     if (picking) TimePickDialog(lensHhmm(lens), { picking = false }) { hm ->
         picking = false

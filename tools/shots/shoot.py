@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 SCREENS = {
     "today": ("", [], "scroll"),
     "fill-in": ("", ["Fill in"], "scroll"),
-    "check-in": ("journal", [], "scroll"),
+    "check-in": ("journal", ["Yesterday"], "scroll"),  # the same sheet from the reminder, on the other day
     "sleep": ("", ["Sleep"], "scroll"),
     "activity": ("", ["Activity"], "scroll"),
     "body-heart": ("", ["Body"], "scroll"),

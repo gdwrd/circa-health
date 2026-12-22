@@ -10,15 +10,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -133,15 +142,55 @@ class DayFillTest {
         return view
     }
 
-    @Composable private fun fill(date: LocalDate, isToday: Boolean, entries: List<DayEntry>, body: DayBody?) =
-        DayFill(date, isToday, entries, body, listOf("Headache", "", ""), emptySet(), { _, _, _ -> }, {}, { _, _ -> }, {})
+    @Composable private fun fill(
+        date: LocalDate, isToday: Boolean, entries: List<DayEntry>, body: DayBody?,
+        onAdd: (String, Int?, Long) -> Unit = { _, _, _ -> }, onRemove: (DayEntry) -> Unit = {},
+    ) = DayFill(date, isToday, entries, body, listOf("Headache", "", ""), emptySet(), onAdd, onRemove, { _, _ -> })
 
-    @Test fun todayOpensAtNowAndLightsWhatIsInTheLens() {
+    @Test fun todayOpensAtNowAndAChipShowsWhenItWasLogged() {
         val now = System.currentTimeMillis()
         show { fill(today, true, listOf(DayEntry(now - 5 * 60_000, "moment_coffee"), DayEntry(now - 3 * 3_600_000, "moment_meal")), null) }
         rule.onNodeWithTag("lens").assertTextContains("Now")
-        rule.onNodeWithText("Coffee").assertIsSelected()
-        rule.onNodeWithText("Meal").assertIsNotSelected()
+        rule.onNodeWithText("Coffee").assertIsSelected().assertTextContains(clock((now - 5 * 60_000) / 1000.0))
+        rule.onNodeWithText("Meal").assertIsSelected().assertTextContains(clock((now - 3 * 3_600_000) / 1000.0))
+        rule.onNodeWithText("Snack").assertIsNotSelected()
+    }
+
+    @Test fun aChipRemovesOnlyTheEntryInTheLens() {
+        val y = today.minusDays(1)
+        val es = mutableStateListOf(DayEntry(at(y, 540), "moment_coffee"), DayEntry(at(y, 930), "moment_coffee"))
+        show { fill(y, false, es, null, { m, v, t -> es += DayEntry(t, m, v) }, { es -= it }) }
+        fun minutes() = es.map { ((it.ts - at(y, 0)) / 60_000).toInt() }.sorted()
+        rule.onNodeWithText("Coffee").assertTextContains(clock(at(y, 930) / 1000.0)).performClick() // the lens is at 12:00: one more, there
+        assertEquals(listOf(540, 720, 930), minutes())
+        rule.onNodeWithText("Coffee").assertTextContains(clock(at(y, 720) / 1000.0)).performClick()
+        assertEquals(listOf(540, 930), minutes())
+        rule.onNodeWithText("Morning").performClick() // 09:00
+        rule.onNodeWithText("Coffee").assertTextContains(clock(at(y, 540) / 1000.0)).performClick()
+        assertEquals(listOf(930), minutes())
+    }
+
+    @Test fun theSliderWritesOnReleaseAndClears() {
+        var v by mutableStateOf<Int?>(null)
+        val picks = mutableListOf<Int>()
+        show { StopSlider("Energy", "flat to wired", v) { picks += it; v = if (it == v) null else it } }
+        val slider = rule.onNodeWithContentDescription("Energy, flat to wired")
+        slider.assert(hasStateDescription("Not set")).performTouchInput { click() } // the middle stop, where the unset handle rests
+        slider.assert(hasStateDescription("3 of 5")).performTouchInput { down(center); moveTo(centerRight) }
+        assertEquals(listOf(3), picks) // nothing is written while the finger is down
+        slider.performTouchInput { up() }
+        slider.assert(hasStateDescription("5 of 5")).performTouchInput { click(centerRight) } // the same stop again changes nothing
+        assertEquals(listOf(3, 5), picks)
+        rule.onNodeWithContentDescription("Clear Energy").performClick()
+        slider.assert(hasStateDescription("Not set"))
+    }
+
+    @Test fun aSwitchGoesOnlyWhereItsChipLogsTheSame() {
+        val rest = listOf("sick", "travel", "stress", "workout", "late_meal")
+        assertEquals(rest, asked(emptyList(), emptySet()))
+        assertEquals(rest + "alcohol", asked(emptyList(), setOf("alcohol"))) // its chip is hidden in Settings
+        assertEquals(rest, asked(listOf(Entry(1, "", "alcohol", null, "auto")), emptySet())) // made from the chip's entry
+        assertEquals(rest + "caffeine_late", asked(listOf(Entry(1, "", "caffeine_late", null, null)), emptySet())) // made by hand: can be taken back
     }
 
     @Test fun partButtonMovesTheLens() {

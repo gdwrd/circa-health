@@ -1,5 +1,24 @@
 package com.nsheremet.circa.ui
 
+import android.content.Context
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.Sick
+import androidx.compose.material.icons.rounded.TheaterComedy
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.nsheremet.circa.Prefs.hiddenTiles
 import android.media.MediaMetadata
 import android.widget.Toast
 import androidx.compose.material.icons.rounded.Close
@@ -27,15 +46,12 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LinearScale
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.TrackChanges
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.produceState
 import com.nsheremet.circa.SampleStore
 import com.nsheremet.circa.pushSample
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.RoundRect
@@ -50,8 +66,6 @@ import com.nsheremet.circa.Prefs.notificationAccess
 import com.nsheremet.circa.bookmark
 import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.widget.MarkWidget
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import java.time.Instant
 import java.time.ZoneId
 import com.nsheremet.circa.plays
@@ -84,8 +98,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.ui.graphics.PathEffect
 import com.nsheremet.circa.Prefs.suggestDismissed
 import androidx.compose.animation.core.infiniteRepeatable
@@ -103,7 +115,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
@@ -126,7 +137,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.SolidColor
@@ -156,13 +166,10 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
@@ -256,23 +263,20 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
     var journal by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var medTime by remember { mutableStateOf("08:00") }
     var medStarted by remember { mutableStateOf<String?>(null) }
-    var sheet by remember { mutableStateOf(false) }
-    var sheetDay by remember { mutableStateOf<Int?>(null) } // 0 Yesterday, 1 Today; null = by time of day
     var exp by remember { mutableStateOf<JsonObject?>(null) } // `/experiments.active`, for the "Experiment today" row
     var hold by remember { mutableStateOf<Hold?>(null) }
     var holdGone by remember { mutableStateOf(ctx.holdDismissed) }
-    var fill by remember { mutableStateOf(false) } // the My day sheet
+    var fill by remember { mutableStateOf<Int?>(null) } // the My day sheet: the day it opens on, 0 Yesterday, 1 Today; null = closed
     var things by remember { mutableStateOf(ctx.markNames) } // the three Things to mark slots, "" = unused
     var tapped by remember { mutableIntStateOf(0) } // a mark changes nothing in `/today`: tells My day to re-read the store
     var report by remember { mutableStateOf<ReportCard?>(null) } // the Reports page's first card, shown cut down on top
     LaunchedEffect(journalDate) {
         if (journalDate == null) return@LaunchedEffect
-        sheetDay = if (journalDate == LocalDate.now().toString()) 1 else 0
-        sheet = true
+        fill = if (journalDate == LocalDate.now().toString()) 1 else 0
         onJournalOpened()
     }
     val scope = rememberCoroutineScope()
-    suspend fun loadJournal() { Api.journal(ctx, 2)?.let { journal = parseJournal(it) } }
+    suspend fun loadJournal(): List<Entry> { Api.journal(ctx, 2)?.let { journal = parseJournal(it) }; return journal }
     var refreshing by remember { mutableStateOf(false) }
     suspend fun load() {
         Api.today(ctx).obj()?.let { data = it }
@@ -322,7 +326,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         }
         val day = d["date"].str().orEmpty() // the server's day, never the phone's clock
         fun androidx.compose.foundation.lazy.LazyListScope.myDay() = item {
-            DaySoFar(d, journal.filter { it.date == day }, things, tapped, scope, { Api.today(ctx).obj()?.let { data = it } }, { sheet = true }) { fill = true }
+            DaySoFar(d, journal.filter { it.date == day }, things, tapped, scope, { Api.today(ctx).obj()?.let { data = it } }) { fill = 1 }
         }
         val guess = d["guess"].obj()
         val calm = d["calm"].str() == "true"
@@ -463,11 +467,13 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         myDay()
     }
     // Closing the sheet leaves Today current: `/today` and the journal re-read, the store re-read through [tapped].
-    fun filled() { fill = false; tapped++; scope.launch { Api.today(ctx).obj()?.let { data = it }; loadJournal() } }
-    if (fill) data?.let { d ->
-        MyDaySheet(d, things, scope, { key, text -> scope.launch { answered(Api.putNote(ctx, key, text), false) } }, onBreathe, { i -> filled(); sheetDay = i; sheet = true }) { filled() }
+    fun filled() { fill = null; tapped++; scope.launch { Api.today(ctx).obj()?.let { data = it }; loadJournal() } }
+    fill?.let { start ->
+        MyDaySheet(
+            data ?: JsonObject(emptyMap()), start, journal, things, medTime, medStarted, scope, ::loadJournal,
+            { key, text -> scope.launch { answered(Api.putNote(ctx, key, text), false) } }, onBreathe,
+        ) { filled() }
     }
-    if (sheet) CheckInSheet(journal, medTime, medStarted, scope, sheetDay, data, ::loadJournal) { sheet = false; sheetDay = null }
 }
 
 /** First run: three rows into Settings ([onOpen] gets the page name); a done row shows a tick in place of its chevron and stays tappable. */
@@ -543,11 +549,11 @@ private fun FixTapDialog(label: String, metric: String, tsMs: Long, value: Doubl
 
 /**
  * My day: the day at a glance with the way into the Fill-in sheet ([onFill]), then today's moments, doses and workouts as a timeline
- * (icon, name, time), the day facts as chips, and the way into the check-in sheet.
+ * (icon, name, time) and the day facts as chips.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, tapped: Int, scope: CoroutineScope, reload: suspend () -> Unit, onFix: () -> Unit, onFill: () -> Unit) {
+private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, tapped: Int, scope: CoroutineScope, reload: suspend () -> Unit, onFill: () -> Unit) {
     val c = AppTheme.colors
     val zone = ZoneId.systemDefault()
     val now = d["now"].obj()
@@ -577,7 +583,7 @@ private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, ta
             }
             e.metric == "dose" -> DayRow(
                 t, "Dose", now?.get("dose_end").str()?.takeIf { t.format(DateTimeFormatter.ofPattern("HH:mm")) == now?.get("dose").str() }?.let { "Active until c. ${clock(it)}" },
-                Icons.Rounded.Medication, onTap = onFix,
+                Icons.Rounded.Medication, onTap = onFill,
             )
             else -> DayRow(t, intakeLabel(k), null, feel[k]?.first ?: had[k] ?: Icons.Rounded.HorizontalRule, onTap = fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
         }
@@ -617,7 +623,6 @@ private fun DaySoFar(d: JsonObject, today: List<Entry>, things: List<String>, ta
                         facts.forEach { JournalChip(it.label()) }
                     }
                 }
-                TintButton("Edit day", Modifier.padding(top = AppSpace.xs)) { onFix() }
             }
         }
     }
@@ -966,12 +971,25 @@ internal val KIND_LABEL = mapOf(
     "phone_in_bed" to "Phone in bed",
 )
 
-private val LOAD = listOf("load_social" to "Social", "load_sensory" to "Sensory", "load_masking" to "Masking")
+private val LOAD = listOf(
+    Triple("load_social", "Social", Icons.Rounded.Groups), Triple("load_sensory", "Sensory", Icons.Rounded.Hearing), Triple("load_masking", "Masking", Icons.Rounded.TheaterComedy),
+)
 
 private val QUESTIONS = listOf(
-    "alcohol" to "Alcohol?", "caffeine_late" to "Caffeine after 2 PM?", "late_meal" to "Late meal?", "workout" to "Workout?",
-    "sick" to "Felt sick?", "travel" to "Travelled?", "stress" to "Stressful day?",
+    Triple("sick", "Felt sick", Icons.Rounded.Sick), Triple("travel", "Travelled", Icons.Rounded.Flight), Triple("stress", "Stressful day", Icons.Rounded.Bolt),
+    Triple("workout", "Workout", Icons.Rounded.FitnessCenter), Triple("late_meal", "Late meal", Icons.Rounded.Restaurant),
+    Triple("alcohol", "Alcohol", Icons.Rounded.WineBar), Triple("caffeine_late", "Caffeine after 2 PM", Icons.Rounded.Coffee),
 )
+
+/**
+ * The kinds the backend makes itself from every entry of an "I had" chip (`scoring.derived`), so their switch is not needed beside it. A late meal is not
+ * one of them: only a meal from 21:00 counts there.
+ */
+private val CHIP_FOR = mapOf("alcohol" to "alcohol", "caffeine_late" to "coffee")
+
+/** The switches of a day: without a kind its chip covers, unless that chip is [hidden] in Settings or the entry was made by hand, so it can be taken back. */
+internal fun asked(es: List<Entry>, hidden: Set<String>): List<String> =
+    QUESTIONS.map { it.first }.filter { k -> CHIP_FOR[k]?.let { it in hidden } ?: true || es.any { it.kind == k && it.note != "auto" } }
 
 private val WHY = mapOf(
     "alcohol" to "Alcohol tends to raise your night-time heart rate and cut deep and REM sleep.",
@@ -1002,152 +1020,64 @@ private fun JournalChip(text: String, auto: Boolean = false) {
     }
 }
 
-/** Suggested entry: a dashed outline that fills solid once logged (one 600 ms ease, a plain switch under reduce-motion). */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SuggestChip(label: String, logged: Boolean, hint: String = "Suggested, tap to log", onLong: (() -> Unit)? = null, onLog: () -> Unit) {
-    val c = AppTheme.colors
-    // Local state flips at once; the server state re-keys it after the reload.
-    var on by remember(logged) { mutableStateOf(logged) }
-    val fill by animateFloatAsState(if (on) 1f else 0f, if (LocalReduceMotion.current) snap() else tween(600), label = "suggest")
-    Box(Modifier.clip(RoundedCornerShape(50)).combinedClickable(enabled = !on, role = Role.Button, onLongClick = onLong) { on = true; onLog() }) {
-        Canvas(Modifier.matchParentSize().semantics { contentDescription = if (on) "Logged" else hint }) {
-            val w = 1.5.dp.toPx()
-            val round = CornerRadius(size.height / 2)
-            drawRoundRect(c.tint.copy(alpha = fill), cornerRadius = round)
-            drawRoundRect(
-                c.secondaryLabel.copy(alpha = 1 - fill), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), round,
-                style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
-            )
-        }
-        Text(
-            label, style = AppType.footnote.copy(fontWeight = FontWeight.Medium), color = lerp(c.label, c.onTint, fill),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-        )
-    }
-}
-
-/** Writes go to [scope] (outlives the sheet) so a pending note or BP is saved when the sheet closes. [today] is the `/today` body. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CheckInSheet(entries: List<Entry>, medTime: String, medStarted: String?, scope: CoroutineScope, startDay: Int?, today: JsonObject?, reload: suspend () -> Unit, onDismiss: () -> Unit) {
-    val c = AppTheme.colors
-    val haptic = LocalHapticFeedback.current
-    var day by remember { mutableIntStateOf(startDay ?: if (LocalTime.now().hour < 12) 0 else 1) }
-    // Full height: a half-open sheet snaps shut when rows appear (dose, second dose).
-    ModalBottomSheet(
-        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = c.background, shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-    ) {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = AppSpace.l).padding(bottom = AppSpace.xl),
-            verticalArrangement = Arrangement.spacedBy(AppSpace.m),
-        ) {
-            Text("Check-in", style = AppType.title)
-            Segmented(listOf("Yesterday", "Today"), day) { if (it != day) { day = it; haptic.tick() } }
-            val date = LocalDate.now().minusDays(1L - day)
-            // `/today.suggest` belongs to the wake date; what it suggests happened the evening before.
-            val suggest = today?.get("suggest").obj()?.takeIf { today?.get("date").str() ==date.plusDays(1).toString() }
-            key(date) { DayForm(date.toString(), entries.filter { it.date == date.toString() }, medTime, medStarted, scope, suggest, reload) }
-        }
-    }
-}
-
 private fun bpOk(s: String): Boolean {
     val n = s.split('/').map { it.toIntOrNull() ?: return false }
     return n.size == 2 && n[0] in 70..250 && n[1] in 40..150
 }
 
-@Composable
+/** What an unusual evening ([suggest], `/today.suggest`) may have been, as chips that log it for [date]; nothing once it is all logged or "Neither". */
 @OptIn(ExperimentalLayoutApi::class)
-private fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: String?, scope: CoroutineScope, suggest: JsonObject?, reload: suspend () -> Unit) {
+@Composable
+internal fun Suggestion(date: String, suggest: JsonObject, es: List<Entry>, write: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    // Suggested kinds not yet logged when the sheet opens; a tapped chip stays, selected, until it closes.
+    val offered = remember { (suggest["kinds"] as? JsonArray)?.mapNotNull { it.str() }?.filter { k -> es.none { it.kind == k } }.orEmpty() }
+    val delta = suggest["delta"].num()?.roundToInt() ?: return
+    var dismissed by remember { mutableStateOf(ctx.suggestDismissed == date) }
+    if (offered.isNotEmpty() && !dismissed) InsetCard {
+        Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l, bottom = AppSpace.s), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+            Text("Evening heart rate was +$delta bpm. Any of these?", style = AppType.subhead)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                offered.forEach { kind ->
+                    val logged = es.any { it.kind == kind }
+                    var on by remember(logged) { mutableStateOf(logged) } // flips at once; the journal re-keys it after the reload
+                    Chip(KIND_LABEL[kind] ?: kind, on, { if (!on) { haptic.tick(); on = true; write { if (Api.addJournal(ctx, date, kind) == null) { on = false; notSaved(ctx) } } } })
+                }
+                Chip("Neither", false, { haptic.tick(); ctx.suggestDismissed = date; dismissed = true })
+            }
+        }
+    }
+}
+
+private fun notSaved(ctx: Context) = Toast.makeText(ctx, "Not saved. Try again.", Toast.LENGTH_SHORT).show()
+
+/** "The whole day": what needs no time. [es] = the journal rows of [date]; [write] queues a write and reads the day again after it. */
+@Composable
+internal fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: String?, scope: CoroutineScope, write: (suspend () -> Unit) -> Unit) {
     val ctx = LocalContext.current
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
-    fun run(block: suspend () -> Unit) { scope.launch { block(); reload() } }
-
-    // Suggested kinds not yet logged when the form opens; a tapped chip stays, filled, until the sheet closes.
-    val offered = remember(suggest) { (suggest?.get("kinds") as? JsonArray)?.mapNotNull { it.str() }?.filter { k -> es.none { it.kind == k } }.orEmpty() }
-    val delta = suggest?.get("delta").num()?.roundToInt()
-    var dismissed by remember { mutableStateOf(ctx.suggestDismissed == date) }
-    if (delta != null && offered.isNotEmpty() && !dismissed) InsetCard {
-        Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-            Text("Evening heart rate was +$delta bpm. Any of these?", style = AppType.subhead)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                offered.forEach { kind ->
-                    SuggestChip(KIND_LABEL[kind] ?: kind, es.any { it.kind == kind }) { haptic.tick(); run { Api.addJournal(ctx, date, kind) } }
-                }
-                Text(
-                    "Neither", style = AppType.footnote.copy(fontWeight = FontWeight.Medium), color = c.tint,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { haptic.tick(); ctx.suggestDismissed = date; dismissed = true }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                )
-            }
-        }
+    fun run(block: suspend () -> Boolean) = write { if (!block()) notSaved(ctx) }
+    @Composable fun switches(rows: List<Triple<String, String, ImageVector>>) = rows.forEach { (kind, label, icon) ->
+        val e = es.firstOrNull { it.kind == kind }
+        WholeDayRow(label, kind, icon, {
+            DaySwitch(e != null) { on -> run { if (on) Api.addJournal(ctx, date, kind) != null else e == null || Api.deleteJournal(ctx, e.id) } }
+        })
     }
-
-    val toggles = @Composable { rows: List<Pair<String, String>> ->
-        InsetCard {
-            rows.forEachIndexed { i, (kind, q) ->
-                if (i > 0) Hairline(Modifier.padding(start = AppSpace.l))
-                val e = es.firstOrNull { it.kind == kind }
-                ToggleRow(q, WHY[kind], e != null) { on ->
-                    haptic.tick()
-                    run { if (on) Api.addJournal(ctx, date, kind) else e?.let { Api.deleteJournal(ctx, it.id) } }
-                }
-            }
-        }
-    }
-    // A grouped-list header: a quiet caption just above its card.
-    val section = @Composable { title: String, body: @Composable () -> Unit ->
-        Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            Text(title, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l))
-            body()
-        }
-    }
-    toggles(QUESTIONS)
-    section("The day took") { toggles(LOAD) }
-
     val doses = es.filter { it.kind == "medication" }.sortedBy { it.value }
     var editing by remember { mutableStateOf<Entry?>(null) }
     var adding by remember { mutableStateOf(false) }
-    InsetCard {
-        ToggleRow("Medication?", WHY["medication"], doses.isNotEmpty()) { on ->
-            haptic.tick()
-            run { if (on) Api.addJournal(ctx, date, "medication", medTime) else doses.forEach { Api.deleteJournal(ctx, it.id) } }
-        }
-        doses.forEachIndexed { i, d ->
-            Hairline(Modifier.padding(start = AppSpace.l))
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (i == 0) "Dose" else "Second dose", style = AppType.body, modifier = Modifier.weight(1f))
-                if (i > 0) Text(
-                    "Remove", style = AppType.subhead, color = c.tint,
-                    modifier = Modifier.clip(AppShape.small).clickable { run { Api.deleteJournal(ctx, d.id) } }.padding(AppSpace.s),
-                )
-                Text(
-                    clock(d.value.orEmpty()), style = AppType.body, color = c.tint,
-                    modifier = Modifier.clip(AppShape.small).clickable { editing = d }.padding(AppSpace.s),
-                )
-            }
-        }
-        if (doses.size == 1) {
-            Hairline(Modifier.padding(start = AppSpace.l))
-            Text(
-                "+ Second dose", style = AppType.body, color = c.tint,
-                modifier = Modifier.fillMaxWidth().clickable { adding = true }.padding(AppSpace.l),
-            )
-        }
-    }
     editing?.let { d ->
         TimePickDialog(d.value ?: medTime, { editing = null }) { t ->
             editing = null
             // Add before delete so a failed write never loses the dose.
-            if (t != d.value) run { if (Api.addJournal(ctx, date, "medication", t) != null) Api.deleteJournal(ctx, d.id) }
+            if (t != d.value) run { Api.addJournal(ctx, date, "medication", t) != null && Api.deleteJournal(ctx, d.id) }
         }
     }
     if (adding) {
         val second = runCatching { LocalTime.parse(doses.first().value).plusHours(4).toString() }.getOrDefault(medTime)
-        TimePickDialog(second, { adding = false }) { t -> adding = false; run { Api.addJournal(ctx, date, "medication", t) } }
+        TimePickDialog(second, { adding = false }) { t -> adding = false; run { Api.addJournal(ctx, date, "medication", t) != null } }
     }
 
     // A day's rating is its latest `rate_*` sample (`/mind`), or the dot just tapped.
@@ -1164,16 +1094,6 @@ private fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: 
         picked[k] = v
         scope.launch { pushSample(ctx, "rate_$k", v.toDouble(), ts) }
     }
-    if (!medStarted.isNullOrEmpty() && doses.isNotEmpty()) section(if (date == LocalDate.now().toString()) "Medication today" else "Medication yesterday") {
-        InsetCard {
-            Column(Modifier.fillMaxWidth().padding(vertical = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                DotScale("Focus", "Low", "Sharp", c.focused, shown("focus")) { rate("focus", it) }
-                DotScale("Appetite", "None", "Hungry", c.energy, shown("appetite")) { rate("appetite", it) }
-                DotScale("Evening crash", "None", "Strong", c.mind, shown("crash")) { rate("crash", it) }
-            }
-        }
-    }
-
     val bp = es.firstOrNull { it.kind == "bp" }?.value.orEmpty()
     var sys by remember { mutableStateOf(bp.substringBefore('/', "")) }
     var dia by remember { mutableStateOf(bp.substringAfter('/', "")) }
@@ -1184,13 +1104,12 @@ private fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: 
         if (saved[kind] == text || (kind == "bp" && text.isNotEmpty() && !bpOk(text))) return
         saved[kind] = text
         val old = latest.firstOrNull { it.kind == kind }
-        scope.launch {
+        run {
             when {
-                text.isEmpty() -> old?.let { Api.deleteJournal(ctx, it.id) }
-                kind == "bp" -> Api.addJournal(ctx, date, "bp", text)
-                else -> Api.addJournal(ctx, date, "note", note = text)
-            }
-            reload()
+                text.isEmpty() -> old == null || Api.deleteJournal(ctx, old.id)
+                kind == "bp" -> Api.addJournal(ctx, date, "bp", text) != null
+                else -> Api.addJournal(ctx, date, "note", note = text) != null
+            }.also { if (!it) saved.remove(kind) } // so closing the sheet tries once more
         }
     }
     val bpText = if (sys.isEmpty() && dia.isEmpty()) "" else "$sys/$dia"
@@ -1201,29 +1120,54 @@ private fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted: 
     val noteNow by rememberUpdatedState(noteText)
     DisposableEffect(Unit) { onDispose { save("bp", bpNow); save("note", noteNow) } }
 
-    InsetCard {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s), verticalAlignment = Alignment.CenterVertically) {
-            InfoLabel("Blood pressure", WHY["bp"], Modifier.weight(1f))
-            NumField(sys, "SYS") { sys = it }
-            Text(" / ", style = AppType.body, color = c.secondaryLabel)
-            NumField(dia, "DIA") { dia = it }
-        }
-        if (bpText.isNotEmpty() && !bpOk(bpText)) Text(
-            "Enter both numbers, for example 120 / 80.", style = AppType.footnote, color = c.error,
-            modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
-        )
-        Hairline(Modifier.padding(start = AppSpace.l))
-        Column(Modifier.fillMaxWidth().padding(horizontal = AppSpace.l, vertical = AppSpace.m)) {
-            InfoLabel("Note", WHY["note"])
-            Box(Modifier.padding(top = AppSpace.xs)) {
-                if (note.isEmpty()) Text("Anything else about the day", style = AppType.body, color = c.secondaryLabel)
-                BasicTextField(
-                    note, { note = it.take(200) }, textStyle = AppType.body.copy(color = c.label),
-                    cursorBrush = SolidColor(c.tint), modifier = Modifier.fillMaxWidth(),
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        SectionTitle("The whole day", "no time needed")
+        Group {
+            val shownKinds = asked(es, ctx.hiddenTiles)
+            switches(QUESTIONS.filter { it.first in shownKinds })
+            WholeDayRow("Medication", "medication", Icons.Rounded.Medication, {
+                DaySwitch(doses.isNotEmpty()) { on ->
+                    run { if (on) Api.addJournal(ctx, date, "medication", medTime) != null else doses.map { Api.deleteJournal(ctx, it.id) }.all { it } }
+                }
+            })
+            doses.forEachIndexed { i, d ->
+                GroupRow(if (i == 0) "Dose" else if (i == 1) "Second dose" else "Dose ${i + 1}", lead = { Spacer(Modifier.width(40.dp)) }, trailing = {
+                    if (i > 0) IconButton({ haptic.tick(); run { Api.deleteJournal(ctx, d.id) } }) { Icon(Icons.Rounded.Close, "Remove dose at ${clock(d.value.orEmpty())}", tint = c.secondaryLabel, modifier = Modifier.size(18.dp)) }
+                    TextButton({ editing = d }) { Text(clock(d.value.orEmpty()), style = AppType.headline) }
+                })
+            }
+            if (doses.size == 1) GroupRow("Add a second dose", lead = { Spacer(Modifier.width(40.dp)) }, trailing = { Icon(Icons.Rounded.Add, null, tint = c.tint) }) { adding = true }
+            WholeDayRow("Blood pressure", "bp", Icons.Rounded.MonitorHeart) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NumField(sys, "SYS") { sys = it }
+                    Text(" / ", style = AppType.body, color = c.secondaryLabel)
+                    NumField(dia, "DIA") { dia = it }
+                }
+                if (bpText.isNotEmpty() && !bpOk(bpText)) Text("Enter both numbers, for example 120 / 80.", style = AppType.footnote, color = c.error, modifier = Modifier.padding(top = AppSpace.xs))
+            }
+            WholeDayRow("A note", "note", Icons.Rounded.Edit) {
+                Box {
+                    if (note.isEmpty()) Text("Anything else about the day", style = AppType.body, color = c.secondaryLabel)
+                    BasicTextField(
+                        note, { note = it.take(200) }, textStyle = AppType.body.copy(color = c.label),
+                        cursorBrush = SolidColor(c.tint), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        SectionTitle("The day took")
+        Group { switches(LOAD) }
+    }
+    if (!medStarted.isNullOrEmpty() && doses.isNotEmpty()) Section(if (date == LocalDate.now().toString()) "Medication today" else "Medication yesterday") {
+        Column(Modifier.padding(AppSpace.l)) {
+            StopSlider("Focus", "low to sharp", shown("focus")) { rate("focus", it) }
+            StopSlider("Appetite", "none to hungry", shown("appetite")) { rate("appetite", it) }
+            StopSlider("Evening crash", "none to strong", shown("crash")) { rate("crash", it) }
+        }
+    }
+    Text("Saved as you go.", style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -1243,31 +1187,34 @@ private fun NumField(value: String, placeholder: String, onChange: (String) -> U
     )
 }
 
-/** Label with a tappable ⓘ that reveals one line of why. */
+/** One row of "The whole day": [icon], [label], a button that opens one line of why, then [trailing], or [below] for what needs the full width. */
 @Composable
-private fun InfoLabel(text: String, why: String?, modifier: Modifier = Modifier) {
+private fun WholeDayRow(label: String, kind: String, icon: ImageVector, trailing: @Composable () -> Unit = {}, below: @Composable ColumnScope.() -> Unit = {}) {
     val c = AppTheme.colors
-    var show by remember { mutableStateOf(false) }
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text, style = AppType.body)
-            if (why != null) Text(
-                "ⓘ", style = AppType.body, color = c.tint,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable { show = !show }.padding(horizontal = AppSpace.s, vertical = AppSpace.xs),
-            )
+    var why by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.s),
+        horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LeadIcon(icon)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = AppType.body, modifier = Modifier.weight(1f))
+                IconButton({ why = !why }) { Icon(Icons.Outlined.Info, "Why: $label", tint = c.secondaryLabel, modifier = Modifier.size(20.dp)) }
+                trailing()
+            }
+            AnimatedVisibility(why) { Text(WHY[kind].orEmpty(), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(bottom = AppSpace.xs)) }
+            below()
         }
-        AnimatedVisibility(show) { Text(why.orEmpty(), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(end = AppSpace.s)) }
     }
 }
 
+/** The switch flips at once; the journal re-keys it after the reload. */
 @Composable
-private fun ToggleRow(q: String, why: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    // Local state flips at once; the server state re-keys it after the reload.
+private fun DaySwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val haptic = LocalHapticFeedback.current
     var on by remember(checked) { mutableStateOf(checked) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.xs), verticalAlignment = Alignment.CenterVertically) {
-        InfoLabel(q, why, Modifier.weight(1f))
-        AppSwitch(on, { on = it; onChange(it) })
-    }
+    AppSwitch(on, { haptic.tick(); on = it; onChange(it) })
 }
 
 // Same words as backend notify.LOGGED, so the card and the notification read alike.
@@ -1590,89 +1537,45 @@ internal fun replyFor(scale: String, v: Int) = when {
 }
 
 /**
- * One five-dot scale: beads on a hairline track; the track and dots fill in [color] up to [value] (null = none),
- * the chosen dot carries its number and pops on a tap. Each dot is a 48 dp button. Tap: [onTap] (1..5).
+ * A scale of five stops, 1..5, from one of [ends] to the other; the handle is the notch. [value] null = nothing chosen: an empty track without a handle.
+ * [onPick] gets the stop on release; the clear button gives it [value] again, which takes the choice back.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DotScale(name: String, low: String, high: String, color: Color, value: Int?, onTap: (Int) -> Unit) {
+internal fun StopSlider(name: String, ends: String, value: Int?, onPick: (Int) -> Unit) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
-    val reduce = LocalReduceMotion.current
-    val fill by animateFloatAsState((value ?: 0).toFloat(), if (reduce) snap() else spring(Spring.DampingRatioLowBouncy, Spring.StiffnessLow), label = "fill")
-    val pop = remember { Animatable(1f) }
-    var popped by remember { mutableIntStateOf(0) }
-    LaunchedEffect(popped) { if (popped > 0 && !reduce) { pop.snapTo(1.3f); pop.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow)) } }
-    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpace.s)) {
-        Text(name, style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(horizontal = AppSpace.s))
-        Row(
-            Modifier.fillMaxWidth().drawBehind {
-                val step = size.width / 5
-                val y = size.height / 2
-                val track = 4.dp.toPx()
-                drawLine(c.emptySegment, Offset(step / 2, y), Offset(size.width - step / 2, y), track, StrokeCap.Round)
-                if (fill >= 1f) drawLine(
-                    Brush.horizontalGradient(listOf(color.copy(alpha = 0.35f), color), step / 2, step / 2 + step * (fill - 1)),
-                    Offset(step / 2, y), Offset(step / 2 + step * (fill - 1), y), track, StrokeCap.Round,
-                )
-            },
-        ) {
-            (1..5).forEach { i ->
-                val chosen = i == value
-                Box(
-                    Modifier.weight(1f).height(48.dp)
-                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { haptic.tick(); popped++; onTap(i) }
-                        .semantics { contentDescription = "$name $i of 5"; if (chosen) stateDescription = "Chosen" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val on = fill >= i - 0.01f
-                    val s = if (chosen) pop.value else 1f
-                    Box(
-                        Modifier.size(if (chosen) 28.dp else 14.dp).graphicsLayer { scaleX = s; scaleY = s }
-                            .background(if (on) color.copy(alpha = if (chosen) 1f else 0.45f + 0.1f * i) else c.emptySegment, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) { if (chosen) Text("$i", style = AppType.footnote.copy(fontWeight = FontWeight.Bold), color = c.card) }
-                }
-            }
-        }
-        // The end words sit under the end dots, pulled up into the 48 dp target's slack.
-        Row(Modifier.fillMaxWidth().offset(y = (-6).dp)) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text(low, style = AppType.footnote, color = c.secondaryLabel, maxLines = 1, softWrap = false) }
-            Spacer(Modifier.weight(3f))
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text(high, style = AppType.footnote, color = c.secondaryLabel, maxLines = 1, softWrap = false) }
-        }
-    }
-}
-
-/** One My day tile: an icon disc over its label; [color] null = a quiet intake tile. [on] = an entry of its kind is in the lens (selected). */
-@Composable
-internal fun NowTile(label: String, icon: ImageVector, color: Color?, on: Boolean, modifier: Modifier, onTap: () -> Unit) {
-    val c = AppTheme.colors
-    val haptic = LocalHapticFeedback.current
-    val pop by animateFloatAsState(if (on) 1.1f else 1f, if (LocalReduceMotion.current) snap() else spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow), label = "pop")
-    val ink = color ?: c.label
-    Column(
-        modifier.clip(AppShape.small)
-            .clickable(role = Role.Button) { haptic.tick(); onTap() }
-            .semantics { selected = on }
-            .padding(vertical = AppSpace.xs),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.s),
-    ) {
-        // Feelings are round and in their own colour; intakes are quiet rounded squares.
-        Box(
-            Modifier.size(52.dp).graphicsLayer { scaleX = pop; scaleY = pop }
-                .background(if (on) ink else (color ?: c.secondaryLabel).copy(alpha = 0.14f), if (color != null) CircleShape else AppShape.card),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, tint = if (on) c.card else ink, modifier = Modifier.size(26.dp)) }
-        // A long label ("Overstimulated" at a large font) shrinks to fit rather than clip.
-        var fit by remember(label) { mutableStateOf(1f) }
+    var picks by remember { mutableIntStateOf(0) } // a pick that was not taken puts the handle back
+    val state = remember(value, picks) { SliderState((value ?: 3).toFloat(), 3, 1f..5f) }
+    fun at() = state.value.roundToInt()
+    val shown = if (value != null || state.isDragging || at() != 3) at() else null
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            label, style = AppType.footnote.copy(fontWeight = FontWeight.Medium, fontSize = AppType.footnote.fontSize * fit), maxLines = 1, softWrap = false,
-            modifier = Modifier.padding(horizontal = 2.dp), onTextLayout = { if (it.didOverflowWidth && fit > 0.6f) fit -= 0.05f },
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(name) }
+                if (shown != null) withStyle(SpanStyle(color = c.secondaryLabel)) { append(" · $shown of 5") }
+            },
+            style = AppType.subhead, modifier = Modifier.weight(1f),
         )
+        Text(ends, style = AppType.footnote, color = c.secondaryLabel)
+        if (value != null) IconButton({ haptic.tick(); onPick(value) }) { Icon(Icons.Rounded.Close, "Clear $name", tint = c.secondaryLabel, modifier = Modifier.size(18.dp)) }
     }
+    val idle = SliderDefaults.colors()
+    val colors = if (shown != null) idle else SliderDefaults.colors(activeTrackColor = idle.inactiveTrackColor, activeTickColor = idle.inactiveTickColor)
+    Slider(
+        state, { state.value = it }, Modifier.semantics { contentDescription = "$name, $ends"; stateDescription = if (shown != null) "$shown of 5" else "Not set" },
+        onValueChangeFinished = { picks++; if (at() != value) { haptic.tick(); onPick(at()) } },
+        thumb = {
+            Box(Modifier.size(4.dp, 36.dp), contentAlignment = Alignment.Center) {
+                // Unset: the stop the track leaves out under its handle.
+                if (shown != null) Notch(Modifier.size(2.dp, 36.dp)) else Box(Modifier.size(4.dp).background(idle.inactiveTickColor, CircleShape))
+            }
+        },
+        track = { SliderDefaults.Track(it, colors = colors, drawStopIndicator = null, thumbTrackGapSize = if (shown != null) 6.dp else 0.dp) },
+    )
 }
 
-/** The "I had" tiles in order: kind (`moment_<kind>`, or "dose" = a medication journal row), label, icon. Settings › My day tiles hides any of them. */
+/** The "I had" chips in order: kind (`moment_<kind>`, or "dose" = a medication journal row), label, icon. Settings › My day tiles hides any of them. */
 internal val INTAKES = listOf(
     Triple("coffee", "Coffee", Icons.Rounded.Coffee), Triple("alcohol", "Alcohol", Icons.Rounded.WineBar),
     Triple("meal", "Meal", Icons.Rounded.Restaurant), Triple("dose", "Dose", Icons.Rounded.Medication),
