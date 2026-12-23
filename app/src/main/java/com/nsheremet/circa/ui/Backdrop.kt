@@ -197,6 +197,8 @@ internal fun sun(hour: Float): Offset = ((hour - 6) / 24).let { Offset(0.5f - 0.
 private fun Horizon(s: ColorScheme, time: () -> Float) {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to s.first.copy(alpha = 0f), 1f to s.first.copy(alpha = s.most))))
     Glow(s.third.copy(alpha = s.most), 1.7f) { sun(time()) }
+    // The moon: high at midnight, under the page by day.
+    Glow(s.first.copy(alpha = s.most * 0.8f), 1.3f) { sun(time() + 12) }
     BlackTop(s)
 }
 
@@ -322,9 +324,9 @@ half4 main(float2 at) {
 }
 """
 
-/** Aurora's two lights with the share of each as their alpha: `primary` and `tertiary`, on the light page their pale twins. */
+/** Aurora's two lights with the share of each as their alpha. The dark ones are deep tones: a pale one would lift the page to grey before it shows its colour. */
 internal val ColorScheme.auroraLights get() =
-    if (light) primaryFixedDim.copy(alpha = most) to tertiaryFixedDim.copy(alpha = most) else primary.copy(alpha = 0.20f) to tertiary.copy(alpha = 0.16f)
+    (if (light) most else if (surface == Color.Black) 0.65f else 0.8f).let { first.copy(alpha = it) to third.copy(alpha = it) }
 
 @RequiresApi(33)
 @Composable
