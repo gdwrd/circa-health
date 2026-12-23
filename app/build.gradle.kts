@@ -50,6 +50,8 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true // Robolectric
+        // A JVM per class: Robolectric's native SQLite crashes when it frees a statement of an earlier class.
+        unitTests.all { it.setForkEvery(1); it.maxParallelForks = 6 }
     }
 }
 
