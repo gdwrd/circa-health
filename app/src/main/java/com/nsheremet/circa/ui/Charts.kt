@@ -203,13 +203,13 @@ internal fun trend(json: JsonElement?): Trend? {
     return Trend(first, col("value"), col("baseline"))
 }
 
-/** y range and step for [ys] with 3 to 5 round ticks: 1-2-5 steps (from 5 once values reach 20), 15-30-60… for [minutes]; from 0 for [zero]. Values within 3 of each other may step by 0.5. */
+/** y range and step for [ys] with 3 to 5 round ticks: 1-2-5 steps (from 5 once values reach 20), 15-30-60… for [minutes]; from 0 for [zero]. Values within 3 of each other step by 0.5, or by 1 when all are whole. */
 internal fun roundTicks(ys: List<Double>, zero: Boolean, minutes: Boolean = false): Triple<Double, Double, Double> {
     val min = if (zero) 0.0 else ys.min()
     val max = ys.max()
     val steps = if (minutes) generateSequence(15.0) { it * 2 } else generateSequence(1.0) { it * 10 }.flatMap { sequenceOf(it, it * 2, it * 5) }
     val fine = !zero && !minutes && max - min < 3
-    val s = (if (fine) sequenceOf(0.5) + steps else steps.filter { it >= 5 || max < 20 }).first { ceil(max / it) - floor(min / it) <= 4 }
+    val s = (if (fine) steps.let { if (ys.any { y -> y % 1 != 0.0 }) sequenceOf(0.5) + it else it } else steps.filter { it >= 5 || max < 20 }).first { ceil(max / it) - floor(min / it) <= 4 }
     var lo = floor(min / s) * s
     var hi = maxOf(ceil(max / s) * s, lo + s)
     if (hi - lo < 2 * s) if (zero || lo < s) hi += s else lo -= s // never fewer than 3 ticks

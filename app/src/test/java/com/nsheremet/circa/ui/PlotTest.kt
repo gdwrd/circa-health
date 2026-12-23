@@ -68,7 +68,7 @@ class PlotTest {
         fun marks(values: List<Double?>, zero: Boolean = false) = valueScale(values, zero).left.map { it.text }
         assertEquals(emptyList<String>(), marks(emptyList()))
         assertEquals(emptyList<String>(), marks(listOf(null)))
-        assertEquals(listOf("54.5", "55.0", "55.5"), marks(listOf(55.0, 55.0))) // all values equal
+        assertEquals(listOf("54", "55", "56"), marks(listOf(55.0, 55.0))) // all values equal
         assertEquals(listOf("0", "4,000", "8,000"), marks(listOf(7_000.0), zero = true)) // one value
         listOf(listOf(56.0, 147.0), listOf(0.0), listOf(34.1, 34.2), listOf(12.0, 1_900.0)).forEach { assertTrue("$it", marks(it).distinct().size in 3..4) }
         val lanes = laneScale(listOf("Awake", "Deep"), listOf("10 min", "1 h"))
@@ -76,6 +76,9 @@ class PlotTest {
     }
 
     @Test fun ticks() {
+        is24h = false
+        assertEquals(listOf("12 AM", "6 AM", "12 PM", "6 PM", "12 AM"), DayTicks.map { it.text.replace('\u202f', ' ') })
+        is24h = true
         assertEquals(listOf("00", "06", "12", "18", "24"), DayTicks.map { it.text })
         assertEquals(listOf("24 Nov", "3 Dec", "13 Dec", "23 Dec"), dateTicks(LocalDate.of(2026, 11, 24), 30).map { it.text })
         assertEquals(1, dateTicks(LocalDate.of(2026, 11, 24), 1).size)

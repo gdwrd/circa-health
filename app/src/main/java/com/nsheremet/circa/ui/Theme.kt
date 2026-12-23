@@ -250,7 +250,7 @@ private val AppTypography = Base.copy(
 )
 
 // shortcut: read when AppTheme composes; a 12/24 h switch shows on the next app start, fine for a rarely changed setting.
-private var is24h = false
+internal var is24h = false
 
 /** Clock pattern in the device's 12/24 h setting. */
 fun clockFormat(): DateTimeFormatter = DateTimeFormatter.ofPattern(if (is24h) "HH:mm" else "h:mm a", Locale.getDefault())
@@ -260,6 +260,8 @@ fun clock(epochS: Double): String = Instant.ofEpochSecond(epochS.toLong()).atZon
 
 /** A LocalTime or a stored "HH:MM" (journal medication) in the device format; unparsable text is returned as is. */
 fun clock(t: LocalTime): String = t.format(clockFormat())
+/** A full hour on an axis, "06" or "6 AM" as the phone writes times; 24 is the end of the day. */
+internal fun clockHour(h: Int): String = if (is24h) "%02d".format(h) else clock(LocalTime.of(h % 24, 0)).replace(":00", "")
 fun clock(hhmm: String): String = runCatching { clock(LocalTime.parse(hhmm)) }.getOrDefault(hhmm)
 
 /** Each "HH:MM" in a written text (report notes, advice) in the device format; one already followed by am/pm is left alone. */

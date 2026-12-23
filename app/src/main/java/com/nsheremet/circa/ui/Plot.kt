@@ -151,8 +151,8 @@ internal fun slot(i: Int, n: Int): Float = (i + 0.5f) / n
 /** One value per day, each in the middle of its day. */
 internal fun slots(values: List<Double?>): List<At> = values.mapIndexed { i, v -> At(slot(i, values.size), v) }
 
-/** 00, 06, 12, 18, 24. */
-internal val DayTicks = (0..4).map { Tick(it / 4f, "%02d".format(it * 6)) }
+/** 00, 06, 12, 18, 24, or 12 AM, 6 AM, … as the phone writes times. */
+internal val DayTicks get() = (0..4).map { Tick(it / 4f, clockHour(it * 6)) }
 
 /** The first and the last of [days] days and two between them. */
 internal fun dateTicks(first: LocalDate, days: Int): List<Tick> {
@@ -163,7 +163,7 @@ internal fun dateTicks(first: LocalDate, days: Int): List<Tick> {
 /** The real start and end of a night of [minutes] minutes from [start], and the even hours between them. */
 internal fun nightTicks(start: LocalTime, minutes: Int): List<Tick> {
     val from = start.hour * 60 + start.minute
-    val even = ((from / 120 + 1) * 120 until from + minutes step 120).map { Tick((it - from) / minutes.toFloat(), "%02d".format(it / 60 % 24)) }
+    val even = ((from / 120 + 1) * 120 until from + minutes step 120).map { Tick((it - from) / minutes.toFloat(), clockHour(it / 60 % 24)) }
     return listOf(Tick(0f, clock(start))) + even + Tick(1f, clock(start.plusMinutes(minutes.toLong())))
 }
 
