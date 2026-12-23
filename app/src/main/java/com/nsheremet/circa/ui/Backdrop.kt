@@ -1,6 +1,7 @@
 package com.nsheremet.circa.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.os.PowerManager
@@ -26,11 +27,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -40,15 +43,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nsheremet.circa.Prefs.backdrop
 import java.time.LocalTime
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -145,7 +151,7 @@ private fun Layer(shrink: Int, size: (Size) -> Size, at: Density.(Size) -> Offse
         val p = m.measure(Constraints.fixed((own.width / shrink).roundToInt(), (own.height / shrink).roundToInt()))
         layout(c.maxWidth, c.maxHeight) {
             p.placeWithLayer(0, 0) {
-                compositingStrategy = CompositingStrategy.Offscreen
+                if (shrink > 1) compositingStrategy = CompositingStrategy.Offscreen // a glow is one small picture already
                 transformOrigin = TransformOrigin(0f, 0f)
                 scaleX = shrink.toFloat(); scaleY = shrink.toFloat()
                 at(page).let { translationX = it.x; translationY = it.y }
@@ -154,16 +160,26 @@ private fun Layer(shrink: Int, size: (Size) -> Size, at: Density.(Size) -> Offse
     }.drawWithCache(draw),
 )
 
+/** The one glow every glow is drawn from: white, full in the middle, flat at the rim. A little noise keeps bands out of it when it is large. */
+private val glow by lazy {
+    val n = 160
+    val noise = Random(1)
+    val px = IntArray(n * n) { i ->
+        val r = hypot(i % n + 0.5f - n / 2, i / n + 0.5f - n / 2) / (n / 2)
+        val a = if (r >= 1) 0f else 127.5f * (1 + cos(PI.toFloat() * r.pow(1.25f))) + noise.nextFloat() * 10 - 5
+        a.roundToInt().coerceIn(0, 255) shl 24 or 0xFFFFFF
+    }
+    Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
 /** A round glow of [color] with no edge, [across] page widths wide, its centre at [at] in shares of the page. */
 @Composable
 private fun Glow(color: Color, across: Float, at: () -> Offset) = Layer(
-    4, { Size(it.width * across, it.width * across) },
+    1, { Size(it.width * across, it.width * across) },
     { page -> at().let { Offset(it.x * page.width - across * page.width / 2, it.y * page.height - across * page.width / 2) } },
 ) {
-    // Full in the middle, flat at the rim.
-    val stops = Array(13) { i -> (i / 12f).let { r -> r to color.copy(alpha = color.alpha * (0.5f + 0.5f * cos(PI.toFloat() * r.pow(1.25f)))) } }
-    val brush = Brush.radialGradient(*stops)
-    onDrawBehind { drawRect(brush) }
+    val tint = ColorFilter.tint(color)
+    onDrawBehind { drawImage(glow, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), colorFilter = tint) }
 }
 
 /** In pure black the top third stays black to the eye: the colour comes in below it. */
