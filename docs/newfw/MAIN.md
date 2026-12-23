@@ -36,7 +36,7 @@ Time is the RTOS's milliseconds since the start. Main knows no calendar.
 |---|---|---|---|---|---|
 | CHARGER | charger says power | power gone for 5 s | off | off | - |
 | OFF | 3 low proximity readings in a row | 3 high ones | motion interrupt when a check is due, off between checks | a check (3 readings, 1.2 s) when something moved: at most one a minute, after 9 of them one every 10 min | 30 µA |
-| DAY | default | see the others | motion interrupt; 25 Hz while moving | 60 s every key 2 minutes, up to 5 min late to find 10 s of stillness | 39 µA still, 57 moving |
+| DAY | default | see the others | motion interrupt; 25 Hz while moving | 60 s every key 2 minutes, up to 5 min late to find 10 s of stillness, and never while the hand steps | 39 µA still, 57 moving |
 | SLEEP | 17 of 20 min still (`gate_push`) | 5 min in a row not still, or 20 regular steps in a minute | as DAY | a window every 5 min, 75 to 300 s long | 53 to 123 µA |
 | WORKOUT | the phone | the phone, 4 h, 15 min still, CHARGER, LOW | 25 Hz always | continuous; a summary each minute | 140 µA |
 | LOW | under 3500 mV twice, a minute apart | the charger | motion interrupt; 25 Hz while moving | 60 s every 15 min, only when at rest as for SLEEP. **Under 3300 mV none**, and advertising every 5 s | 36 µA |
@@ -63,9 +63,25 @@ After a reset nobody knows what the phone has: unsent counts from the start of t
 - **Contact** is the chip's proximity byte against this ring's own factory limits: off under 30 %, on from 40 % of the way from "air" to "finger". Without a calibration
   "worn" stays unknown and windows run.
 - **Off the finger** is only looked for in a window, or by a check after 10 minutes without any movement.
-- **LED:** starts at code `40`; over 52,000 of 65,535 a quarter down, under 12,000 a quarter up, once a read. The gain never changes.
+- **LED:** starts at code `40`; over 52,000 of 65,535 a quarter down, under 12,000 a quarter up, once a read, only with contact. The gain never changes.
+  Without that condition the search for the finger drove it to the top, and it stayed there on the finger: twice the current for good.
+- **A walking hand** (six step peaks in a row, the last under a second ago), outside a workout: no window begins, and a running one drops these samples. The light follows
+  the hand, and steps passed as clean beats. A workout measures all the same.
 - **A sample's length** is measured on our clock over each 50 s and handed to the beat finder.
 - A workout's light is not charged to the allowance. Key 1 = 0 stops all light outside a workout, the checks too: "worn" is then unknown or stays as it was.
+
+**What comes back of the emulator's pulse** (NW13c; a made-up wave without noise, 25 Hz, so this shows the arithmetic, not the accuracy on a finger):
+
+| Fed | Recorded |
+|---|---|
+| 55 / 75 / 110 bpm at rest | 55.1 / 74.9 / 109.7, 88 to 98 % clean |
+| rMSSD at rest, true value in the window | 29 windows each: 13 % too much at 55 bpm, 4 % at 75, 5 % too little at 110; 2.6 to 3.4 ms with none fed. Tested to 20 % + 4 ms |
+| a breathing wave of 0.2 of the pulse, no variability | rMSSD 14 ms at 55 bpm, 5 at 75, 3 at 110 |
+| walking, no workout, artefact of 0.1 or 0.2 of the light a g (before: 70.8 for 75, rMSSD 103 ms for 0) | no light, no pulse; after it stops 55.1 and 74.9, no false rMSSD |
+| **walking in a workout**, artefact 0.05 / 0.1 / 0.2 / 0.4, 55 to 150 bpm, 1.6 to 2.3 steps a second | within 2 / 6 / 9 / 19 bpm after the backend's step filter; **on the tape itself up to 86 bpm off and marked clean**. rMSSD false, up to 116 ms |
+| finger off, also in light of 60,000 counts | no beat, "not worn", LED stays at `40` |
+| ambient light of 30,000 / 40,000 / 60,000 counts | 74.9 for 75; LED down to 48 / 27 / 7: at 60,000 the level cannot come under 52,000 and the pulse is left with a tenth of its light |
+| three times or eight times the light, a quarter of it | 74.9 for 75; LED 36 / 12 / 127 |
 
 ## 4. Bluetooth
 
@@ -74,12 +90,15 @@ command waiting. Settings: 12 bytes in FTL at logical `0x100`; `0..0xE3` is the 
 The stack's state is asked for at every turn of the loop, not learnt from its events: a lost event costs at most 2 s.
 **A dead stack:** neither advertising nor a link in use for 5 minutes (a link that does not end when asked is not in use): main writes what is pending to the
 tape and resets, as after REBOOT. For the start log see `RESCUE.md` section 3. The same flush now comes before the reset of the 72 h limit.
+**Link parameters** (100 to 125 ms, latency 3, 6 s) are asked for once a link, with the first stream, whatever the phone answers. A download goes on over a change by the
+phone, over 27-byte packets and after a supervision timeout; any notification of it may be lost (tests).
 "A phone was answered" is told to the start log when a HELLO reply has gone out without an error.
 
 ## 5. What each driver writes
 
 Bus: I2C0 at 300 kHz, 7-bit addresses. A transfer is over when the queue is empty and the bus is idle, reads too: whoever turned the controller off earlier could cut off
-the last byte. A transfer that fails: nine clocks by hand, controller set up again at the next one.
+the last byte. A transfer that fails: the controller is turned off and on, so that nothing of it waits for the bus; nine clocks by hand; controller set up again at the next one.
+The longest wait seen is 551 polls (457 in the rescue), the limit 5,000.
 
 - **Three failures, at least a second apart**, and the chip counts as dead: its HELLO bit goes to 0 and main carries on. It is looked for after 1 and 2 minutes, then once an hour.
   So a glitch of the bus of up to 2 s disables nothing.
@@ -106,18 +125,19 @@ The optical chip's interrupt is not used: its queue is read by time.
 
 `fw/sleep.c`, all of it: a store callback (saves interrupt enables, priorities, vector table, pin functions; sets four pads so that accelerometer and charger wake the chip), a callback
 after waking (puts them back, marks the bus as lost, looks at the accelerometer's level and at the charger pad's wake-up note, because their edges came too early to be seen), and the mode. No check callback: when our task waits,
-nothing is in flight. The I2C block is set up again before its next transfer. A line that cannot fall silent does not count as a reason to wake: a dead accelerometer's, or the
+nothing is in flight. That was not so after a failed transfer with SDA held low: its start still waited in the controller, and deep sleep cut it off (found with NW10's bus, mended in `bus_free`).
+A callback that refuses while the bus is busy would keep the chip awake for as long as a chip holds SDA. The I2C block is set up again before its next transfer. A line that cannot fall silent does not count as a reason to wake: a dead accelerometer's, or the
 charger's when it is low already.
 
-It runs in the emulator's model of deep sleep (the ROM's own power manager, NW9), with both pins, the radio and the timers waking it. A scripted day: **99.7 % asleep**;
-about 100,000 wake-ups, of them 36,000 for the radio, 29,000 for the pins, 36,000 for timers, most of these the 2 s of `start_feed()`. The ring's own counters 0 and 1
-agree with the emulator's clock. By NF3's 30 µA for each 1 % awake that is about 8 µA; only a ring tells the real figures.
+It runs in the emulator's model of deep sleep (the ROM's own power manager, NW9), with both pins, the radio and the timers waking it. A scripted day: **99.4 % asleep**, 0.4 % running,
+0.2 % awake but waiting; about 101,000 wake-ups, of them 36,000 for the radio, 29,000 for the pins, 36,000 for timers, most of these the 2 s of `start_feed()`. The ring's own counters 0 and 1
+agree with the emulator's clock. By NF3's 30 µA for each 1 % awake that is 12 to 18 µA; only a ring tells the real figures.
 
 ## 7. Size
 
 | | Bytes | Limit |
 |---|---|---|
-| Flash | 28,512 | 102,400 |
+| Flash | 28,640 | 102,400 |
 | `.data` + `.bss` | 2,396 | 8,192 |
 | App task's stack | 912 used of 3,072, with download, streams and a workout | |
 | Free data heap, connected | 25,960 | |
@@ -134,7 +154,8 @@ are more than NF4's 120 of 300 s at night, and BEATS are over half of it. So 56 
 |---|---|
 | Deep sleep keeps RAM and both pins wake it, with the ROM's clock right after | no recording, or a battery empty in a day or two |
 | The I2C bus runs with the pads as stock sets them, and 9 clocks free it | sensors "not there" until the next reset |
-| Raw light between 12,000 and 52,000 is a good level; code `40` a good start; gain fixed; less light means more blood | few or upside-down beats |
+| Raw light between 12,000 and 52,000 is a good level; code `40` a good start; gain fixed | few beats |
+| **Less light means more blood.** `ringemu.py`'s light rises at a beat; `main_emu.py` turns it round | in the emulator **no pulse at all at 55 bpm**, rMSSD 40 % too low at 75. Then one minus sign before `beats_push`. Look at this first in a raw stream |
 | 5 samples a frame at 25 Hz, 8 frames in its queue, a read every 1.2 s is early enough | holes, beats lost |
 | Proximity 30 % / 40 % of the factory span | "off" on a loose finger, or light in a drawer |
 | The motion interrupt's threshold: a still hand does not fire it, turning over does | battery, or missed movement |

@@ -202,6 +202,19 @@ def test_rescue_sets_the_charger_up_first(fw):
     assert ask(e, v1(3), "6e40fff0", ms=1000) == v1(3, 41, 1) and buses() == n      # the answer's own task leaves the bus alone
 
 
+def test_rescue_frees_a_bus_that_a_reset_left_held(fw):
+    """A reset in the middle of a read: the chip holds SDA until it is clocked on."""
+    e = rescue_emu.Emu(ring(fw), build.OUT / "rescue.bin")
+    e.sda_low = 9
+    e.go(3000, boot=True)
+    regs = e.bus["I2C0"]["devs"][7]
+    assert not e.sda_low and (regs[1], regs[2]) == (0xA4, 1) and e.i2c_polls < 1000      # of charger.c's 5000
+    e.sda_low = 9                                                         # and later: at the second look
+    e.charging = True
+    e.go(21_000)
+    assert ask(e, v1(3), "6e40fff0", ms=1000) == v1(3, 41, 1)
+
+
 def test_rescue_lives_with_a_dead_charger_bus(fw, monkeypatch):
     real = rescue_emu.Emu.i2c
     monkeypatch.setattr(rescue_emu.Emu, "i2c", lambda self, name, off, w, v: 0 if name == "I2C0" and not w else real(self, name, off, w, v))

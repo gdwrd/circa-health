@@ -1,6 +1,7 @@
 /* Deep sleep (DLPS).  The ROM's idle task enters it by itself when the kernel, the radio and the callbacks agree; memory stays,
-   the peripherals lose their registers.  Everything about it is in this file.  No check callback: our tasks finish every
-   transfer before they wait, so an idle CPU means nothing is in flight.
+   the peripherals lose their registers.  Everything about it is in this file.  No check callback: our task finishes every
+   transfer before it waits, and one that failed is thrown out of the controller (bus_free), so an idle CPU means nothing is in flight.
+   A callback that refused while the bus is busy would keep the chip awake for as long as a chip holds SDA.
    It has run in the emulator's model of deep sleep, not on a ring (MAIN.md section 6). */
 #include <dlps.h>
 #include <platform_utils.h>

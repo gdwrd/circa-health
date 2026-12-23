@@ -375,7 +375,7 @@ static void conn_param(void)                            /* what a connection eve
     uint16_t interval = 0, latency = 0;
     le_get_conn_param(GAP_PARAM_CONN_INTERVAL, &interval, li.id);
     le_get_conn_param(GAP_PARAM_CONN_LATENCY, &latency, li.id);
-    li.slow = interval >= 80;
+    if (interval >= 80) { li.slow = true; }             /* never back: this runs after a refusal too, and it would ask for ever */
     li.interval = (uint16_t)(interval * 5u / 4 * (latency + 1u));
 }
 

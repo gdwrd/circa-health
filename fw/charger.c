@@ -37,6 +37,23 @@ static bool wait(uint32_t reg, uint32_t bit)
 /* The queue is empty before the last byte is on the wire: a transfer is over when the bus is idle too. */
 static void bus_idle(void) { for (int i = TRIES; i-- && (REG(I2C + 0x70) & 5) != 4;) {} }
 
+/* After a transfer that failed.  The controller goes off for it: a start that still waits for the bus would come when it gets free, and be cut
+   off by the next setup or by deep sleep.  A chip that a reset caught in the middle of a read holds SDA: nine clocks by hand let it go. */
+static void bus_free(void)
+{
+    bus_idle();                                         /* after a refusal: the stop */
+    REG(I2C + 0x6C) = 0;
+    for (int i = 0; i < 9; i++)
+    {
+        btaon_fast_write_safe(0xC8, 0x116);             /* P2_4 by hand, low */
+        ((void (*)(uint32_t))platform_delay_us)(5);
+        btaon_fast_write_safe(0xC8, 0x114);             /* the pull-up's again */
+        ((void (*)(uint32_t))platform_delay_us)(5);
+    }
+    btaon_fast_write_safe(0xC8, 0x315);
+    REG(I2C + 0x6C) = 1;                                /* empty: ready for the next transfer */
+}
+
 static int charger_read(uint8_t reg)
 {
     int v;
@@ -65,7 +82,7 @@ void charger_setup(void)
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++)
     {
         int v = charger_read(want[i][0]);
-        if (v < 0) { return; }
+        if (v < 0) { bus_free(); return; }              /* the caller tries again */
         if (v == want[i][1]) { continue; }
         if (want[i][0] == 1 && (charger_read(2) & 0x3F) != 0x01) { return; }   /* 01 enables charging: not before 02 says 16 mA (reset default: 128) */
         charger_write(want[i][0], want[i][1]);
