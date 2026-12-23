@@ -370,8 +370,8 @@ fun LargeTitleScaffold(
             val stale = Api.stale.value?.let { ms ->
                 val now = System.currentTimeMillis()
                 val ago = if (now - ms < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS)
-                "Showing data from $ago · server unreachable"
-            } ?: "Server unreachable".takeIf { Api.unreachable.value }
+                "Showing data from $ago · ${Api.trouble.replaceFirstChar { it.lowercase() }}"
+            } ?: Api.trouble.takeIf { Api.unreachable.value }
             stale?.let {
                 item { Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.xs)) }
             }

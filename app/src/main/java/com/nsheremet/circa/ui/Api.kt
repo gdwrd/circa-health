@@ -46,6 +46,16 @@ object Api {
     /** True when the last GET (or backend probe) failed and nothing was cached to show instead. */
     val unreachable = mutableStateOf(false)
 
+    /** HTTP status of the last GET (or backend probe); null when no answer came. */
+    val status = mutableStateOf<Int?>(null)
+
+    /** Why the last GET brought nothing new, in words. */
+    val trouble get() = when {
+        status.value in listOf(401, 403) -> "The server refused the token"
+        (status.value ?: 0) >= 400 -> "Server error"
+        else -> "Server unreachable"
+    }
+
     private fun cacheFile(ctx: Context, path: String) =
         File(File(ctx.cacheDir, "api"), MessageDigest.getInstance("SHA-1").digest(path.toByteArray()).joinToString("") { "%02x".format(it) })
 
@@ -55,12 +65,15 @@ object Api {
     private suspend fun call(ctx: Context, path: String, method: String = "GET", json: String? = null): JsonElement? = withContext(Dispatchers.IO) {
         val req = request(ctx, path, method, json) ?: return@withContext null
         val file = cacheFile(ctx, path)
+        var code: Int? = null
         val live = runCatching {
             client.newCall(req).execute().use { r ->
+                code = r.code
                 if (r.isSuccessful) r.body!!.string().also { Json.parseToJsonElement(it) } else null
             }
         }.getOrNull()
         if (method != "GET") return@withContext live?.let { Json.parseToJsonElement(it) }
+        status.value = code
         if (live != null) {
             runCatching { file.parentFile!!.mkdirs(); file.writeText(live) }
             stale.value = null
@@ -134,12 +147,14 @@ object Api {
 
     /** The reply also replaces the cached GET `/today`: offline, the app must not show the gate, the verdict chips or the old note again. */
     private suspend fun postToday(ctx: Context, path: String, body: Map<String, JsonPrimitive>, method: String = "POST"): JsonObject? =
-        (call(ctx, path, method, JsonObject(body).toString()) as? JsonObject)?.also { r ->
-            withContext(Dispatchers.IO) { runCatching { cacheFile(ctx, "/today").apply { parentFile!!.mkdirs() }.writeText(r.toString()) } }
-        }
+        (call(ctx, path, method, JsonObject(body).toString()) as? JsonObject)?.also { cacheAs(ctx, "/today", it) }
 
-    /** Body is a subset of the backend settings keys; returns the full settings, or null on failure. */
-    suspend fun patchSettings(ctx: Context, body: Map<String, JsonElement>) = call(ctx, "/settings", "PATCH", JsonObject(body).toString()) as? JsonObject
+    private suspend fun cacheAs(ctx: Context, path: String, r: JsonObject) =
+        withContext(Dispatchers.IO) { runCatching { cacheFile(ctx, path).apply { parentFile!!.mkdirs() }.writeText(r.toString()) } }
+
+    /** Body is a subset of the backend settings keys; returns the full settings, or null on failure. The reply also replaces the cached GET `/settings`. */
+    suspend fun patchSettings(ctx: Context, body: Map<String, JsonElement>) =
+        (call(ctx, "/settings", "PATCH", JsonObject(body).toString()) as? JsonObject)?.also { cacheAs(ctx, "/settings", it) }
 
     /** GET /mind: `{days: [{date, energy, valence, focus, appetite, crash, feelings, load, mg}], phq: [{ts, total}]}`. */
     suspend fun mind(ctx: Context, days: Int) = get(ctx, "/mind?days=$days") as? JsonObject
@@ -158,10 +173,10 @@ object Api {
         runCatching { DoseStep(LocalDate.parse((o["from"] as JsonPrimitive).content), (o["mg"] as JsonPrimitive).content.toDouble()) }.getOrNull()
     }.sortedBy { it.from }
 
-    /** PATCH the whole list; sorted, one step per date (the server refuses two). Returns the full settings, or null on failure. */
-    suspend fun setDoseSteps(ctx: Context, steps: List<DoseStep>) = patchSettings(ctx, mapOf("medication_doses" to JsonArray(
+    /** The [patchSettings] body for the whole list; sorted, one step per date (the server refuses two), the last one given wins. */
+    fun doseBody(steps: List<DoseStep>) = mapOf("medication_doses" to JsonArray(
         steps.associateBy { it.from }.values.sortedBy { it.from }.map { JsonObject(mapOf("from" to JsonPrimitive(it.from.toString()), "mg" to JsonPrimitive(it.mg))) },
-    )))
+    ))
 
     /** One `insights.kinds.medication.levels` entry; [means] null where under 3 dose days. [to] null = the current step. */
     class DoseLevel(val from: LocalDate, val to: LocalDate?, val mg: Double, val n: Int, val means: Map<String, Double?>)
@@ -227,14 +242,16 @@ object Api {
     suspend fun hasBackend(ctx: Context): Boolean {
         cached(ctx)?.let { return it }
         val k = key(ctx)
+        var code: Int? = null
         val ok = withContext(Dispatchers.IO) {
             val req = request(ctx, "/today") ?: return@withContext false
-            runCatching { probe.newCall(req).execute().use { it.code == 200 } }.getOrNull()
+            runCatching { probe.newCall(req).execute().use { code = it.code; if (it.code >= 500) null else it.code == 200 } }.getOrNull()
         }
-        // Probe threw but a cache exists: render from it (uncached, so the next call re-probes).
+        // No answer about the address but a cache exists: render from it (uncached, so the next call re-probes).
         if (ok == null && File(ctx.cacheDir, "api").list()?.isNotEmpty() == true) return true
         unreachable.value = ok == null
-        // An exception (network or VPN still waking) is not an answer: don't cache, so the next call re-probes.
+        status.value = code
+        // An exception (network or VPN still waking) or a server error is not an answer: don't cache, so the next call re-probes.
         ok?.let { cache = k to it }
         return ok ?: false
     }

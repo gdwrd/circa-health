@@ -87,11 +87,14 @@ import androidx.compose.material.icons.rounded.RemoveCircle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -109,9 +112,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -176,6 +181,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -260,11 +267,15 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 if (found.none { it.device.address == result.device.address }) found += result
             }
         }
+        // The scanner throws IllegalStateException once Bluetooth is off, on a start and on a stop.
+        if (runCatching { scanner.startScan(callback) }.isFailure) {
+            Toast.makeText(ctx, "Bluetooth not available", Toast.LENGTH_SHORT).show()
+            return
+        }
         scanning = true
-        scanner.startScan(callback)
         val job = activity.lifecycleScope.launch {
             delay(5_000)
-            scanner.stopScan(callback)
+            runCatching { scanner.stopScan(callback) }
             stopScan[0] = null
             scanning = false
             if (found.isEmpty()) {
@@ -273,7 +284,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 scanResults = found.toList()
             }
         }
-        stopScan[0] = { job.cancel(); scanner.stopScan(callback) }
+        stopScan[0] = { job.cancel(); runCatching { scanner.stopScan(callback) } }
     }
 
     // Backend-only settings; null hides the section (no backend or unreachable).
@@ -289,12 +300,20 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     var medName by remember { mutableStateOf("") }
     var addStep by remember { mutableStateOf<Pair<String, LocalDate>?>(null) } // the Add dose step dialog: (mg typed, from)
     var pickStepDate by remember { mutableStateOf(false) }
-    LaunchedEffect(url, token) {
+    val typing = remember { mutableSetOf<String>() } // settings keys whose field holds text that is not saved yet
+    fun goals() = mapOf(
+        "step_goal" to JsonPrimitive(ctx.stepGoal.coerceIn(1000, 100000)),
+        "sleep_need_min" to JsonPrimitive((ctx.sleepNeedHours * 60).roundToInt().coerceIn(240, 720)),
+    )
+    /** Call it under [saves]. The goals count as sent only when the server took both as they are stored now. */
+    suspend fun send(body: Map<String, JsonElement>): Boolean {
+        med = Api.patchSettings(ctx, body) ?: return false
+        if (body == goals()) ctx.goalsPushed = true
+        return true
+    }
+    LaunchedEffect(url, token) { saves.withLock {
         // Goals typed on this phone and not yet on the server go up first; until that works the server's are not copied down.
-        if (!ctx.goalsPushed && ctx.hasStoredGoals) ctx.goalsPushed = Api.patchSettings(ctx, mapOf(
-            "step_goal" to JsonPrimitive(ctx.stepGoal.coerceIn(1000, 100000)),
-            "sleep_need_min" to JsonPrimitive((ctx.sleepNeedHours * 60).roundToInt().coerceIn(240, 720)),
-        )) != null
+        if (!ctx.goalsPushed && ctx.hasStoredGoals) send(goals())
         med = Api.settings(ctx)
         asked = true
         if (med != null && !ctx.hasStoredGoals) ctx.goalsPushed = true // fresh install: nothing to push, the server's goals win
@@ -302,33 +321,45 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         things = (1..3).map { (med?.get("mark_$it") as? JsonPrimitive)?.contentOrNull.orEmpty() }
         medName = (med?.get("medication_name") as? JsonPrimitive)?.contentOrNull.orEmpty()
         if (ctx.goalsPushed) med?.let { s ->
-            (s["step_goal"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.stepGoal = it.roundToInt(); steps = ctx.stepGoal.toString() }
-            (s["sleep_need_min"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.sleepNeedHours = it.toFloat() / 60; sleepNeed = ctx.sleepNeedHours.toString().removeSuffix(".0") }
+            (s["step_goal"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.stepGoal = it.roundToInt(); if ("step_goal" !in typing) steps = ctx.stepGoal.toString() }
+            (s["sleep_need_min"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.sleepNeedHours = it.toFloat() / 60; if ("sleep_need_min" !in typing) sleepNeed = ctx.sleepNeedHours.toString().removeSuffix(".0") }
+        }
+    } }
+    var patchFailed by remember { mutableIntStateOf(0) } // key of the backend switches: a failed PATCH resets them to the stored value
+    /** [body] is built once the save before it is answered, so it can start from the newest [med]; null: that is gone. */
+    suspend fun save(body: () -> Map<String, JsonElement>?) = saves.withLock {
+        if (body()?.let { send(it) } != true) {
+            patchFailed++
+            if (url.isNotEmpty()) Toast.makeText(ctx, "Could not save to the server", Toast.LENGTH_SHORT).show()
         }
     }
-    var patchFailed by remember { mutableIntStateOf(0) } // key of the backend switches: a failed PATCH resets them to the stored value
-    fun patchMed(key: String, v: JsonPrimitive) {
-        activity.lifecycleScope.launch { Api.patchSettings(ctx, mapOf(key to v))?.let { med = it } ?: patchFailed++ }
-    }
+    fun patchMed(key: String, v: JsonPrimitive) { activity.lifecycleScope.launch { save { mapOf(key to v) } } }
     // The goal fields change per keystroke: a value is stored and sent only after 800 ms without typing, so "1200" on the
     // way from "12000" to "50" is never saved. null (out of range) drops a pending save and keeps the old value.
     val goalJobs = remember { mutableMapOf<String, Job>() }
     fun saveGoal(key: String, v: Int?) {
         goalJobs[key]?.cancel()
+        typing += key
         if (v != null) goalJobs[key] = activity.lifecycleScope.launch {
             delay(800)
             if (key == "step_goal") ctx.stepGoal = v else ctx.sleepNeedHours = v / 60f
-            Api.patchSettings(ctx, mapOf(key to JsonPrimitive(v)))?.let { med = it } ?: run { patchFailed++; ctx.goalsPushed = false } // not sent: the next load pushes it
+            ctx.goalsPushed = false // if the save fails, the next load pushes it
+            typing -= key
+            save(::goals)
         }
     }
     // A thing's name is sent 800 ms after the last keystroke, as the goals are; the server takes no outer spaces.
+    // An empty name ends the thing (the server counts the next name as a new one), so it waits until the field is left.
     fun saveMark(slot: Int, name: String) {
-        goalJobs["mark_$slot"]?.cancel()
-        goalJobs["mark_$slot"] = activity.lifecycleScope.launch { delay(800); patchMed("mark_$slot", JsonPrimitive(name.trim())) }
+        val key = "mark_$slot"
+        goalJobs[key]?.cancel()
+        if (name.isBlank()) { typing += key; return }
+        typing -= key
+        goalJobs[key] = activity.lifecycleScope.launch { delay(800); patchMed(key, JsonPrimitive(name.trim())) }
     }
-    fun saveSteps(steps: List<Api.DoseStep>) {
+    fun saveSteps(change: (List<Api.DoseStep>) -> List<Api.DoseStep>) {
         haptic.tick()
-        activity.lifecycleScope.launch { Api.setDoseSteps(ctx, steps)?.let { med = it } ?: Toast.makeText(ctx, "Could not save the dose steps", Toast.LENGTH_SHORT).show() }
+        activity.lifecycleScope.launch { save { med?.let { Api.doseBody(change(Api.doseSteps(it))) } } }
     }
     // The names as the server holds them, kept for the mark widget.
     LaunchedEffect(med) {
@@ -576,7 +607,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 SettingsGroup("Things to mark", "Name something that comes and goes: a migraine, an afternoon crash, heartburn. Tap it when it happens and " +
                     "Circa shows what your body did the day before. Clear the name to stop; old marks are kept.") {
                     things.forEachIndexed { i, name ->
-                        FieldRow("Thing ${i + 1}", name, "Not set") {
+                        FieldRow("Thing ${i + 1}", name, "Not set", onLeave = { if (typing.remove("mark_${i + 1}")) patchMed("mark_${i + 1}", JsonPrimitive("")) }) {
                             things = things.toMutableList().also { l -> l[i] = it.take(24) }
                             saveMark(i + 1, things[i])
                         }
@@ -629,7 +660,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                             Text("from ${st.from.format(fmt)}", style = AppType.body, color = c.secondaryLabel, maxLines = 1, modifier = Modifier.weight(1f).padding(start = AppSpace.m))
                             Box(
                                 Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Delete ${Api.mgLabel(st.mg)} step") {
-                                    confirm = Confirm("Delete the ${Api.mgLabel(st.mg)} step?", "Days from ${st.from.format(fmt)} no longer count under it. The doses you logged stay.", "Delete") { saveSteps(steps - st) }
+                                    confirm = Confirm("Delete the ${Api.mgLabel(st.mg)} step?", "Days from ${st.from.format(fmt)} no longer count under it. The doses you logged stay.", "Delete") { saveSteps { all -> all.filterNot { it.from == st.from && it.mg == st.mg } } }
                                 },
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Icons.Rounded.RemoveCircle, "Delete", tint = c.tint, modifier = Modifier.size(22.dp)) }
@@ -679,7 +710,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     }
                 }
             }
-            val muted = (med?.get("muted") as? JsonPrimitive)?.contentOrNull.orEmpty().split(',').filter(String::isNotEmpty)
+            fun muted() = (med?.get("muted") as? JsonPrimitive)?.contentOrNull.orEmpty().split(',').filter(String::isNotEmpty)
             // Without the backend only the phone's own Ring battery alert is left (in Day).
             val groups = NOTIFY_GROUPS.filter { med != null || it.first == "Day" }
             groups.forEachIndexed { gi, (header, kinds) ->
@@ -690,8 +721,8 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     ) {
                         if (med != null) kinds.forEachIndexed { i, (kind, title) ->
                             key(patchFailed) {
-                                SwitchRow(title, kind !in muted, enabled = notifyGranted) { on ->
-                                    patchMed("muted", JsonPrimitive((if (on) muted - kind else muted + kind).joinToString(",")))
+                                SwitchRow(title, kind !in muted(), enabled = notifyGranted) { on ->
+                                    activity.lifecycleScope.launch { save { med?.let { mapOf("muted" to JsonPrimitive((muted() - kind + if (on) emptyList() else listOf(kind)).joinToString(","))) } } }
                                 }
                             }
                         }
@@ -1012,8 +1043,8 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             confirmButton = {
                 TextButton({
                     addStep = null
-                    // A step on the same date replaces the old one (setDoseSteps keeps the last per date).
-                    saveSteps(Api.doseSteps(med) + Api.DoseStep(from, mg!!))
+                    // A step on the same date replaces the old one (doseBody keeps the last per date).
+                    saveSteps { it + Api.DoseStep(from, mg!!) }
                 }, enabled = mg != null) { Text("Add", color = if (mg != null) c.tint else c.secondaryLabel) }
             },
             dismissButton = { TextButton({ addStep = null }) { Text("Cancel", color = c.tint) } },
@@ -1230,7 +1261,7 @@ private fun writeTitration(ctx: Context, out: File, settings: JsonObject, medica
     val levels = Api.doseLevels(medication).takeLast(steps.size)
     if (levels.isNotEmpty()) {
         y += 40f
-        section("By dose", y, "means over each step's days with a dose logged")
+        section("By dose", y, "means over each step's days with a dose logged, only in the last 90 days (up to yesterday)")
         val w = minOf(90f, 369f / levels.size)
         fun right(i: Int) = 547f - (levels.size - 1 - i) * w
         y += 22f
@@ -1244,7 +1275,7 @@ private fun writeTitration(ctx: Context, out: File, settings: JsonObject, medica
             levels.forEachIndexed { i, l -> val v = value(l.means); put(v ?: "—", right(i), y, 10f, if (v == null) grey else ink, align = Paint.Align.RIGHT) }
         }
         y += 16f
-        put("— : fewer than 3 days with a dose logged and that value. Ratings are the user's own: 1 to 5; Crash 1 none … 5 strong.", 48f, y, 8f, grey)
+        put("— : fewer than 3 days with a dose logged and that value in the last 90 days. Ratings are the user's own: 1 to 5; Crash 1 none … 5 strong.", 48f, y, 8f, grey)
     }
 
     // Blood pressure readings as logged, under the step their date falls in; the latest ones when there are many.
@@ -1301,10 +1332,13 @@ private fun writeTitration(ctx: Context, out: File, settings: JsonObject, medica
 /** The question before an action on all of the stored data; [act] runs on [button]. */
 private class Confirm(val title: String, val text: String, val button: String, val act: () -> Unit)
 
+/** One read or save of the settings at a time, also across a closed and reopened page: no reply overtakes a newer one. */
+private val saves = Mutex()
+
 /** [answered]: the settings were read, from the server or from its last good answer; [asked]: that was tried. */
 private fun serverState(url: String, answered: Boolean, asked: Boolean) = when {
     url.isEmpty() -> "Not set"
-    Api.unreachable.value || Api.stale.value != null -> "Server unreachable"
+    Api.unreachable.value || Api.stale.value != null -> Api.trouble
     answered -> "Connected"
     asked -> "Not connected"
     else -> "Checking…"
@@ -1400,15 +1434,18 @@ internal fun FieldRow(
     keyboard: KeyboardType = KeyboardType.Text,
     password: Boolean = false,
     supporting: String? = null,
+    onLeave: () -> Unit = {}, // the field is without focus, or gone from the page
     onChange: (String) -> Unit,
 ) {
     val c = AppTheme.colors
+    val leave by rememberUpdatedState(onLeave)
+    DisposableEffect(Unit) { onDispose { leave() } }
     Column {
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = AppType.body, modifier = Modifier.width(120.dp))
         BasicTextField(
             value, onChange,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).onFocusChanged { if (!it.isFocused) leave() }.semantics { contentDescription = title },
             singleLine = true,
             textStyle = AppType.body.copy(color = c.label, textAlign = TextAlign.End),
             cursorBrush = SolidColor(c.tint),

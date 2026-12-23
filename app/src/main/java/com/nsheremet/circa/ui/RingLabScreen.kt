@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -348,7 +349,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
                             k, style = AppType.footnote.copy(fontWeight = FontWeight.Medium), textAlign = TextAlign.Center, maxLines = 1,
                             color = if (on) c.tint else if (recording == null) c.label else c.secondaryLabel,
                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background((if (on) c.tint else c.secondaryLabel).copy(alpha = 0.16f))
-                                .clickable(enabled = recording == null, role = Role.RadioButton) { haptic.tick(); label = k }.padding(vertical = 9.dp),
+                                .selectable(on, enabled = recording == null, role = Role.RadioButton) { haptic.tick(); label = k }.padding(vertical = 9.dp),
                         )
                     }
                 }

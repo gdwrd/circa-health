@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,7 +127,7 @@ private fun ModelPicker(provider: String, key: String, current: String, onDismis
                     else -> {
                         BasicTextField(
                             query, { query = it },
-                            modifier = Modifier.fillMaxWidth().background(c.background, AppShape.small).padding(horizontal = AppSpace.m, vertical = AppSpace.s),
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search models" }.background(c.background, AppShape.small).padding(horizontal = AppSpace.m, vertical = AppSpace.s),
                             singleLine = true,
                             textStyle = AppType.body.copy(color = c.label),
                             cursorBrush = SolidColor(c.tint),
