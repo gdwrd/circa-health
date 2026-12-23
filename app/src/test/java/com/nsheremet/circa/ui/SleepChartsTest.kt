@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.serialization.json.Json
@@ -42,6 +43,13 @@ class SleepChartsTest {
     private fun json(text: String) = Json.parseToJsonElement(text) as JsonObject
     private fun spoken(text: String) = rule.onNodeWithContentDescription(text, substring = true).assertExists()
 
+    /** [text] is not on the surface until a tap on [title]. */
+    private fun opens(title: String, text: String) {
+        rule.onNodeWithText(text, substring = true).assertDoesNotExist()
+        rule.onNodeWithText(title).performClick()
+        rule.onNodeWithText(text, substring = true).assertExists()
+    }
+
     // 23:33 to 06:21, the ring off from 04:13 to 04:43.
     private val start = at(day.minusDays(1), 1413)
     private val end = at(day, 381)
@@ -68,6 +76,8 @@ class SleepChartsTest {
     @Test fun timeInStages() {
         rule.shot("c2", "time-in-stages") { StageRows(listOf(12.0, 98.0, 220.0, 65.0), listOf(8.0..20.0, 80.0..95.0, 200.0..240.0, 55.0..80.0)) }
         spoken("Deep, about 1 h 05, in your usual, 55 min to 1 h 20".replace("55 min", "55\u00A0min").replace("1 h 20", "1\u00A0h\u00A020"))
+        rule.onNodeWithContentDescription("Deep, about", substring = true).performClick()
+        rule.onNodeWithText("In your usual · 55\u00A0min–1\u00A0h\u00A020. 16 % of this night.", substring = true).assertExists()
     }
     @Test fun timeInStagesWhileLearning() {
         rule.shot("c2", "time-in-stages-learning", 1.3f) { StageRows(listOf(0.0, null, 380.0, 65.0), List(4) { null }) }
@@ -85,13 +95,15 @@ class SleepChartsTest {
 
     @Test fun regularity() {
         rule.shot("c2", "regularity") { Regularity(82.0, week, reg) }
-        rule.onNodeWithText("Bed within 30 min of 23:48 on 5 of 6 nights").assertExists()
         spoken("Sat 19 Dec no sleep recorded, Sun 20 Dec 01:10 to 08:40")
+        spoken("Bed within 30 min of 23:48 on 5 of 6 nights.")
+        opens("Regularity", "Bed within 30 min of 23:48 on 5 of 6 nights.")
     }
     @Test fun regularityLargeFont() { clock("12"); rule.shot("c2", "regularity-font-1.3", 1.3f) { Regularity(82.0, week, reg) } }
     @Test fun regularityWhileLearning() {
         rule.shot("c2", "regularity-learning") { Regularity(null, week.takeLast(2), json("""{"sd_min":null,"nights":2,"bed_start_median":696,"bed_end_median":1123}""")) }
-        rule.onNodeWithText("Learning your rhythm · 2/4 nights", substring = true).assertExists()
+        rule.onNodeWithText("2 of 4 nights").assertExists()
+        opens("Regularity", "Learning your rhythm · 2/4 nights")
     }
     @Test fun regularityWithoutNights() {
         rule.setContent { AppTheme(false) { Regularity(null, listOf(day to null), null) } }
@@ -102,7 +114,7 @@ class SleepChartsTest {
 
     @Test fun lastNights() {
         rule.shot("c2", "last-nights") { LastNights(nights, 7.5f, json("""{"debt_min":200,"suggest_min":60,"nights":6}"""), true) }
-        rule.onNodeWithText("2 of 6 nights reached your need of 7 h 30 min. An extra 60 min tonight clears about a third.").assertExists()
+        opens("Last 7 nights", "2 of 6 nights reached your need of 7 h 30 min. An extra 60 min tonight clears about a third.")
         spoken("Hours asleep: Wed 16 Dec 6 h 30 min")
         spoken("Sat 19 Dec not loaded")
     }
@@ -117,12 +129,22 @@ class SleepChartsTest {
 
     @Test fun tonight() {
         rule.shot("c2", "tonight") { Bedtime(best, week, plan) }
-        spoken("In bed by about 22:15, earlier than every night this week, this week in bed 23:33 to 01:10")
+        spoken("In bed by about 22:15, earlier than every night this week, this week in bed 23:33 to 01:10, up at 06:45")
+        opens("Tonight · in bed by c. 22:15", "Your best nights started between 23:00 and 00:00: sleep quality 84, against 76 at other times, over 31 nights.")
+        rule.onNodeWithText("Up at 06:45.").assertExists()
+    }
+    @Test fun tonightWithoutAPlanNamesTheWindow() {
+        rule.setContent { AppTheme(false) { Bedtime(best, week, null) } }
+        opens("Tonight · c. 23:00–00:00", "Your best nights started between 23:00 and 00:00")
+    }
+    @Test fun tonightWithoutABestBedtime() {
+        rule.setContent { AppTheme(false) { Bedtime(json("""{"status":"flat","nights":31}"""), week, null) } }
+        opens("No clear best bedtime yet", "similar at every bedtime over 31 nights")
     }
     @Test fun tonightLargeFont() { clock("12"); rule.shot("c2", "tonight-font-1.3", 1.3f) { Bedtime(best, week, plan) } }
     @Test fun tonightWhileLearning() {
         rule.setContent { AppTheme(false) { Bedtime(json("""{"status":"learning","nights":9}"""), emptyList(), null) } }
-        rule.onNodeWithText("Learning your best bedtime · 9/14 nights").assertExists()
+        opens("Best bedtime · 9 of 14 nights", "Learning your best bedtime · 9/14 nights")
     }
     @Test fun tonightInAReportNamesTheWindow() {
         rule.shot("c2", "tonight-report") { Bedtime(best, week, plan, framed = false) }
@@ -131,7 +153,7 @@ class SleepChartsTest {
 
     @Test fun bodyClock() {
         rule.shot("c2", "body-clock") { BodyClock(json("""{"delta_min":62,"weekday_min":900,"weekend_min":962}""")) }
-        rule.onNodeWithText("1 h 2 min later at weekends").assertExists()
+        opens("1 h 2 min later at weekends", "Like flying to Athens every Friday.")
         spoken("Middle of your sleep: 03:00 on weekdays, 04:02 at weekends")
     }
     @Test fun bodyClockLargeFont() { clock("12"); rule.shot("c2", "body-clock-font-1.3", 1.3f) { BodyClock(json("""{"delta_min":-35,"weekday_min":935,"weekend_min":900}""")) } }

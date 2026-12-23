@@ -13,7 +13,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -155,7 +157,7 @@ class SleepScreenTest {
     @Test fun anEditedNightLosesItsCircaAndTheStripIsReadAgain() {
         show(today)
         wait("Time asleep, about 7 h 10 min")
-        rule.onNodeWithText("Tonight").assertExists()
+        rule.onNodeWithText("Tonight · in bed by c. ", substring = true).assertExists()
         rule.waitUntil(20_000) { asked.count { "metric=sleep&" in it } == 1 }
         rule.onNodeWithContentDescription("Edit this night").performClick()
         rule.onNodeWithText("Save").performClick()
@@ -170,7 +172,7 @@ class SleepScreenTest {
         show(today.minusDays(3))
         wait("Bed and wake times")
         rule.onNodeWithText("No sleep recorded for this night").assertExists()
-        rule.onNodeWithText("Tonight").assertDoesNotExist()
+        rule.onNodeWithText("Tonight", substring = true).assertDoesNotExist()
     }
 
     @Test fun aSlowRefreshDoesNotPutItsNightUnderAnotherDay() {
@@ -221,6 +223,20 @@ class SleepScreenTest {
         wait("Time asleep, 7 h 13 min")
         rule.onNodeWithText("Use the ring's times").performClick()
         rule.waitUntil(20_000) { ShadowToast.getTextOfLatestToast() == "Could not go back to the ring's times" }
+    }
+
+    @Test fun theWordsOfTheNightOpenOnATap() {
+        show(today)
+        wait("Time asleep, about 7 h 10 min")
+        fun opens(title: String, vararg texts: String) {
+            texts.forEach { rule.onNodeWithText(it, substring = true).assertDoesNotExist() }
+            rule.onNode(hasText(title) or hasContentDescription(title, substring = true)).performClick()
+            texts.forEach { rule.onNodeWithText(it, substring = true).assertExists() }
+        }
+        opens("Awake 3 times", "Heart rate settled by", "The ring estimates stages")
+        opens("Resting heart rate, ", "In your usual · ")
+        opens("Lowest oxygen, 88 %", "2 of 8 hourly readings were under 90 %.")
+        opens("Skin temperature through the night, 0.1 °C above your usual", "0.1 °C above your usual.")
     }
 
     @Test
