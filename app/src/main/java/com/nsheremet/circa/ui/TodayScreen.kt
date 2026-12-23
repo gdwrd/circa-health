@@ -598,7 +598,7 @@ private fun Vitals(d: JsonObject, past: Map<String, List<Double>?>, temps: List<
                 val v = inputs?.get(k).num()?.roundToInt()
                 val days = past[k]
                 if (days == null) GroupRow(name, value = v?.let { "$it $unit" } ?: "—") { open(k) }
-                else BandRow(name, v?.toDouble(), v?.toString() ?: "—", unit, usualRange(days), limits = k == "rhr") { open(k) }
+                else BandRow(name, v?.toDouble(), v?.toString() ?: "—", unit, usualRange(days)) { open(k) }
             }
             // `/today` sends null without a temperature ring, so nothing draws.
             d["temp"].obj()?.get("median").num()?.let { t ->
@@ -933,8 +933,8 @@ internal fun GuessChart(days: List<Pair<Double, Double>>, today: Boolean, off: I
         listOf(
             Panel(96.dp, Scale(-most.toDouble(), most.toDouble(), listOf(YLabel(most.toDouble(), "+$most"), YLabel(-most.toDouble(), "−$most")), refs = listOf(YLabel(0.0, "same as\nthe ring")), grid = true)) {
                 days(slots(apart), today = days.lastIndex.takeIf { today })
-                label("you felt better", area.left, area.top, 2.dp)
-                label("you felt worse", area.left, area.bottom, 2.dp, below = true)
+                label("you felt better", area.left, area.top)
+                label("you felt worse", area.left, area.bottom, below = true)
             },
         )
     }

@@ -9,12 +9,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsOff
@@ -29,6 +37,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -113,5 +122,45 @@ class PartsTest {
         rule.runOnIdle { open = false }
         rule.onNodeWithTag("part").assertDoesNotExist()
         rule.onNodeWithText("Blood oxygen").assertExists()
+    }
+
+    @Test fun aTitleRowOpensItsPart() {
+        rule.setContent {
+            AppTheme(dark = false) {
+                InsetCard { Opening("The night", face = { Text("chart") }) { Note("How to read it") } }
+            }
+        }
+        rule.onNodeWithText("chart").assertHasNoClickAction()
+        rule.onNodeWithText("How to read it").assertDoesNotExist()
+        val row = rule.onNodeWithText("The night").assertHeightIsAtLeast(48.dp).assert(hasStateDescription("Closed"))
+        row.performClick().assert(hasStateDescription("Open"))
+        rule.onNodeWithText("How to read it").assertExists()
+        row.performClick().assert(hasStateDescription("Closed"))
+        rule.onNodeWithText("How to read it").assertDoesNotExist()
+    }
+
+    @Test fun anOpenPartStaysOpen() {
+        val saved = StateRestorationTester(rule)
+        saved.setContent { AppTheme(dark = false) { Opening("The night") { Note("How to read it") } } }
+        rule.onNodeWithText("The night").performClick()
+        saved.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("How to read it").assertExists()
+    }
+
+    @Test fun aBandRowShowsNoRangeAndSaysIt() {
+        rule.setContent {
+            AppTheme(dark = false) {
+                Group {
+                    BandRow("Resting heart rate", 54.0, "54", "bpm", 52.0..57.0, remark = changeRemark(2.0, "2", "Up 2 on the week before"))
+                    BandRow("HRV", 60.0, "60", "ms", 40.0..50.0)
+                    BandRow("Breathing rate", 14.0, "14", "/min", null, Modifier.testTag("learning"))
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Resting heart rate, 54 bpm, in your usual, 52 to 57, Up 2 on the week before").assertExists()
+        rule.onNodeWithContentDescription("HRV, 60 ms, above your usual, 40 to 50").assertExists()
+        // Without a usual the row is one line: the name and the figure.
+        val learning = rule.onNodeWithTag("learning").assertContentDescriptionEquals("Breathing rate, 14 /min, learning your usual").fetchSemanticsNode()
+        assertTrue(learning.size.height < rule.onNodeWithContentDescription("HRV", substring = true).fetchSemanticsNode().size.height)
     }
 }

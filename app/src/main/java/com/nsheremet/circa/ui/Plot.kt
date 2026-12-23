@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -178,20 +179,36 @@ internal fun nearest(points: List<At>, x: Float): Int? = points.indices.filter {
 
 // ---- Placing words ----
 
+/** A drawn line that words keep clear of, through [points], [half] px to each side. */
+internal class Trace(val points: List<Offset>, val half: Float)
+
+/** Whether the straight piece from [a] to [b] touches [r]. */
+private fun crosses(a: Offset, b: Offset, r: Rect): Boolean {
+    if (maxOf(a.x, b.x) < r.left || minOf(a.x, b.x) > r.right || maxOf(a.y, b.y) < r.top || minOf(a.y, b.y) > r.bottom) return false
+    fun side(x: Float, y: Float) = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+    val corners = floatArrayOf(side(r.left, r.top), side(r.right, r.top), side(r.left, r.bottom), side(r.right, r.bottom))
+    return corners.any { it <= 0 } && corners.any { it >= 0 }
+}
+
 /**
- * Where a word of [size] stands for the point [at]: above it (or under it first with [below]), moved sideways past what is [taken], then
- * beside it. It never leaves [bounds] and never touches another word, [apart] being the space between two in a row; null when there is no such place.
+ * The one rule for a word on a plot: where a word of [size] stands for the point [at], [gap] px from it. It tries above and below (below first with
+ * [below]), centred and then moved sideways by [reach] at most, then beside the point. The first place wins that stays inside [bounds] and [margin] px clear
+ * of every box and line drawn; null when there is none, and then the word is left out. All in px.
  */
-internal fun place(size: Size, at: Offset, gap: Float, bounds: Rect, taken: List<Rect>, below: Boolean = false, apart: Float = gap): Rect? {
+internal fun place(
+    size: Size, at: Offset, gap: Float, margin: Float, bounds: Rect, boxes: List<Rect>, traces: List<Trace> = emptyList(),
+    below: Boolean = false, reach: Float = size.width / 2 + gap,
+): Rect? {
     val rows = listOf(at.y - gap - size.height, at.y + gap).let { if (below) it.reversed() else it }
     val centre = at.x - size.width / 2
-    val columns = (listOf(centre) + taken.flatMap { listOf(it.right + apart, it.left - apart - size.width) })
+    val columns = (listOf(0f, size.width / 2, -size.width / 2, reach, -reach).map { centre + it } + boxes.flatMap { listOf(it.right + margin, it.left - margin - size.width) })
         .map { it.coerceIn(bounds.left, maxOf(bounds.left, bounds.right - size.width)) }
-        .filter { abs(it - centre) <= size.width }.sortedBy { abs(it - centre) }
+        .filter { abs(it - centre) <= reach + 0.5f }.distinct().sortedBy { abs(it - centre) }
     val beside = listOf(at.x + gap, at.x - gap - size.width).map { Offset(it, at.y - size.height / 2) }
     return (rows.flatMap { y -> columns.map { Offset(it, y) } } + beside).map { Rect(it, size) }.firstOrNull { r ->
         r.left >= bounds.left - 0.5f && r.right <= bounds.right + 0.5f && r.top >= bounds.top - 0.5f && r.bottom <= bounds.bottom + 0.5f &&
-            taken.none { it.top < r.bottom && r.top < it.bottom && it.left - gap + 0.5f < r.right && r.left < it.right + gap - 0.5f }
+            r.inflate(margin - 0.5f).let { clear -> boxes.none(clear::overlaps) } &&
+            traces.none { t -> r.inflate(margin + t.half - 0.5f).let { clear -> t.points.size == 1 && clear.contains(t.points[0]) || (1..t.points.lastIndex).any { crosses(t.points[it - 1], t.points[it], clear) } } }
     }
 }
 
@@ -234,6 +251,9 @@ internal fun pieces(from: Float, to: Float, stops: List<Pair<Float, Float>>): Li
 
 // ---- The plot ----
 
+/** The words of a panel with the place each got; they are placed once for the data and the size, never on every frame. */
+private typealias Placed = List<Pair<TextLayoutResult, Rect>>
+
 /** The measured text of a plot: [axis] style for the margins, [direct] for words by the data. */
 internal class PlotText(val measurer: TextMeasurer, private val axis: TextStyle, private val direct: TextStyle) {
     fun axis(text: String) = measurer.measure(text, axis)
@@ -272,7 +292,7 @@ internal fun Plot(
         with(density) {
             fun margin(words: List<YLabel>) = words.maxOfOrNull { text.axis(it.text).size.width + 6.dp.toPx() } ?: 0f
             val row = text.axis("0").size.height
-            val label = text.direct("0").size.height + 6.dp.toPx()
+            val label = text.direct("0").size.height + 10.dp.toPx() // the ring of a mark and the space round its word
             // Half of a gridline's word stands over the first line and under the last.
             fun over(s: Scale) = if (s.grid && !s.above) row / 2f else 0f
             fun below(s: Scale) = if (s.grid && !s.under) row / 2f else 0f
@@ -290,6 +310,7 @@ internal fun Plot(
             Frame(panels.maxOf { margin(it.scale.left) }, panels.maxOf { margin(it.scale.right + it.scale.refs) }, label, areas, y)
         }
     }
+    val placed = remember(frame) { mutableMapOf<Size, List<Placed>>() }
     var reading by remember(spoken) { mutableStateOf<Reading?>(null) }
     val haptic = LocalHapticFeedback.current
     fun show(r: Reading?) {
@@ -327,25 +348,28 @@ internal fun Plot(
             Canvas(Modifier.matchParentSize()) {
                 val right = size.width - frame.right
                 fun px(x: Float) = frame.left + x * (right - frame.left)
-                val words = mutableListOf<Rect>()
-                panels.forEachIndexed { i, p ->
+                fun row(words: List<Pair<Float, TextLayoutResult>>, y: Float): Placed =
+                    fitRow(words.map { (x, t) -> px(x) to t.size.width.toFloat() }, size.width, 6.dp.toPx())
+                        .mapIndexedNotNull { i, left -> left?.let { words[i].second to Rect(Offset(it, y), words[i].second.size.toSize()) } }
+                val names = row(lines.map { it.x to text.axis(it.text) }, 0f)
+                val old = placed[size]
+                val upright = if (old != null) emptyList() else names.map { it.second } + lines.map { l -> px(l.x).let { Rect(it - 0.5.dp.toPx(), 0f, it + 0.5.dp.toPx(), frame.height) } } // down past the words under a strip: none reaches into the time ahead
+                val scopes = panels.mapIndexed { i, p ->
                     val (top, bottom) = frame.areas[i]
                     val area = Rect(frame.left, top, right, bottom)
                     val bounds = Rect(area.left, if (p.scale.above) top - frame.line else top, right, if (p.scale.under) bottom + frame.line else bottom)
-                    PanelScope(this, area, bounds, p.scale, scheme, text).apply { frame(p.draw); words += taken }
+                    PanelScope(this, area, bounds, p.scale, scheme, text, upright, old?.get(i)).apply { frame(p.draw) }
                 }
-                fun row(words: List<Pair<Float, TextLayoutResult>>, y: Float) =
-                    fitRow(words.map { (x, t) -> px(x) to t.size.width.toFloat() }, size.width, 6.dp.toPx())
-                        .forEachIndexed { i, left -> if (left != null) drawText(words[i].second, topLeft = Offset(left, y)) }
+                if (old == null) { placed.clear(); placed[size] = scopes.map { it.words } }
+                val words = scopes.flatMap { it.inside + it.words.map { w -> w.second } }
                 lines.forEach { l ->
                     val x = px(l.x)
-                    val stops = words.filter { x > it.left - 2.dp.toPx() && x < it.right + 2.dp.toPx() }.map { it.top to it.bottom }
+                    val stops = words.filter { x > it.left - CLEAR.toPx() && x < it.right + CLEAR.toPx() }.map { it.top to it.bottom }
                     pieces(text.axis("0").size.height + 2.dp.toPx(), frame.bottom, stops).forEach { (a, b) ->
                         drawLine(if (l.now) scheme.primary else scheme.outline, Offset(x, a), Offset(x, b), 1.dp.toPx(), pathEffect = if (l.now) null else dashes())
                     }
                 }
-                row(lines.map { it.x to text.axis(it.text) }, 0f)
-                row(ticks.map { it.x to text.axis(it.text) }, size.height - text.axis("0").size.height)
+                (names + row(ticks.map { it.x to text.axis(it.text) }, size.height - text.axis("0").size.height)).forEach { (t, r) -> drawText(t, topLeft = r.topLeft) }
             }
             // Its own layer, so that a drag redraws the guide and not the chart.
             Canvas(Modifier.matchParentSize().graphicsLayer()) {
@@ -364,23 +388,49 @@ internal fun EmptyPlot(sentence: String, modifier: Modifier = Modifier) =
 
 // ---- Drawing in a panel ----
 
+/** The space round every word on a plot. */
+private val CLEAR = 4.dp
+
 private fun DrawScope.dashes() = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
 
-/** A [DrawScope] that knows its panel: [x] and [y] turn data into px inside [area]; [label] places a word where no other stands. */
+/** What a word was asked for: the arguments of [place]. */
+private class Ask(val text: TextLayoutResult, val at: Offset, val gap: Float, val below: Boolean, val bounds: Rect, val reach: Float?)
+
+/**
+ * A [DrawScope] that knows its panel: [x] and [y] turn data into px inside [area]. [label] and [mark] only ask for a word: it is placed by [place] once
+ * all of the panel is drawn, clear of everything the marks of this kit drew. [kept] are the words placed before for the same data and size.
+ */
 internal class PanelScope(
-    draw: DrawScope, val area: Rect, private val bounds: Rect, val scale: Scale, val colors: ColorScheme, private val words: PlotText,
+    draw: DrawScope, val area: Rect, private val bounds: Rect, val scale: Scale, val colors: ColorScheme, private val texts: PlotText,
+    upright: List<Rect>, private val kept: List<Pair<TextLayoutResult, Rect>>?,
 ) : DrawScope by draw {
-    /** Where words stand already. */
-    internal val taken = mutableListOf<Rect>()
+    private val boxes = upright.toMutableList()
+    private val traces = mutableListOf<Trace>()
+    private val asks = mutableListOf<Ask>()
+    /** The words by the data, placed. */
+    internal var words = kept.orEmpty()
+        private set
+    /** Where words stand in their blocks. */
+    internal val inside = mutableListOf<Rect>()
+
+    private fun box(r: Rect) { if (kept == null) boxes += r }
+    private fun trace(points: List<Offset>, half: Float) { if (kept == null) traces += Trace(points, half) }
 
     fun x(f: Float): Float = area.left + f * area.width
     fun y(v: Double): Float = area.bottom - ((v - scale.lo) / (scale.hi - scale.lo)).toFloat() * area.height
 
-    /** Writes [word] by the point ([x], [y]) in px; the first caller gets the best place, a word without a free place is left out. */
-    fun label(word: String, x: Float, y: Float, gap: Dp = 5.dp, below: Boolean = false) {
-        val t = words.direct(word)
-        val size = Size(t.size.width.toFloat(), t.size.height.toFloat())
-        place(size, Offset(x, y), gap.toPx(), bounds, taken, below, 8.dp.toPx())?.let { drawText(t, topLeft = it.topLeft); taken += it }
+    /** Writes [word] by the point ([x], [y]) in px, clear of what stands there with the radius [r]; the first caller gets the best place, a word without a free place is left out. */
+    fun label(word: String, x: Float, y: Float, r: Dp = 0.dp, below: Boolean = false) {
+        if (kept == null) asks += Ask(texts.direct(word), Offset(x, y), (r + CLEAR).toPx(), below, bounds, null)
+    }
+
+    /** The mark of a point on a line, a ring open to the card, with its number ([word]) beside it. */
+    fun mark(word: String, x: Float, y: Float, below: Boolean = false) {
+        val at = Offset(x, y)
+        drawCircle(colors.surfaceContainer, 4.dp.toPx(), at)
+        drawCircle(colors.primary, 4.dp.toPx(), at, style = Stroke(2.dp.toPx()))
+        box(Rect(at, 5.dp.toPx()))
+        label(word, x, y, 5.dp, below)
     }
 
     /** Gridlines and margins, then the data, then the reference lines, which stop at each word. */
@@ -388,16 +438,30 @@ internal class PanelScope(
         val gap = 6.dp.toPx()
         if (scale.grid) scale.left.forEach { drawLine(colors.outlineVariant, Offset(area.left, y(it.y)), Offset(area.right, y(it.y)), 0.5.dp.toPx()) }
         fun beside(l: YLabel, right: Boolean) {
-            val t = words.axis(l.text)
+            val t = texts.axis(l.text)
             val top = (y(l.y) - t.size.height / 2f).coerceIn(0f, maxOf(0f, size.height - t.size.height))
             drawText(t, topLeft = Offset(if (right) area.right + gap else area.left - gap - t.size.width, top))
         }
         scale.left.forEach { beside(it, false) }
         (scale.right + scale.refs).forEach { beside(it, true) }
         draw()
+        val across = (scale.refs + if (scale.grid) scale.left else emptyList()).map { Rect(area.left, y(it.y) - 0.5.dp.toPx(), area.right, y(it.y) + 0.5.dp.toPx()) }
+        if (kept == null) words = buildList {
+            asks.forEach { a ->
+                val size = a.text.size.toSize()
+                fun at(boxes: List<Rect>) = place(size, a.at, a.gap, CLEAR.toPx(), a.bounds, boxes, traces, a.below, a.reach ?: (size.width / 2 + a.gap))
+                // Off the gridlines and reference lines where there is such a place; on one a word still says more than no word.
+                (at(boxes + across) ?: at(boxes))?.let {
+                    add(a.text to it)
+                    // Two names in one row under a strip stand further apart than two words of a sentence.
+                    boxes += if (a.reach == null) it else Rect(it.left - CLEAR.toPx(), it.top, it.right + CLEAR.toPx(), it.bottom)
+                }
+            }
+        }
+        words.forEach { (t, r) -> drawText(t, topLeft = r.topLeft) }
         scale.refs.forEach { r ->
             val at = y(r.y)
-            val stops = taken.filter { at in it.top..it.bottom }.map { it.left - 2.dp.toPx() to it.right + 2.dp.toPx() }
+            val stops = words.map { it.second }.filter { at in it.top..it.bottom }.map { it.left - CLEAR.toPx() to it.right + CLEAR.toPx() }
             pieces(area.left, area.right, stops).forEach { (a, b) -> drawLine(colors.outline, Offset(a, at), Offset(b, at), 1.dp.toPx(), pathEffect = dashes()) }
         }
     }
@@ -416,14 +480,15 @@ internal class PanelScope(
             if (v != null && v > 0) {
                 val r = CornerRadius(minOf(3.dp.toPx(), w / 2, base - y(v)))
                 drawPath(Path().apply { addRoundRect(RoundRect(Rect(mid - w / 2, y(v), mid + w / 2, base), r, r)) }, if (i == chosen) colors.primary else colors.pale)
+                box(Rect(mid - w / 2, y(v), mid + w / 2, base))
             }
-            if (v != null && i in outside) drawCircle(colors.tertiary, 3.5.dp.toPx(), Offset(mid, y(v) - 7.dp.toPx()))
+            if (v != null && i in outside) Offset(mid, y(v) - 7.dp.toPx()).let { drawCircle(colors.tertiary, 3.5.dp.toPx(), it); box(Rect(it, 3.5.dp.toPx())) }
         }
         // The chosen one's words first, so that at a large font it is another's that gives way.
         (listOfNotNull(chosen) + values.indices).distinct().filter { it in values.indices }.forEach { i ->
             val v = values[i]
             val word = if (v != null) text(i) else if (slots <= 7) "–" else null
-            if (word != null) label(word, x(slot(i, slots)), (if (v == null) base else y(v)) - if (v != null && i in outside) 9.dp.toPx() else 0f, 4.dp)
+            if (word != null) label(word, x(slot(i, slots)), (if (v == null) base else y(v)) - if (v != null && i in outside) 10.5.dp.toPx() else 0f)
         }
     }
 
@@ -433,6 +498,7 @@ internal class PanelScope(
             val v = p.y ?: return@forEachIndexed
             val at = Offset(x(p.x), y(v))
             val out = usual != null && v !in usual
+            box(Rect(at, (if (i == today) 7.25.dp else if (out) 3.5.dp else 2.5.dp).toPx()))
             if (i == today) {
                 drawCircle(if (out) colors.tertiary else colors.primary, 4.dp.toPx(), at)
                 drawCircle(colors.primary, 6.5.dp.toPx(), at, style = Stroke(1.5.dp.toPx()))
@@ -443,36 +509,46 @@ internal class PanelScope(
     /** A line point to point that breaks at a missing value; a value alone between two gaps is a dot. [dots] marks every point. */
     fun line(points: List<At>, tone: Tone = Tone.PRIMARY, width: Dp = 2.5.dp, dots: Boolean = false) {
         val path = Path()
+        var run = mutableListOf<Offset>()
         points.forEachIndexed { i, p ->
-            val v = p.y ?: return@forEachIndexed
+            val v = p.y
+            if (kept == null) if (v != null) run += Offset(x(p.x), y(v)) else if (run.isNotEmpty()) { trace(run, width.toPx() / 2); run = mutableListOf() }
+            if (v == null) return@forEachIndexed
             val before = points.getOrNull(i - 1)?.y != null
             if (before) path.lineTo(x(p.x), y(v)) else path.moveTo(x(p.x), y(v))
             if (dots || !before && points.getOrNull(i + 1)?.y == null) drawCircle(colors.of(tone), 3.dp.toPx(), Offset(x(p.x), y(v)))
         }
+        if (run.isNotEmpty()) trace(run, width.toPx() / 2)
         drawPath(path, colors.of(tone), style = Stroke(width.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 
-    /** Names only the point at [today], the highest (above it) and the lowest (under it), each once; one word when all are equal. */
-    fun highLow(points: List<At>, today: Int? = null, text: (At) -> String) {
+    /**
+     * Names only the point at [today], the highest (above it) and the lowest (under it), each once; one word when all are equal. [ring]: the
+     * highest and the lowest lie on a line, so each gets its [mark].
+     */
+    fun highLow(points: List<At>, today: Int? = null, ring: Boolean = false, text: (At) -> String) {
         val known = points.filter { it.y != null }
         val high = known.maxByOrNull { it.y!! } ?: return
         val low = known.minBy { it.y!! }
         val now = today?.let(points::getOrNull)?.takeIf { it.y != null }
-        if (now != null) label(text(now), x(now.x), y(now.y!!), 8.dp, below = now.y == low.y && low.y != high.y)
-        if (now?.y != high.y) label(text(high), x(high.x), y(high.y!!), 6.dp)
-        if (low.y != high.y && now?.y != low.y) label(text(low), x(low.x), y(low.y!!), 6.dp, below = true)
+        fun name(p: At, below: Boolean) = if (ring) mark(text(p), x(p.x), y(p.y!!), below) else label(text(p), x(p.x), y(p.y!!), 3.5.dp, below)
+        if (now != null) label(text(now), x(now.x), y(now.y!!), 7.25.dp, below = now.y == low.y && low.y != high.y)
+        if (now?.y != high.y) name(high, false)
+        if (low.y != high.y && now?.y != low.y) name(low, true)
     }
 
     /** Upright bars from the lowest to the highest value of a stretch of time, at least 4 dp high. */
     fun capsules(spans: List<Span>, width: Dp = 4.dp) = spans.forEach { s ->
         val w = width.toPx()
         val tall = maxOf(y(s.lo) - y(s.hi), 4.dp.toPx())
-        drawRoundRect(colors.of(s.tone), Offset(x(s.x) - w / 2, (y(s.lo) + y(s.hi) - tall) / 2), Size(w, tall), CornerRadius(w / 2))
+        val r = Rect(Offset(x(s.x) - w / 2, (y(s.lo) + y(s.hi) - tall) / 2), Size(w, tall))
+        drawRoundRect(colors.of(s.tone), r.topLeft, r.size, CornerRadius(w / 2))
+        box(r)
     }
 
     /**
      * Blocks of time on the lanes of a [laneScale], [height] high or as high as the lane. A word stands in its block where it fits and reads,
-     * else under it. [joined] ties neighbours in time together with a thin upright line, so that a night reads as one.
+     * else under it; of two that would touch there the longer block keeps its word. [joined] ties neighbours in time together with a thin upright line, so that a night reads as one.
      */
     fun blocks(blocks: List<Block>, height: Dp? = null, joined: Boolean = false) {
         val lane = area.height / scale.hi.toFloat()
@@ -480,37 +556,28 @@ internal class PanelScope(
         if (joined) blocks.zipWithNext { a, b ->
             if (abs(b.from - a.to) < 0.002f) drawLine(colors.outline, Offset(x(b.from), mid(a)), Offset(x(b.from), mid(b)), 1.dp.toPx())
         }
-        val outside = mutableListOf<Pair<Block, Offset>>()
+        val outside = mutableListOf<Pair<Block, Rect>>()
         blocks.forEach { b ->
             val tall = height?.toPx() ?: (b.lanes * lane - if (scale.hi > 1) 4.dp.toPx() else 0f)
             val r = Rect(x(b.from), mid(b) - tall / 2, maxOf(x(b.to), x(b.from) + 2.dp.toPx()), mid(b) + tall / 2)
             val corner = CornerRadius(2.dp.toPx())
             if (b.tone == Tone.OFF) drawRoundRect(colors.outline, r.topLeft, r.size, corner, Stroke(1.dp.toPx(), pathEffect = dashes()))
             else drawRoundRect(colors.of(b.tone), r.topLeft, r.size, corner)
+            box(r)
             if (b.word.isEmpty()) return@forEach
             val on = colors.on(b.tone)
             val room = (r.width - 8.dp.toPx()).toInt()
-            val t = if (on != null && room > 0) words.direct(b.word, room) else null
-            if (t != null && t.size.height <= r.height && t.multiParagraph.intrinsics.minIntrinsicWidth <= room)
-                drawText(t, on!!, Offset(r.center.x - t.size.width / 2, r.center.y - t.size.height / 2))
-            else outside += b to Offset(r.center.x, r.bottom)
+            val t = if (on != null && room > 0) texts.direct(b.word, room) else null
+            if (t != null && t.size.height <= r.height && t.multiParagraph.intrinsics.minIntrinsicWidth <= room) {
+                val at = Offset(r.center.x - t.size.width / 2, r.center.y - t.size.height / 2)
+                drawText(t, on!!, at)
+                inside += Rect(at, t.size.toSize())
+            } else outside += b to r
         }
-        outside.groupBy { it.second.y }.forEach { (bottom, row) ->
-            val top = bottom + 3.dp.toPx()
-            var some = row.sortedBy { it.second.x }
-            while (some.isNotEmpty()) {
-                val texts = some.map { words.direct(it.first.word) }
-                if (top + texts[0].size.height > bounds.bottom + 0.5f) break // the scale keeps no line under the blocks
-                val lefts = spread(some.mapIndexed { i, s -> s.second.x to texts[i].size.width.toFloat() }, area.left, area.right, 8.dp.toPx())
-                if (lefts != null) {
-                    lefts.forEachIndexed { i, left ->
-                        drawText(texts[i], topLeft = Offset(left, top))
-                        taken += Rect(left, top, left + texts[i].size.width, top + texts[i].size.height)
-                    }
-                    break
-                }
-                some = some - some.minBy { it.first.to - it.first.from } // too many words: the shortest stretch goes without
-            }
+        if (kept == null) outside.sortedByDescending { it.first.to - it.first.from }.forEach { (b, r) ->
+            val t = texts.direct(b.word)
+            // Under its block and nowhere else: no higher than the block's lower edge, and always under some part of it.
+            asks += Ask(t, Offset(r.center.x, r.bottom), CLEAR.toPx(), true, Rect(bounds.left, r.bottom, bounds.right, bounds.bottom), maxOf(t.size.width.toFloat(), r.width) / 2)
         }
     }
 
@@ -526,12 +593,15 @@ internal class PanelScope(
             if (thick != null) drawPath(swell(x(thick.start), x(thick.endInclusive), y, 9f, density), colors.outline)
             if (join && marks.size > 1) drawLine(colors.tertiary, dots.first(), dots.last(), 4.dp.toPx())
         }
+        trace(listOf(Offset(area.left, y), Offset(area.right, y)), (if (thick == null) 1.dp else 4.5.dp).toPx())
+        dots.forEach { box(Rect(it, 5.dp.toPx())) }
         val low = y + 12.dp.toPx()
         if (bracket != null) {
             val path = Path().apply {
                 moveTo(x(bracket.from), low - 4.dp.toPx()); lineTo(x(bracket.from), low); lineTo(x(bracket.to), low); lineTo(x(bracket.to), low - 4.dp.toPx())
             }
             drawPath(path, colors.of(bracket.tone), style = Stroke(1.5.dp.toPx()))
+            trace(listOf(Offset(x(bracket.from), low), Offset(x(bracket.to), low)), 0.75.dp.toPx())
         }
         marks.forEachIndexed { i, m ->
             // Of two dots that touch, the later one cuts the earlier.
@@ -539,8 +609,12 @@ internal class PanelScope(
                 if (m.hollow) drawCircle(colors.of(m.tone), 4.dp.toPx(), dots[i], style = Stroke(2.dp.toPx())) else drawCircle(colors.of(m.tone), 5.dp.toPx(), dots[i])
             }
         }
-        marks.forEach { label(it.text, x(it.x), y, 8.dp) }
-        if (bracket != null) label(bracket.word, x((bracket.from + bracket.to) / 2), low, 2.dp, below = true)
+        // Words that fit in one row over the line all stay there, each as near to its dot as the others allow.
+        val widths = marks.map { texts.direct(it.text).size.width.toFloat() }
+        val order = marks.indices.sortedBy { marks[it].x }
+        val lefts = spread(order.map { x(marks[it].x) to widths[it] }, area.left, area.right, 2 * CLEAR.toPx())
+        marks.forEachIndexed { i, m -> label(m.text, lefts?.get(order.indexOf(i))?.plus(widths[i] / 2) ?: x(m.x), y, 5.dp) }
+        if (bracket != null) label(bracket.word, x((bracket.from + bracket.to) / 2), low, 0.75.dp, below = true)
     }
 
     /** One upright stroke per thing the user logged; two at one time stand side by side. */

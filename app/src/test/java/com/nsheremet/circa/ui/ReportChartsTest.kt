@@ -160,7 +160,7 @@ class ReportChartsTest {
         val known = stressDay(day, Json.parseToJsonElement(stress), nights)
         assertEquals(0, known.minutes[0]) // the calm readings of the night
         assertEquals(90, known.minutes[3])
-        assertTrue(known.blocks.any { it.word == "asleep, not counted" })
+        assertTrue(known.blocks.any { it.word == "asleep" })
         // One night did not come: sleep is not known, so no block claims it.
         assertTrue(stressDay(day, Json.parseToJsonElement(stress), listOf(nights[0], null)).blocks.none { it.tone == Tone.NIGHT })
     }

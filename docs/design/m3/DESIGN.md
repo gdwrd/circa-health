@@ -55,12 +55,15 @@ One stroke with four parts, in every size:
 ### 2. The usual band
 
 Every value that has a personal baseline is drawn the same way: a hairline track, a soft swell on it where the
-last 14 days usually fall (the stroke thickening: "thick is your usual"), and a dot for today. A word reads the
-position: "below your usual", "in your usual", "a little above". The figure and unit stand beside it.
+last 14 days usually fall (the stroke thickening: "thick is your usual"), and a dot for today. The figure and unit
+stand beside it. In a row the band says "inside" by itself; only outside it do two words stand beside it, "Below usual"
+or "Above usual". A change is an arrow and a number ("↑ 2"). A value that has no usual yet shows its name and figure and
+nothing else.
 
 It appears under every score, in every vitals row, in the contributors of a score ("why this score"), as the week
-view in Trends (one row per metric, the dot being the week's average) and in place of every small sparkline. The first
-row of a list prints the two limits under the thick part, as the key for the rest.
+view in Trends (one row per metric, the dot being the week's average) and in place of every small sparkline. A row
+prints no limits: the range ("In your usual · 52–57"), or "Learning your usual", stands in the part that opens under the
+row or on the page the row leads to. TalkBack hears the range from the row itself.
 
 **The band always lies, and never stands on a chart.** Above a chart over time stand a sentence and the lying band; in
 the plot only the days outside the range carry a mark, a larger dot in `tertiary`. The words are "outside your usual",
@@ -95,7 +98,7 @@ buttons and sheets keep the ordinary corner scale.
   A measured, counted or hand-entered value is bare: "54 bpm", "6,340 steps". When the user edits a night, its
   "c." goes away.
 - Estimates are rounded to what is known: scores whole, estimated durations to 5 minutes, no decimals.
-- Beside a baselined figure: its usual range, "usual 70–84".
+- Beside a hero figure with a baseline: its usual range, "usual 70–84". In a row the band alone says it.
 - Hero figures use one numeral style: display size, weight 600, rounded terminals, tabular figures.
 - Voice: say what was measured, then what is usual, then stop. British spelling, sentence case, no exclamation
   marks. Never "great", "poor", "bad", "fail", "streak", "goal reached". Admit not knowing: "The ring was off
@@ -118,10 +121,18 @@ are in `docs/PLAN19.md`, section 3; the shared pieces are in `ui/Plot.kt`.
 10. A plot that is read for values is at least 80 dp high.
 11. The whole plot is the touch target. A tap or a sideways drag shows a guide and the reading in a fixed line above.
 12. No line is smoothed through values that were not measured.
+13. A mark's label is its number alone. What the number is stands in the sentence above; the time is read with a tap.
+14. A label touches nothing: no line, bar, mark, other label, axis word, line at now, and not the edge. One function
+    (`place` in `ui/Plot.kt`) finds its place: above or below the mark, moved sideways, then beside it. It prefers a place
+    off the gridlines and reference lines; where there is none it may stand on one, and a dashed reference line then stops
+    for it. With no place at all the label is left out, and the tap still reads the value.
+15. A word under a strip stands under its own block. When two would touch, the shorter block loses its word.
 
 - **`tertiary` on a chart** means "outside your usual" or "your own entry", which includes walks, workouts and mood.
   REM keeps its tone.
 - **The dot** marks a day; the dot in a ring is today.
+- **The ring mark** names a point on a line that has no dots of its own, such as the lowest heart rate of the night: a small
+  ring in `primary`, filled with `surfaceContainer` so that the line does not run through it.
 - **Lanes** are one form for sleep stages, stress and the day: blocks on named rows, with their word in or under them.
 - **Text** is `labelSmall` in `onSurfaceVariant` on the axes and `labelMedium` in `onSurface` by the data, never smaller.
 - **"c."** stays on headline figures and is left out of axes, captions and readings.
@@ -147,6 +158,7 @@ loops", "no stroke on cards" and "cards are solid container tones". Where fast a
 - **Solid stay** the coloured cards (`primaryContainer`, `secondaryContainer`), selected states, dialogs and sheets.
 - **Behind a dialog** the system blurs the page (10 dp) where the phone can do it, and always dims it. A sheet only dims it.
 - **Nothing is painted in the card's colour to hide a line.** The dot of a usual band or of a rail cuts its line with a gap.
+  The one exception is the inside of the ring mark on a chart, which is too small for the difference to show.
 - **Never blurred**: cards, rows, charts, text, the background, anything that animates.
 - With None every surface is solid and has no edge.
 
@@ -168,6 +180,7 @@ loops", "no stroke on cards" and "cards are solid container tones". Where fast a
 | Lists (vitals, workouts, settings) | grouped list: rows in one group 2 dp apart, outer corners 24 dp, inner corners 4 dp, `surfaceContainer` as glass; leading 40 dp circle with an icon (a diary row: a notch and a plain icon), trailing value, chevron or switch (with icon in the thumb) |
 | Cards | 28 dp corners, no shadow; glass with a 1 dp edge (see "Background and glass"). Page `surface`, cards `surfaceContainer`, the one emphasised card of a screen `primaryContainer` or `secondaryContainer` |
 | Section header | title-small in `primary`, 20 dp from the edge, above its group |
+| More detail in a card or a group | one opening part (`Opening` in `ui/Parts.kt`): the whole title row is tapped, a chevron at its end, 180 ms. The chart stays on the surface; the explanation is inside |
 | Main action of a screen | one filled button (`primary`); others tonal or text |
 | Filters and tags | filter and assist chips, one height (32 dp) |
 | Sheets | bottom sheet on `surfaceContainerLow`, cards inside one step higher |

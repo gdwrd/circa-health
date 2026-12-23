@@ -3,7 +3,6 @@ package com.nsheremet.circa.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,12 +25,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The usual band (DESIGN.md, "2. The usual band"): its range and word, then lying in a row. */
@@ -71,6 +68,18 @@ internal fun usualText(value: Double?, usual: ClosedFloatingPointRange<Double>?,
     else -> "${usualWord(value, usual).replaceFirstChar { it.uppercase() }} · ${rangeText(usual, format)}"
 }
 
+/** What the surface says about [value]: two words outside the usual; nothing inside it, as the band shows that, and nothing while there is no usual yet. */
+internal fun usualNews(value: Double?, usual: ClosedFloatingPointRange<Double>?): String? = when {
+    usual == null || value == null || value in usual -> null
+    else -> if (value < usual.start) "Below usual" else "Above usual"
+}
+
+/** A short [text] in a [BandRow], such as "↑ 2", and the sentence a screen reader says for it. Without a [text] it is only said. */
+internal data class Remark(val text: String, val spoken: String = text)
+
+/** A change by [d], written as an arrow and its [figure] without the sign; no change shows nothing. */
+internal fun changeRemark(d: Double, figure: String, spoken: String) = Remark(if (abs(d) < 1e-6) "" else "${if (d > 0) "↑" else "↓"} $figure", spoken)
+
 /** What a screen reader says for a band: "Resting heart rate, 54 bpm, in your usual, 52 to 57". */
 internal fun usualSpoken(title: String, figure: String, value: Double?, usual: ClosedFloatingPointRange<Double>?, format: (Double) -> String = ::whole): String =
     "$title, $figure, " + usualText(value, usual, format).replaceFirstChar { it.lowercase() }.replace(" · ", ", ").replace("–", " to ")
@@ -101,18 +110,11 @@ internal fun swell(a: Float, b: Float, c: Float, thick: Float, dp: Float): Path 
 internal inline fun DrawScope.around(dots: List<Offset>, r: Float, line: () -> Unit) =
     clipPath(Path().apply { dots.forEach { addOval(Rect(it, r)) } }, ClipOp.Difference) { line() }
 
-/**
- * The band alone, without a spoken text: whoever draws it says [usualSpoken], as [BandRow] does. With [limits] the two ends of the
- * thick part are written under it.
- */
+/** The band alone, without a spoken text: whoever draws it says [usualSpoken], as [BandRow] does. */
 @Composable
-internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, modifier: Modifier = Modifier, limits: ((Double) -> String)? = null) {
+internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, modifier: Modifier = Modifier) {
     val s = MaterialTheme.colorScheme
-    val measurer = rememberTextMeasurer()
-    val style = AppType.tab.copy(color = s.onSurfaceVariant)
-    val ends = limits?.let { f -> listOf(usual.start, usual.endInclusive).map(f).distinct().map { measurer.measure(it, style) } }.orEmpty()
-    val under = with(LocalDensity.current) { (ends.maxOfOrNull { it.size.height } ?: 0).toDp() }
-    Canvas(modifier.size(104.dp, 20.dp + under)) {
+    Canvas(modifier.size(104.dp, 20.dp)) {
         val pad = 7.5.dp.toPx() // the dot and its ring stay inside at both ends
         val y = 10.dp.toPx()
         fun x(f: Float) = pad + f * (size.width - 2 * pad)
@@ -122,32 +124,21 @@ internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, 
             drawPath(swell(x(1 / 3f), x(2 / 3f), y, 9f, density), s.outline)
         }
         if (dot != null) drawCircle(s.primary, 4.5.dp.toPx(), dot)
-        ends.forEachIndexed { i, t ->
-            val w = t.size.width
-            val half = 3.dp.toPx()
-            // Each centred under its end of the thick part, but never over the middle, where the other begins.
-            val left = when {
-                ends.size == 1 -> x(0.5f) - w / 2f
-                i == 0 -> minOf(x(1 / 3f) - w / 2f, x(0.5f) - half - w)
-                else -> maxOf(x(2 / 3f) - w / 2f, x(0.5f) + half)
-            }
-            drawText(t, topLeft = Offset(left, 20.dp.toPx()))
-        }
     }
 }
 
 /**
- * A row of a vitals list: title and figure, then the word with the range and the band. [estimate] puts "c." before the figure, or with
- * [quiet] only says "about" to a screen reader: for a list of like rows.
- * [limits] writes the two limits under the band (the first row of a list, as its key), [remark] is a last line such as "up 2 on last week".
+ * A row of a vitals list: name, figure and band, with [usualNews] and the [remark] beside the band; without a [usual] only name and figure. The range,
+ * or that the usual is still being learned, is only said, by [format]; it is written in an opened part ([usualText]) or on the page [onClick] leads to. [estimate] puts "c." before the figure, or with [quiet] only says "about" to a
+ * screen reader: for a list of like rows.
  */
 @Composable
 internal fun BandRow(
     title: String, value: Double?, text: String, unit: String, usual: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier,
-    estimate: Boolean = false, quiet: Boolean = false, limits: Boolean = false, remark: String? = null, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
+    estimate: Boolean = false, quiet: Boolean = false, remark: Remark? = null, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
 ) {
     val c = AppTheme.colors
-    val spoken = usualSpoken(title, "${if (estimate) "about " else ""}$text $unit".trim(), value, usual, format) + remark?.let { ", $it" }.orEmpty()
+    val spoken = usualSpoken(title, "${if (estimate) "about " else ""}$text $unit".trim(), value, usual, format) + remark?.let { ", ${it.spoken}" }.orEmpty()
     Row(
         modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .clearAndSetSemantics { contentDescription = spoken }
@@ -163,18 +154,10 @@ internal fun BandRow(
                     if (unit.isNotEmpty()) Text(unit, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    val line = usualText(value, usual, format)
-                    val measurer = rememberTextMeasurer()
-                    BoxWithConstraints {
-                        // The range on its own line needs no dot before it.
-                        val fits = measurer.measure(line, AppType.subhead).size.width <= constraints.maxWidth
-                        Text(if (fits) line else line.replace(" · ", "\n"), style = AppType.subhead, color = c.secondaryLabel)
-                    }
-                    if (remark != null) Text(remark, style = AppType.subhead, color = c.secondaryLabel)
-                }
-                if (usual != null) UsualBand(value, usual, limits = format.takeIf { limits })
+            val news = listOfNotNull(usualNews(value, usual), remark?.text?.ifEmpty { null }).joinToString(" · ")
+            if (usual != null || news.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalAlignment = Alignment.CenterVertically) {
+                Text(news, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.weight(1f))
+                if (usual != null) UsualBand(value, usual)
             }
         }
         if (onClick != null) Icon(

@@ -444,7 +444,7 @@ internal fun CardioLoad(cd: JsonObject, today: Boolean) {
                 if (!below) Text(shown?.let(::whole) ?: "—", style = AppType.largeTitle)
                 Column(Modifier.weight(1f)) {
                     if (word != null) Text(word, style = AppType.headline)
-                    if (target != null) UsualBand(shown, target, Modifier.fillMaxWidth(), limits = ::whole)
+                    if (target != null) UsualBand(shown, target, Modifier.fillMaxWidth())
                 }
             }
             if (status == "learning") Text("Learning your usual load · ${cd["days"].num()?.roundToInt() ?: 0}/5 days", style = AppType.subhead, color = c.secondaryLabel)
@@ -500,7 +500,7 @@ internal fun HourlySteps(rows: List<Hour>, height: Dp = 128.dp, now: Int = 24) {
     Plot(
         "Most steps at ${hour(most.h)}, ${whole(most.steps)}; $hours",
         listOf(Panel(height, Scale(0.0, top, listOf(0.0, round).map { YLabel(it, whole(it)) }, grid = true, under = false)) {
-            columns(values, most.h, slots = 24) { if (it == most.h) "${whole(most.steps)} at ${hour(it)}" else null }
+            columns(values, most.h, slots = 24) { if (it == most.h) whole(most.steps) else null }
             // The kit's thin dashes are lost on the gridline at 0, so they are drawn stronger.
             val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
             values.forEachIndexed { h, v ->
@@ -586,7 +586,7 @@ internal fun WorkoutHr(w: JsonObject, hr: List<Pair<Double, Double>>, onEdit: ((
             // No gridlines: the average and the highest value name the heights. 5 bpm of room keeps an even line in the middle.
             listOf(Panel(96.dp, Scale(minOf(measured.min(), avg!!.toDouble()) - 5, maxOf(measured.max(), avg.toDouble()) + 5, refs = listOf(YLabel(avg.toDouble(), "average\n$avg")), under = false)) {
                 line(points)
-                points.filter { it.y != null }.maxBy { it.y!! }.let { label("highest ${whole(it.y!!)}", x(it.x), y(it.y)) }
+                points.filter { it.y != null }.maxBy { it.y!! }.let { mark(whole(it.y!!), x(it.x), y(it.y)) }
             }),
             listOf(Tick(0f, clock(s)), Tick(1f, clock(e))), Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.s),
             read = { x, _ -> nearest(points, x)?.let { Reading(points[it].x, "${clock(s + points[it].x * (e - s))} · ${whole(points[it].y!!)} bpm") } },

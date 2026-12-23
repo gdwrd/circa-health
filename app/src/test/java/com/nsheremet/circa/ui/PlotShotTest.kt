@@ -56,7 +56,7 @@ class PlotShotTest {
 
     @Test fun hours() = rule.shot("c0", "columns-hours") {
         val steps = listOf<Double?>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 120.0, 640.0, 310.0, 80.0, 420.0, 900.0, null, null, 350.0, 2797.0, 500.0, 210.0)
-        Plot("Most steps at 15:00", listOf(Panel(96.dp, valueScale(steps, zero = true)) { columns(steps, 15, 24) { if (it == 15) "2,797 at 15:00" else null } }), DayTicks)
+        Plot("Most steps at 15:00", listOf(Panel(96.dp, valueScale(steps, zero = true)) { columns(steps, 15, 24) { if (it == 15) "2,797" else null } }), DayTicks)
     }
 
     @androidx.compose.runtime.Composable
@@ -103,7 +103,7 @@ class PlotShotTest {
         Plot(
             "Stressed for 30 minutes at 14:30",
             listOf(Panel(112.dp, laneScale(listOf("Stressed", "Engaged", "Relaxed", "Restored"), listOf("30 min", "3 h", "5 h 30", "1 h"))) {
-                blocks(listOf(Block(0f, hour(6.4), Tone.NIGHT, "asleep, not counted", 0, 4)))
+                blocks(listOf(Block(0f, hour(6.4), Tone.NIGHT, "asleep", 0, 4)))
                 blocks(awake, 20.dp)
             }),
             DayTicks,
@@ -141,7 +141,7 @@ class PlotShotTest {
             "Lowest 56 at 05:00, highest 147 at 18:05",
             listOf(
                 Panel(128.dp, Scale(50.0, 150.0, listOf(50, 100, 150).map { YLabel(it.toDouble(), "$it") }, grid = true)) {
-                    capsules(spans); highLow(ends) { if (it.y == 147.0) "147 at 18:05" else "56 at 05:00" }
+                    capsules(spans); highLow(ends) { whole(it.y!!) }
                 },
                 Panel(16.dp, laneScale(listOf(""), under = true)) {
                     blocks(listOf(Block(0f, hour(6.35), Tone.PALE, "Asleep"), Block(hour(15.2), hour(15.6), Tone.TERTIARY, "Walk"), Block(hour(17.75), hour(18.5), Tone.TERTIARY, "Workout")))
@@ -186,9 +186,9 @@ class PlotShotTest {
     }
 
     @Test fun rows() = rule.shot("c0", "rows") {
-        BandRow("Resting heart rate", 54.0, "54", "bpm", 52.0..57.0, limits = true) {}
-        BandRow("Steps", 6340.0, "6,340", "", 5100.0..8200.0, limits = true) {}
-        BandRow("Sleep", 86.0, "86", "", 81.0..85.0, remark = "Up 2 on last week")
+        BandRow("Resting heart rate", 54.0, "54", "bpm", 52.0..57.0) {}
+        BandRow("Steps", 6340.0, "6,340", "", 5100.0..8200.0) {}
+        BandRow("Sleep", 86.0, "86", "", 81.0..85.0, remark = changeRemark(2.0, "2", "Up 2 on last week"))
         EmptyPlot("Not enough data yet")
     }
 

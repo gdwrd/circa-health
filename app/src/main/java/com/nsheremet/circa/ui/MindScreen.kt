@@ -321,7 +321,7 @@ internal fun MoodCard(days: List<JsonObject>) {
         logged.map { (row, words, values) ->
             val (name, _, tone) = row
             Panel(72.dp, Scale(1.0, 5.0, listOf(YLabel(5.0, "5 ${words.second}"), YLabel(3.0, "3"), YLabel(1.0, "1 ${words.first}")), grid = true)) {
-                label(name, area.left, area.top)
+                label(name, area.left, area.top, 4.dp)
                 weekMeans(values).forEach { (from, to, mean) ->
                     drawLine(colors.of(tone), Offset(x(slot(from, n)), y(mean)), Offset(x(slot(to, n)), y(mean)), 2.dp.toPx())
                 }

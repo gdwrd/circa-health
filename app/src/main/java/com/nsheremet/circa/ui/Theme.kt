@@ -28,7 +28,7 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -681,10 +681,13 @@ internal fun TintButton(text: String, modifier: Modifier = Modifier, main: Boole
     if (main) Button(onClick, ButtonDefaults.shapes(), size) { label() } else FilledTonalButton(onClick, ButtonDefaults.shapes(), size) { label() }
 }
 
-/** Small chevron at the end of a row that expands: points down, turns up while [open]. */
+/** How long a part takes to open in place, with its chevron. */
+internal const val OPENING_MS = 180
+
+/** Small chevron at the end of a row that expands: points down, turns up while [open]; at once when [still]. */
 @Composable
-internal fun ExpandChevron(open: Boolean, modifier: Modifier = Modifier) {
-    val turn by animateFloatAsState(if (open) 180f else 0f, if (LocalReduceMotion.current) snap() else spring(), label = "chevron")
+internal fun ExpandChevron(open: Boolean, modifier: Modifier = Modifier, still: Boolean = LocalReduceMotion.current) {
+    val turn by animateFloatAsState(if (open) 180f else 0f, if (still) snap() else tween(OPENING_MS), label = "chevron")
     Icon(
         Icons.Rounded.KeyboardArrowDown, if (open) "Collapse" else "Expand", tint = AppTheme.colors.secondaryLabel,
         modifier = modifier.size(20.dp).graphicsLayer { rotationZ = turn },

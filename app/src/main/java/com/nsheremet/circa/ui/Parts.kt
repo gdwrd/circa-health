@@ -1,10 +1,19 @@
 package com.nsheremet.circa.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,10 +41,12 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,10 +57,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -172,6 +188,50 @@ internal fun GroupRow(
         if (checked != null) AppSwitch(checked, enabled) else if (trailing != null) trailing() else if (onClick != null && enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
     }
 }
+
+/**
+ * The one way to show more: a title row that opens a part in place. [head] is that row without its chevron (a text, a [BandRow] or a [GroupRow] without
+ * a click of its own); all of it is the tap target. [face] stays on the surface under it, such as a chart that keeps its own touch, and [more] is the
+ * part that opens. Both bring their own padding, as in any card. It starts closed and survives a tab switch; pass [state] only to open it from outside.
+ */
+@Composable
+internal fun Opening(
+    head: @Composable () -> Unit, modifier: Modifier = Modifier, state: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+    face: @Composable ColumnScope.() -> Unit = {}, more: @Composable ColumnScope.() -> Unit,
+) {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var open by state
+    val still = LocalReduceMotion.current || remember(open) { still(ctx) }
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); open = !open }
+                .semantics { stateDescription = if (open) "Open" else "Closed" }.heightIn(min = 48.dp).padding(end = AppSpace.l),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) { head() }
+            ExpandChevron(open, Modifier.clearAndSetSemantics {}, still)
+        }
+        face()
+        AnimatedVisibility(
+            open,
+            enter = if (still) EnterTransition.None else expandVertically(tween(OPENING_MS)) + fadeIn(tween(OPENING_MS)),
+            exit = if (still) ExitTransition.None else shrinkVertically(tween(OPENING_MS)) + fadeOut(tween(OPENING_MS)),
+        ) { Column(content = more) }
+    }
+}
+
+/** [Opening] of a card: [title] is its one title line. */
+@Composable
+internal fun Opening(
+    title: String, modifier: Modifier = Modifier, state: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+    face: @Composable ColumnScope.() -> Unit = {}, more: @Composable ColumnScope.() -> Unit,
+) = Opening({ Text(title, Modifier.padding(AppSpace.l).semantics { heading() }, style = AppType.headline) }, modifier, state, face, more)
+
+/** A paragraph of an opened part: plain small text. */
+@Composable
+internal fun Note(text: String) =
+    Text(text, Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), style = AppType.footnote, color = AppTheme.colors.secondaryLabel)
 
 /** One choice of a dialog's list: the chosen one is in primary with a check. */
 @Composable

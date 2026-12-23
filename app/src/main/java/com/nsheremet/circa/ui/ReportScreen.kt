@@ -505,7 +505,7 @@ internal fun ReadinessWeek(past: Map<LocalDate, Double>, today: LocalDate) {
     val week = past.filterKeys { it > today.minusDays(7) }.values
     if (week.size < 3) return EmptyPlot("The average readiness of a week needs 3 days with a score.")
     val mean = week.average().roundToInt().toDouble()
-    BandRow("Readiness, last 7 days", mean, whole(mean), "", usualRange(past.values.toList()), Modifier.bleed(), estimate = true, limits = true)
+    BandRow("Readiness, last 7 days", mean, whole(mean), "", usualRange(past.values.toList()), Modifier.bleed(), estimate = true)
 }
 
 @Composable
@@ -566,7 +566,7 @@ internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<
     }
     fun date(i: Int) = dayName(first.plusDays(i.toLong()))
     Column {
-        if (past != null) BandRow(name, mean, whole(mean), unit, usual, Modifier.bleed(), limits = true, remark = "Average of ${count(known.size, "day")}")
+        if (past != null) BandRow(name, mean, whole(mean), unit, usual, Modifier.bleed(), remark = Remark("Average of ${count(known.size, "day")}"))
         else ChartHead(name, "Average ${whole(mean)} $unit")
         Plot(
             "$name, ${known.size} of ${values.size} days measured, average ${whole(mean)} $unit, " + when {
@@ -599,9 +599,7 @@ private fun WeekColumns(
 ) = Column {
     val panels = remember(values, ref?.y) {
         listOf(Panel(GRAPH, Scale(0.0, maxOf(values.filterNotNull().max(), ref?.y ?: 0.0, 1.0), refs = listOfNotNull(ref), under = false)) {
-            columns(values, best)
-            // Written here and not by the kit, whose wider space between words pushes them off their columns at a large font.
-            values.forEachIndexed { i, v -> if (v != null) label(word(v), x(slot(i, 7)), y(v) - 3.dp.toPx(), 1.dp) }
+            columns(values, best) { i -> word(values[i]!!) }
         })
     }
     fun day(i: Int) = dayName(first.plusDays(i.toLong()))
@@ -699,7 +697,7 @@ internal fun WeekMind(first: LocalDate, days: List<JsonObject>) {
     val panels = remember(days) {
         logged.map { (row, ends, values) ->
             Panel(72.dp, Scale(1.0, 5.0, listOf(YLabel(5.0, "5 ${ends.second}"), YLabel(3.0, "3"), YLabel(1.0, "1 ${ends.first}")), grid = true)) {
-                label(row.first, area.left, area.top)
+                label(row.first, area.left, area.top, 4.dp)
                 weekMeans(values).forEach { (_, _, mean) -> drawLine(colors.of(row.third), Offset(area.left, y(mean)), Offset(area.right, y(mean)), 2.dp.toPx()) }
                 days(slots(values), tone = row.third)
             }

@@ -158,7 +158,7 @@ class HeartChartsTest {
     private fun month(base: Double, end: Long = 0) = Trend(LocalDate.now().minusDays(29 + end), List(30) { it.toDouble() to base + listOf(0, 2, -1, 3, 1, -2, 1)[it % 7] }, listOf(29.0 to base))
 
     @Test fun monthPicture() = rule.shot("c4", "month-rows") {
-        MonthRow("Resting heart rate", month(55.0), false, "bpm", "rhr", limits = true)
+        MonthRow("Resting heart rate", month(55.0), false, "bpm", "rhr")
         MonthRow("Heart rate variability", month(44.0, end = 3), false, "ms", "hrv")
     }
 
@@ -169,7 +169,7 @@ class HeartChartsTest {
             MonthRow("No values", null, false, "ms", "hrv")
         }
         rule.onNodeWithContentDescription("Resting heart rate, 57 bpm, in your usual, 54 to 57, 2 bpm above your baseline of 55").assertExists()
-        rule.onNode(hasContentDescription("Last value: Yesterday", substring = true)).assertExists()
+        rule.onNode(hasContentDescription("HRV · Yesterday, ", substring = true)).assertExists()
         rule.onNodeWithText("Not enough data yet", substring = true).assertExists()
     }
 

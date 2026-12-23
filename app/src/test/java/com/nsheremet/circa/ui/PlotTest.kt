@@ -25,15 +25,75 @@ class PlotTest {
     @Test fun wordsNeverTouchOrLeaveThePlot() {
         val taken = mutableListOf<Rect>()
         // Five points close together at the right edge.
-        repeat(5) { i -> place(word, Offset(280f + i * 4, 50f), 5f, bounds, taken)?.let { taken += it } }
+        repeat(5) { i -> place(word, Offset(280f + i * 4, 50f), 5f, 4f, bounds, taken)?.let { taken += it } }
         assertTrue(taken.size >= 2)
         taken.forEachIndexed { i, a ->
             assertTrue("$a", a.left >= 0 && a.right <= 300.5f && a.top >= 0 && a.bottom <= 100.5f)
             taken.drop(i + 1).forEach { assertTrue("$a $it", !a.overlaps(it)) }
         }
-        assertEquals(33f, place(word, Offset(100f, 50f), 5f, bounds, emptyList())!!.top, 0f) // above the point
-        assertTrue(place(word, Offset(100f, 4f), 5f, bounds, emptyList())!!.top > 4f) // no room above, so under it
-        assertNull(place(Size(400f, 12f), Offset(100f, 50f), 5f, bounds, emptyList())) // wider than the plot
+        assertEquals(33f, place(word, Offset(100f, 50f), 5f, 4f, bounds, emptyList())!!.top, 0f) // above the point
+        assertTrue(place(word, Offset(100f, 4f), 5f, 4f, bounds, emptyList())!!.top > 4f) // no room above, so under it
+        assertNull(place(Size(400f, 12f), Offset(100f, 50f), 5f, 4f, bounds, emptyList())) // wider than the plot
+    }
+
+    /** Places [word] for the mark [at], a ring of 5 px, and checks that it is clear of all that is drawn. */
+    private fun marked(at: Offset, line: List<Offset>, boxes: List<Rect> = emptyList(), below: Boolean = false): Rect? =
+        place(word, at, 9f, 4f, bounds, boxes, listOf(Trace(line, 1f)), below)?.also { r ->
+            assertTrue("$r", r.left >= 0 && r.right <= 300 && r.top >= 0 && r.bottom <= 100)
+            boxes.forEach { assertTrue("$r $it", !r.inflate(3.4f).overlaps(it)) }
+            // Along the line in steps of a tenth of each piece, so that a steep piece between two points counts too.
+            line.zipWithNext { a, b -> (0..10).forEach { i -> assertTrue("$r $a $b", !r.inflate(4.4f).contains(a + (b - a) * (i / 10f))) } }
+        }
+
+    private fun noisy(middle: Float) = List(301) { i -> Offset(i.toFloat(), middle + (i * 7 % 5) - 2f) }
+
+    @Test fun theLowestOfANoisyStretch() {
+        val line = noisy(50f).toMutableList().also { it[150] = Offset(150f, 54f) }
+        val r = marked(line[150], line, below = true)!!
+        assertEquals(63f, r.top, 0f) // under it, centred
+        assertEquals(150f, r.center.x, 0f)
+    }
+
+    @Test fun theHighestBesideNow() {
+        val line = noisy(60f).take(200).toMutableList().also { it[195] = Offset(195f, 40f) }
+        val now = Rect(199.5f, 0f, 200.5f, 100f)
+        val r = marked(line[195], line, listOf(now))!!
+        assertTrue("$r", r.right <= 195.6f && r.bottom <= 40f) // left of the line at now, still over its mark
+    }
+
+    @Test fun twoMarksCloseTogether() {
+        val line = List(301) { Offset(it.toFloat(), 50f) }
+        val first = marked(Offset(140f, 50f), line)!!
+        val second = marked(Offset(150f, 50f), line, listOf(first))!!
+        assertTrue("$first $second", first.bottom < 50f && second.top > 50f) // one over the line, the other under it
+        assertEquals(150f, second.center.x, 0f)
+    }
+
+    @Test fun aMarkAtEachEdge() {
+        val flat = List(301) { Offset(it.toFloat(), 50f) }
+        assertEquals(0f, marked(Offset(0f, 50f), flat)!!.left, 0f)
+        assertEquals(300f, marked(Offset(300f, 50f), flat)!!.right, 0f)
+        assertTrue(marked(Offset(150f, 3f), List(301) { Offset(it.toFloat(), 3f) })!!.top > 3f) // no room over the top edge
+        assertTrue(marked(Offset(150f, 97f), List(301) { Offset(it.toFloat(), 97f) }, below = true)!!.bottom < 97f)
+    }
+
+    @Test fun noFreePlaceNoWord() {
+        assertNull(marked(Offset(150f, 50f), List(301) { Offset(it.toFloat(), if (it % 2 == 0) 0f else 100f) })) // up and down over the whole height
+        assertNull(marked(Offset(150f, 50f), listOf(Offset(0f, 50f), Offset(300f, 50f)), listOf(Rect(0f, 0f, 300f, 45f), Rect(0f, 55f, 300f, 100f))))
+    }
+
+    @Test fun aStripKeepsWordsUnderTheirBlocks() {
+        // Two blocks side by side: the longer asked first. The shorter one's word would have to leave its block, so it has none.
+        val row = Rect(0f, 20f, 300f, 40f)
+        fun under(from: Float, to: Float, taken: List<Rect>) = place(word, Offset((from + to) / 2, 20f), 4f, 4f, row, taken, below = true, reach = maxOf(word.width, to - from) / 2)
+        val long = under(20f, 120f, emptyList())!!
+        assertEquals(70f, long.center.x, 0f)
+        assertNull(under(80f, 90f, listOf(long)))
+        assertEquals(200f, under(195f, 205f, listOf(long))!!.center.x, 0f)
+        // A long block makes room for the line at now.
+        val now = Rect(69.5f, 0f, 70.5f, 100f)
+        val moved = under(20f, 120f, listOf(now))!!
+        assertTrue("$moved", !moved.inflate(3.4f).overlaps(now) && moved.left < 120f && moved.right > 20f)
     }
 
     @Test fun aRowKeepsItsEnds() {

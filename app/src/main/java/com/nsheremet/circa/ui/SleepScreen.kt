@@ -403,15 +403,16 @@ internal fun StageRows(minutes: List<Double?>, usual: List<ClosedFloatingPointRa
     val night = minutes.filterNotNull().sum()
     STAGES.forEachIndexed { i, s ->
         val v = minutes[i]?.let(::rough)
+        val figure = { m: Double -> hm(m.roundToInt()).replace(' ', '\u00A0') } // a figure never breaks over two lines
         Column(Modifier.fillMaxWidth().clickable { expanded = if (expanded == s.name) null else s.name }) {
             Row(Modifier.padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.of(s.tone), RoundedCornerShape(2.dp)))
-                BandRow(s.name, v?.toDouble(), v?.let(::hm) ?: "—", "", usual[i], Modifier.weight(1f), estimate = v != null && v > 0, quiet = true, format = { hm(it.roundToInt()).replace(' ', '\u00A0') }) // a figure never breaks over two lines
+                BandRow(s.name, v?.toDouble(), v?.let(::hm) ?: "—", "", usual[i], Modifier.weight(1f), estimate = v != null && v > 0, quiet = true, format = figure)
                 ExpandChevron(expanded == s.name)
             }
             AnimatedVisibility(expanded == s.name) {
                 val share = minutes[i]?.takeIf { night > 0 }?.let { "${(it / night * 100).roundToInt()} % of this night. " }.orEmpty()
-                Text(share + s.info, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m))
+                Text("${usualText(v?.toDouble(), usual[i], figure)}. $share${s.info}", style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m))
             }
         }
     }
@@ -428,7 +429,7 @@ private fun Vitals(d: JsonObject, page: SleepPage, startS: Double, endS: Double)
         if (spo2 == null) GroupRow("Blood oxygen", "No SpO₂ ${if (page.date == LocalDate.now()) "last" else "that"} night — the ring's periodic SpO₂ may be off.")
         else listOf("Blood oxygen" to "mean", "Lowest oxygen" to "min").forEach { (name, k) ->
             // `/trends` has no blood oxygen: its band comes from the seven nights at hand.
-            spo2[k].num()?.let(::ones)?.let { v -> BandRow(name, v, whole(v), "%", usualRange(page.nights.mapNotNull { oxygen(it.second)?.get(k).num()?.let(::ones) }), remark = if (k == "min") dipText(spo2) else null) }
+            spo2[k].num()?.let(::ones)?.let { v -> BandRow(name, v, whole(v), "%", usualRange(page.nights.mapNotNull { oxygen(it.second)?.get(k).num()?.let(::ones) }), remark = if (k == "min") dipRemark(spo2) else null) }
         }
         temp?.get("median").num()?.let(::tenths)?.let { v ->
             val s = page.past["temp"]
@@ -441,9 +442,7 @@ private fun Vitals(d: JsonObject, page: SleepPage, startS: Double, endS: Double)
             s.lastOrNull()?.takeIf { it.first == page.date }?.second?.let { v -> BandRow(name, v, whole(v), unit, usualRange(s.map { it.second })) }
         }
         if (temp != null) {
-            var open by remember { mutableStateOf(false) }
-            GroupRow("Skin temperature through the night", tempCaption(temp), trailing = { ExpandChevron(open) }) { open = !open }
-            AnimatedVisibility(open) { SkinTemp(temp["usual"].num()?.let(::tenths), page.temp, startS, endS) }
+            Opening({ GroupRow("Skin temperature through the night", tempCaption(temp)) }) { SkinTemp(temp["usual"].num()?.let(::tenths), page.temp, startS, endS) }
         }
     }
 }
@@ -454,6 +453,9 @@ internal fun dipText(spo2: JsonObject): String? {
     val low = (spo2["low_count"].num()?.roundToInt() ?: 0).coerceAtMost(n)
     return if (low > 0) "$low of $n hourly readings ${if (low == 1) "was" else "were"} under 90 %" else null
 }
+
+/** [dipText], short for its row: "2 of 8 under 90 %". */
+private fun dipRemark(spo2: JsonObject) = dipText(spo2)?.let { Remark(it.replace(Regex("hourly readings (was|were) "), ""), it) }
 
 /** Title of a card of "Your pattern" with its figure on the right. */
 @Composable
@@ -485,9 +487,7 @@ internal fun LastNights(nights: List<Pair<LocalDate, JsonObject?>>, need: Float,
     fun said(i: Int) = mins[i]?.let(::duration) ?: if (nights[i].second == null) "not loaded" else "no sleep recorded"
     val panels = remember(mins, needMin) {
         listOf(Panel(120.dp, Scale(0.0, maxOf(needMin, known.max()) / 60.0, refs = listOf(YLabel(needMin / 60.0, "need\n${clockless(needMin)}")), under = false)) {
-            columns(mins.map { it?.div(60.0) }, chosen = mins.lastIndex)
-            // Written here and not by the kit, whose wider space between words pushes them off their columns at a large font.
-            mins.forEachIndexed { i, m -> if (m != null) label(clockless(m), x(slot(i, mins.size)), y(m / 60.0) - 3.dp.toPx(), 1.dp) }
+            columns(mins.map { it?.div(60.0) }, chosen = mins.lastIndex) { i -> clockless(mins[i]!!) }
         })
     }
     Plot(
@@ -563,10 +563,9 @@ internal fun Hypnogram(segs: List<Seg>, startS: Double, endS: Double, hr: List<H
             if (segs.isEmpty()) null else Panel(lane * STAGES.size, laneScale(STAGES.map { it.name }, under = gaps.isNotEmpty())) { blocks(gaps); blocks(blocks, 14.dp, joined = true) },
             lowest?.let {
                 Panel(80.dp, valueScale(hr.map { it.bpm })) {
-                    label("Heart rate, bpm", area.left, area.top)
+                    label("Heart rate, bpm", area.left, area.top, 4.dp)
                     line(line, width = 2.dp)
-                    drawCircle(colors.primary, 4.dp.toPx(), Offset(x(part(it.t)), y(it.bpm)))
-                    label("lowest ${whole(it.bpm)}", x(part(it.t)), y(it.bpm), 6.dp, below = true)
+                    mark(whole(it.bpm), x(part(it.t)), y(it.bpm), below = true)
                 }
             },
         )
@@ -748,7 +747,7 @@ internal fun SkinTemp(usual: Double?, xy: List<Pair<Double, Double>>, startS: Do
     val line = remember(xy, startS, endS) { points(xy, startS, endS, 5400) }
     val panels = remember(line, usual) {
         listOf(Panel(100.dp, valueScale(xy.map { it.second }, refs = listOfNotNull(usual?.let { YLabel(it, "your\nusual\n${"%.1f".format(it)}") }))) {
-            label("°C", area.left, area.top)
+            label("°C", area.left, area.top, 4.dp)
             line(line)
         })
     }

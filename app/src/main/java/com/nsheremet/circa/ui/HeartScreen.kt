@@ -255,7 +255,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                     SectionTitle("Last 30 days", "opens in Trends")
                     Group {
-                        MonthRow("Resting heart rate", p.rhr, p.raw[3] == null, "bpm", "rhr", limits = true)
+                        MonthRow("Resting heart rate", p.rhr, p.raw[3] == null, "bpm", "rhr")
                         MonthRow("Heart rate variability", p.hrv, p.raw[4] == null, "ms", "hrv")
                     }
                 }
@@ -311,7 +311,7 @@ internal fun HeartDay(day: HeartPage, modifier: Modifier = Modifier) {
             // At least 40 bpm high, so that a quiet day does not look like a wild one.
             Panel(144.dp, valueScale(listOf(low.second, maxOf(high.second, low.second + 40)))) {
                 capsules(spans)
-                highLow(listOf(top, bottom)) { if (it === top) "${whole(high.second)} at ${clock(high.first)}" else "${whole(low.second)} at ${clock(low.first)}" }
+                highLow(listOf(top, bottom)) { whole(it.y!!) }
             },
             if (events.isEmpty()) null else Panel(16.dp, laneScale(listOf("Day"), under = true)) { blocks(events) },
             if (day.doses.isEmpty()) null else Panel(8.dp, laneScale(listOf("Dose"), under = true)) {
@@ -352,21 +352,20 @@ internal fun heartHoles(slots: List<Double>, from: Double? = null, to: Double? =
 internal fun changeText(latest: Int, base: Int, unit: String): String =
     if (latest == base) "At your baseline of $base" else "${abs(latest - base)} $unit ${if (latest < base) "below" else "above"} your baseline of $base"
 
-/** The last 30 days of [metric] as one row that opens it in Trends: the latest value on the usual band and its change from the baseline. [limits] as in [BandRow]. */
+/** The last 30 days of [metric] as one row that opens it in Trends: the latest value on the usual band and its change from the baseline. */
 @Composable
-internal fun MonthRow(title: String, t: Trend?, failed: Boolean, unit: String, metric: String, limits: Boolean = false) {
+internal fun MonthRow(title: String, t: Trend?, failed: Boolean, unit: String, metric: String) {
     val open = LocalOpenTrend.current
     val from = LocalDate.now().minusDays(29)
     val days = t?.value.orEmpty().associate { (x, v) -> t!!.first.plusDays(x.toLong()) to v.roundToInt().toDouble() }.filterKeys { it >= from }
     if (failed) return GroupRow(title, "Could not load. Pull down to try again.") { open(metric) }
     if (days.isEmpty()) return GroupRow(title, "Not enough data yet. Keep the ring on; this fills in after a few syncs.") { open(metric) }
     val (last, latest) = days.entries.last()
-    val change = t?.base?.lastOrNull()?.let { changeText(latest.roundToInt(), it.second.roundToInt(), unit) }
-    val old = if (last < LocalDate.now()) "Last value: ${dayLabel(last)}" else null
-    BandRow(
-        title, latest, whole(latest), unit, usualRange(days.values.toList()), limits = limits,
-        remark = listOfNotNull(change, old).joinToString("\n").ifEmpty { null },
-    ) { open(metric) }
+    val change = t?.base?.lastOrNull()?.second?.roundToInt()?.let { base ->
+        changeRemark(latest - base, whole(abs(latest - base)), changeText(latest.roundToInt(), base, unit))
+    }
+    // A value that is not of today names its day.
+    BandRow(title + if (last < LocalDate.now()) " · ${dayLabel(last)}" else "", latest, whole(latest), unit, usualRange(days.values.toList()), remark = change) { open(metric) }
 }
 
 /** Blood pressure for [date], checked as the Fill in sheet checks it; the server keeps one reading a day, so [old] is shown and replaced. */
@@ -547,7 +546,7 @@ internal fun BreathPlot(pts: List<At>, secs: Int, modifier: Modifier = Modifier)
         listOf(Panel(120.dp, valueScale(pts.map { it.y })) {
             line(pts)
             // On the side away from the line beside it.
-            fun name(p: At) = label(whole(p.y!!), x(p.x), y(p.y), below = pts.filter { abs(it.x - p.x) < 0.08f }.mapNotNull { it.y }.average() > p.y)
+            fun name(p: At) = mark(whole(p.y!!), x(p.x), y(p.y), below = pts.filter { abs(it.x - p.x) < 0.08f }.mapNotNull { it.y }.average() > p.y)
             name(last)
             if (last !== first) name(first)
         }),

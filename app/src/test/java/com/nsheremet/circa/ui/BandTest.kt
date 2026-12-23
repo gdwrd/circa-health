@@ -36,6 +36,18 @@ class BandTest {
         assertEquals(1f, bandPosition(55.0, 54.0..54.0), 0f)
     }
 
+    @Test fun news() {
+        val u = 52.0..56.0
+        assertNull(usualNews(54.0, u))
+        assertNull(usualNews(null, u))
+        assertEquals("Below usual", usualNews(51.9, u))
+        assertEquals("Above usual", usualNews(56.5, u)) // "a little above" has the same two words
+        assertNull(usualNews(54.0, null))
+        assertEquals(Remark("↑ 2", "Up 2"), changeRemark(2.0, "2", "Up 2"))
+        assertEquals(Remark("↓ 146", "Down 146"), changeRemark(-146.0, "146", "Down 146"))
+        assertEquals("", changeRemark(0.0, "0", "The same").text)
+    }
+
     @Test fun texts() {
         assertEquals("In your usual · 52–57", usualText(54.0, 52.0..57.0))
         assertEquals("Learning your usual", usualText(54.0, null))

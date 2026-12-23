@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nsheremet.circa.Prefs.hiddenTiles
 import com.nsheremet.circa.Metric
@@ -414,7 +416,7 @@ internal fun DayChart(day: DaySpan, now: Float, entries: List<DayEntry>, body: D
         listOfNotNull(
             if (pulse.isEmpty()) null else Panel(56.dp, Scale(b.low, b.low + b.span, listOf(YLabel(b.low + b.span / 2, "Heart")))) {
                 line(pulse, width = 1.5.dp)
-                highLow(pulse) { "${whole(it.y!!)} bpm" }
+                highLow(pulse, ring = true) { whole(it.y!!) }
             },
             if (blocks.isEmpty()) null else Panel(20.dp, laneScale(listOf("Day"), under = true)) { blocks(blocks) },
             Panel(20.dp, laneScale(listOf("You logged"), listOf("${es.size}"))) {
@@ -484,18 +486,38 @@ private fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: Day
     }
     val end = mid + (now * 60).toLong()
     val off = remember(body, end) { body?.let { b -> ringOff(b.hr.map { it.first }, b.sleep, mid, end) }.orEmpty() }
+    val today = now < length
+    val ppm = with(density) { TALL_HOUR.toPx() } / 60
+    // Everything from here to the names is in px from midnight: a drag only moves it, so nothing is placed again on a frame.
+    val r = with(density) { 7.dp.toPx() }
+    // The notches stop short of the dot, so one logged just now stands beside it.
+    val notches = remember(es, now, day, density) { with(density) { notchXs(es.map { day.minute(it.ts) * ppm }, 4.dp.toPx(), if (today) now * ppm - r - 4.dp.toPx() else length * ppm) } }
+    // Where the bracket of an entry that lasts ends, and the time beside it.
+    val ends = es.mapIndexed { i, e -> e.end?.let { maxOf(day.minute(it).coerceAtMost(length) * ppm, notches[i] + with(density) { 14.dp.toPx() }) to text.measure("c. " + clock(it / 1000.0), small) } }
+    // The names under the line, the longest stretch first: one that finds no free place under its own stretch is left out.
+    val names = remember(off, body, es, now, small, density) {
+        with(density) {
+            val clear = 4.dp.toPx()
+            val boxes = ends.filterNotNull().map { (x, t) -> Rect(Offset(x + 5.dp.toPx(), rows.y + 15.dp.toPx() - t.size.height / 2f), t.size.toSize()) }.toMutableList()
+            fun px(t: Long) = (t - mid) / 60f * ppm
+            (off.filter { !today || it.second < end }.map { (a, b) -> Triple(a, b, "ring off") } + body?.moves.orEmpty()).sortedByDescending { it.second - it.first }.mapNotNull { (a, b, name) ->
+                val t = text.measure(name, small)
+                place(
+                    t.size.toSize(), Offset((px(a) + px(b)) / 2, rows.names - clear), clear, clear, Rect(0f, rows.names, length * ppm, rows.names + t.size.height), boxes,
+                    below = true, reach = maxOf(t.size.width.toFloat(), px(b) - px(a)) / 2,
+                )?.let { boxes += it; t to it.topLeft }
+            }
+        }
+    }
     val desc = "$lens. " + dayText(body, day, now, es.size, off)
     Spacer(
         modifier.fillMaxWidth().height(with(density) { rows.height.toDp() }).semantics { contentDescription = desc }.clipToBounds().drawBehind {
-            val ppm = TALL_HOUR.toPx() / 60
             val x0 = size.width / 2 - pos() * ppm
             val x = { m: Float -> x0 + m * ppm }
             val at = { t: Long -> x((t - mid) / 60f) }
             val y = rows.y
             val thick = 14.dp.toPx()
             val thin = 5.dp.toPx()
-            val r = 7.dp.toPx()
-            val today = now < length
             fun line(a: Float, b: Float, color: Color, width: Float, cap: StrokeCap = StrokeCap.Butt) = drawLine(color, Offset(a, y), Offset(b, y), width, cap)
             // A short stretch still shows: at least 8 dp.
             fun wide(a: Float, b: Float) = 4.dp.toPx().let { h -> minOf(a, (a + b) / 2 - h) to maxOf(b, (a + b) / 2 + h) }
@@ -511,15 +533,7 @@ private fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: Day
             body?.sleep?.forEach { (a, b) -> line(at(a) + thick / 2, maxOf(at(b) - thick / 2, at(a) + thick / 2), s.primary, thick, StrokeCap.Round) }
             body?.moves?.forEach { (a, b, _) -> wide(at(a), at(b)).let { (p, q) -> line(p, q, s.tertiary, thick) } }
 
-            // The names under the line; one that would run into the last is left out.
-            var edge = Float.NEGATIVE_INFINITY
-            (off.filter { !today || it.second < end }.map { (a, b) -> (at(a) + at(b)) / 2 to "ring off" } + body?.moves.orEmpty().map { (a, b, n) -> (at(a) + at(b)) / 2 to n })
-                .sortedBy { it.first }.forEach { (cx, name) ->
-                    val l = text.measure(name, small)
-                    if (cx - l.size.width / 2f < edge) return@forEach
-                    drawText(l, topLeft = Offset(cx - l.size.width / 2f, rows.names))
-                    edge = cx + l.size.width / 2f + 4.dp.toPx()
-                }
+            names.forEach { (t, place) -> drawText(t, topLeft = Offset(x0 + place.x, place.y)) }
 
             // The pulse: one path per worn stretch (a gap over 20 min breaks it).
             body?.let { b ->
@@ -536,12 +550,11 @@ private fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: Day
                 drawCircle(s.primary, r, Offset(x(now), y))
             }
 
-            // The notches stop short of the dot, so one logged just now stands beside it.
-            val xs = notchXs(es.map { day.minute(it.ts) * ppm }, 4.dp.toPx(), if (today) now * ppm - r - 4.dp.toPx() else length * ppm).map { x0 + it }
+            val xs = notches.map { x0 + it }
             val gap = 22.dp.toPx() // the notch's icon
             val levels = labelLevels(xs, labels.map { gap + it.size.width + 4.dp.toPx() }, LEVELS)
             xs.forEach { drawRect(s.surfaceContainer, Offset(it - 3.dp.toPx(), y - 8.dp.toPx()), Size(6.dp.toPx(), 16.dp.toPx())) }
-            es.forEachIndexed { i, e ->
+            es.indices.forEach { i ->
                 val nx = xs[i]
                 val level = levels[i]
                 val top = if (level != null) y - 10.dp.toPx() - (level + 1) * rows.row else y - 9.dp.toPx()
@@ -553,8 +566,8 @@ private fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: Day
                     drawText(labels[i], topLeft = Offset(nx + gap, top + (rows.row - labels[i].size.height) / 2))
                 }
                 // What lasts: a bracket from the notch under the line, ending in dots because its end is an estimate.
-                e.end?.let { until ->
-                    val xe = maxOf(x(day.minute(until).coerceAtMost(length)), nx + 14.dp.toPx())
+                ends[i]?.let { (stop, time) ->
+                    val xe = x0 + stop
                     val by = y + 15.dp.toPx()
                     val k = 3.dp.toPx()
                     val path = Path().apply {
@@ -565,7 +578,7 @@ private fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: Day
                     }
                     drawPath(path, s.onSurface, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
                     repeat(3) { drawCircle(s.onSurface, 0.75.dp.toPx(), Offset(xe - it * 3.5.dp.toPx(), by)) }
-                    text.measure("c. " + clock(until / 1000.0), small).let { drawText(it, topLeft = Offset(xe + 5.dp.toPx(), by - it.size.height / 2f)) }
+                    drawText(time, topLeft = Offset(xe + 5.dp.toPx(), by - time.size.height / 2f))
                 }
             }
 

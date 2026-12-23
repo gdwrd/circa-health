@@ -132,7 +132,7 @@ internal class StressDay(date: LocalDate, points: List<Pair<Double, Double>>, pr
         shown.map { r ->
             val (from, to) = r.second.toFloat() / n to r.third.toFloat() / n
             when (r.first) {
-                ASLEEP -> Block(from, to, Tone.NIGHT, if (r in named) "asleep, not counted" else "", lanes = 4)
+                ASLEEP -> Block(from, to, Tone.NIGHT, if (r in named) "asleep" else "", lanes = 4)
                 GAP -> Block(from, to, Tone.OFF, if (r in named) "no reading" else "", lanes = 4)
                 else -> Block(from, to, if (r.first == 3) Tone.PRIMARY else Tone.PALE, lane = 3 - r.first)
             }

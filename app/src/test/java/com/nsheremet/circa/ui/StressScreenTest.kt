@@ -72,7 +72,7 @@ class StressScreenTest {
         assertEquals("14:30, Stressed, 79 of 100", s.at(slot(29, 48))!!.text)
         assertEquals("Asleep 23:30 to 06:57, not counted", s.at(0.1f)!!.text)
         assertEquals("11:00, no reading", s.at(slot(22, 48))!!.text)
-        assertEquals(listOf("asleep, not counted", "no reading"), s.blocks.map { it.word }.filter { it.isNotEmpty() }.sorted())
+        assertEquals(listOf("asleep", "no reading"), s.blocks.map { it.word }.filter { it.isNotEmpty() }.sorted())
         assertTrue(s.spoken, s.spoken.startsWith("Stress through the day, stressed 1 h 30 min, engaged 3 h 30 min, relaxed 9 h 30 min, restored 30 min, longest stressed: 14:30 to 15:30, highest 80 of 100 at 18:00"))
         assertTrue(s.spoken, s.spoken.endsWith("asleep 23:12 to 07:00, not counted, breathing at 19:36"))
     }

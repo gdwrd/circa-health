@@ -498,7 +498,7 @@ private fun PlanCells(plan: String, kept: Set<Int>, crossed: Set<Int>, today: In
                     drawLine(colors.onSurface, at + Offset(-r, r), at + Offset(r, -r), line, StrokeCap.Round)
                 }
             }
-            if (today != null) label("today", x(slot(today, n)), area.top, 2.dp)
+            if (today != null) label("today", x(slot(today, n)), area.top)
         }),
         ticks, rest = "Filled: $habit",
         read = { at, _ ->
@@ -640,7 +640,7 @@ private fun MarkTimes(times: List<Long>, n: Int) {
                     val inRow = minOf(across, count - row * across)
                     drawCircle(colors.tertiary, 4.dp.toPx(), Offset(mid + (i % across - (inRow - 1) / 2f) * step, area.bottom - (row + 0.5f) * step))
                 }
-                if (count > 0) label("$count", mid, area.bottom - (count + across - 1) / across * step, 2.dp)
+                if (count > 0) label("$count", mid, area.bottom - (count + across - 1) / across * step)
             }
         }),
         MARK_PARTS.mapIndexed { i, name -> Tick(slot(i, MARK_PARTS.size), name) }, rest = answer,

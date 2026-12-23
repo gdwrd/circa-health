@@ -173,7 +173,7 @@ private data class Overview(val week: Week?, val hasTemp: Boolean)
 private data class Week(val json: JsonObject, val start: LocalDate, val rows: List<WeekLine>)
 
 /** One row of the week: the average of its days (from three on), the usual range and the change against the seven days before. */
-private data class WeekLine(val m: Metric, val mean: Double?, val usual: ClosedFloatingPointRange<Double>?, val change: String?)
+private data class WeekLine(val m: Metric, val mean: Double?, val usual: ClosedFloatingPointRange<Double>?, val change: Remark?)
 
 /** The answer for the month [ym]; [json] null: it could not be loaded. */
 private data class Month(val ym: String, val json: JsonObject?)
@@ -201,10 +201,11 @@ private fun weekLine(m: Metric, t: Series, start: LocalDate): WeekLine {
     return WeekLine(m, now, t.usual, if (now == null || before == null) null else m.change(now - before))
 }
 
-/** "Up 2 on the week before"; both averages are already as precise as they are shown. */
-private fun Metric.change(d: Double): String {
-    val by = if (key == "sleep_min") duration((abs(d) * 60).roundToInt()) else if (key == "steps") format(abs(d)) else "${format(abs(d))} $unit".trim()
-    return if (abs(d) < 1e-6) "The same as the week before" else "${if (d > 0) "Up" else "Down"} $by on the week before"
+/** "↑ 2", said as "Up 2 on the week before"; both averages are already as precise as they are shown. */
+private fun Metric.change(d: Double): Remark {
+    val figure = if (key == "sleep_min") duration((abs(d) * 60).roundToInt()) else format(abs(d))
+    val by = if (key == "sleep_min" || key == "steps") figure else "$figure $unit".trim()
+    return changeRemark(d, figure, if (abs(d) < 1e-6) "The same as the week before" else "${if (d > 0) "Up" else "Down"} $by on the week before")
 }
 
 /** One place on the x axis: a day, seven days or a month. [n] of its days have a value; [value] is their average, null when they are too few. */
@@ -354,7 +355,7 @@ private fun Explorer(
             v.average?.let { Average(m, it, v) }
         }
         // A day that is still being counted has no word yet, so this is the last finished one.
-        v.latest?.let { (on, value) -> BandRow("Latest · ${dayLabel(on)}", value, m.format(value), m.unit, v.usual, estimate = m.estimate, limits = true, format = m::format) }
+        v.latest?.let { (on, value) -> BandRow("Latest · ${dayLabel(on)}", value, m.format(value), m.unit, v.usual, estimate = m.estimate, format = m::format) }
         Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
             val chosen = v.tags.firstOrNull { it.kind == compare }
             TrendPlot(m, days, v, chosen?.takeUnless { crowded(it.on, days) })
@@ -441,13 +442,13 @@ private fun TrendPlot(m: Metric, days: Int, v: View, tag: Compared?) {
                     highLow(points, v.today) { m.format(it.y!!) }
                 } else {
                     line(points, dots = true)
-                    highLow(points) { m.format(it.y!!) }
+                    highLow(points, ring = true) { m.format(it.y!!) }
                 }
             },
             if (tag == null) null else Panel(8.dp, Scale(under = false)) {
                 val r = (area.width / (v.places.last().to.toEpochDay() - v.places.first().from.toEpochDay() + 1) / 2).coerceIn(1.5.dp.toPx(), 3.dp.toPx())
                 tag.on.forEach { drawCircle(colors.tertiary, r, Offset(x(v.places.place(it)), area.center.y)) }
-                label(words.orEmpty(), area.left, area.top, 4.dp)
+                label(words.orEmpty(), area.left, area.top)
             },
         )
     }
@@ -513,10 +514,10 @@ private fun WeekCard(week: Week, onMetric: (Metric) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         SectionTitle("Last 7 days", "average · ${start.format(dow)} to ${start.plusDays(6).format(dow)}")
         Group {
-            week.rows.forEachIndexed { i, (m, mean, usual, change) ->
+            week.rows.forEach { (m, mean, usual, change) ->
                 BandRow(
                     m.chip.removeSuffix(" score"), mean, mean?.let(m::format) ?: "too few days", if (mean == null || m.key == "steps") "" else m.unit, usual,
-                    estimate = m.estimate && mean != null, limits = i == 0, remark = change, format = m::format,
+                    estimate = m.estimate && mean != null, remark = change, format = m::format,
                 ) { haptic.tick(); onMetric(m) }
             }
             Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
