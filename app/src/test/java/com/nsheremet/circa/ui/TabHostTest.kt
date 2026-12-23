@@ -125,10 +125,10 @@ class TabHostTest {
         rule.waitForIdle()
         link = "reports" to null
         val row = hasText("Turn on written reports")
-        rule.waitUntil(10_000) { runCatching { rule.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(row) }.isSuccess } // once the cards are there
+        rule.waitUntil(60_000) { runCatching { rule.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(row) }.isSuccess } // once the cards are there
         rule.onNodeWithContentDescription("Trends").assertDoesNotExist() // no toolbar over Reports
         rule.onNode(row).performClick()
-        rule.waitUntil(10_000) { rule.onAllNodes(row).fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(60_000) { rule.onAllNodes(row).fetchSemanticsNodes().isEmpty() }
         link = "sleep" to null
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Trends").assertIsDisplayed()

@@ -44,8 +44,8 @@ internal class MethodServer(private val answer: (String, String) -> String?) : A
 /** Waits until every queued write is through: the queue is one per process, and a write left in it would hold the next test's. */
 internal fun ComposeTestRule.drainWrites() = writeScope.launch { inOrder {} }.let { job -> waitFor { job.isCompleted } }
 
-/** [waitUntil] that also lets the main looper run, where the queued writes live. */
-internal fun ComposeTestRule.waitFor(what: () -> Boolean) = waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20); what() }
+/** [waitUntil] that also lets the main looper run, where the queued writes live. The limit is for a loaded PC: the first test of a class took 48 s there, 6 s at rest. */
+internal fun ComposeTestRule.waitFor(what: () -> Boolean) = waitUntil(60_000) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20); what() }
 
 /** The store is one per process, and Robolectric takes its database away after every test. */
 internal fun freshStore() = SampleStore::class.java.getDeclaredField("i").apply { isAccessible = true }.set(null, null)
