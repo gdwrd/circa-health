@@ -35,10 +35,11 @@
 #define WORKOUT_MS (240 * MINUTE)
 #define WORKOUT_STILL_S 900
 #define LOW_MV 3500
-#define ECONOMY_ON 36864
+#define ECONOMY_ON 47872                                /* 3 h of economy records under the 49,152 that can always be read */
 #define ECONOMY_OFF 28672
 #define WORKOUTS 3                                      /* starts a minute: a phone in a loop would push unsent data out */
 #define STILL_UNITS 10                                  /* a still run is written every 5 minutes: that much is lost with the power */
+#define BEATS_LEAST 26                                  /* bytes: a shorter frame is not worth the 11 that every one costs */
 
 struct ring ring;
 static void *event_queue, *io_queue, *app_task;
@@ -58,19 +59,27 @@ static void flash_clear(uint32_t at) { flash_erase_locked(FLASH_ERASE_SECTOR, TA
 static const tape_flash_t tape_flash = {flash_get, flash_put, flash_clear};
 
 static uint8_t dropped;                                 /* light windows since the last STATUS that were due and gave nothing */
+static uint8_t looks;                                   /* at the battery since the last STATUS */
 
 static void put_status(uint8_t why)
 {
     uint32_t kb = unsent() / 1024;
     tape_status_t s = {ring.state, why, ring.mv, ring.percent, ring.charger, (uint8_t)(kb > 255 ? 255 : kb), dropped};
     tape_append(&ring.tape, TAPE_STATUS, &s, sizeof s, uptime_at(now_ms()));
-    dropped = 0;
+    dropped = looks = 0;
 }
 
 static void put_event(uint8_t code, uint8_t value)
 {
     uint8_t e[2] = {code, value};
     tape_append(&ring.tape, TAPE_EVENT, e, sizeof e, uptime_at(now_ms()));
+}
+
+/* n bytes of payload fit in what is left of the tape's page and `more` would not: written now they fill it, later it stays empty. */
+static bool fills_page(uint32_t n, uint32_t more)
+{
+    uint32_t left = TAPE_PAGE - ring.tape.pos % TAPE_PAGE;
+    return n + 5 <= left && n + 5 + more > left;
 }
 
 /* ---- the light window, which motion looks at too */
@@ -137,7 +146,7 @@ static void run_flush(void)
 /* An epoch is complete; it ends at t. */
 static void epoch(uint32_t t)
 {
-    static const uint8_t in_a_minute[4] = {6, 2, 1, 1};
+    static const uint8_t in_a_frame[4] = {6, 2, 5, 1};  /* a minute's; of whole minutes five, as a still run */
     uint32_t end = uptime_at(t);
     tape_motion_t e;
     bool still = motion_take(&mo.m, &e);
@@ -157,7 +166,7 @@ static void epoch(uint32_t t)
         run_flush();
         mo.frame[mo.count++] = e;
         mo.frame_end = end;
-        if (mo.count >= in_a_minute[e.len & 3]) { frame_flush(); }
+        if (mo.count >= in_a_frame[e.len & 3] || fills_page(mo.count * sizeof *mo.frame, sizeof *mo.frame)) { frame_flush(); }
     }
     motion_length(&mo.m, epoch_length());
 }
@@ -181,6 +190,7 @@ static void accel_failed(void)
     if (++mo.errors < 3) { return; }
     ring.accel_ok = false;
     mo.mode = ACCEL_OFF;
+    frame_flush();                                      /* what comes after the gap is another frame: epochs in one are consecutive */
 }
 
 static void rest_look(uint32_t t)                       /* while the chip watches, every 25 s */
@@ -427,6 +437,7 @@ static void on_green(const uint16_t *green, uint32_t frames, uint32_t t)
         win.any |= b.kind == TAPE_BEAT_OK;
         if (ring.economy && ring.state != WORKOUT) { continue; }
         if (!beats_frame_add(&li.frame, &b, li.on_with)) { beats_flush(); beats_frame_add(&li.frame, &b, li.on_with); }
+        if (li.frame.n >= BEATS_LEAST && fills_page(li.frame.n, 3)) { beats_flush(); }
     }
     if (li.samples > 1250)                              /* 50 s without a hole: how long a sample is on our clock */
     {
@@ -657,7 +668,7 @@ static void state_run(uint32_t t)
     if (passed(t, st.status_due) && (!li.lit || passed(t, st.status_due + MINUTE)))
     {
         battery_read();
-        put_status(WHY_TIMER);
+        if (++looks >= 3) { put_status(WHY_TIMER); }    /* the battery is looked at every 10 minutes, written every 30 */
         st.status_due = t + 10 * MINUTE;
         if (ring.mv && ring.mv < LOW_MV && ring.state != CHARGER && ring.state != LOW)
         {

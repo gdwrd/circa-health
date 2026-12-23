@@ -3,7 +3,7 @@
 **Modelled, not measured.** The emulator counts what the firmware does; the currents are datasheet figures and assumptions (`emu/README.md`, "The power
 meter"). Order and ratios are safer than the days. The goal: 7 days on 12.6 of the cell's 14 mAh = at most **75 µA** on average.
 
-Firmware measured: `fw/` at `2b9579c`, built with GCC 12.3.1 (not the pinned 14.2.1); stock `RT09_3.10.22_260420` with the app's settings.
+Firmware measured: `fw/` as it is after the two changes below (340 minutes of light, fuller tape pages, advertising every 5 s; where a table says so, at `2b9579c`), built with GCC 12.3.1 (not the pinned 14.2.1); stock `RT09_3.10.22_260420` with the app's settings.
 Again: `python emu/day.py --image stock`, `python emu/day.py --image fw/build/first.bin` (23 to 36 minutes each).
 
 ## The reference day
@@ -13,44 +13,46 @@ the 1.25 h left is spent sitting still in the evening.
 
 | | Stock | Our main |
 |---|---|---|
-| **Average** | **57 µA** | **62 µA** |
-| **Days** | **9.2** | **8.5** |
-| Coefficients off independently | 48 to 76 µA, 6.9 to 10.8 days | 50 to 86 µA, 6.1 to 10.4 days |
-| All coefficients at one end | 33 to 113 µA | 33 to 123 µA |
-| Light on, of 24 h | 1.8 h | 7.6 h |
+| **Average** | **57 µA** | **51 µA** (62 at `2b9579c`) |
+| **Days** | **9.2** | **10.3** (8.5) |
+| Coefficients off independently | 48 to 76 µA, 6.9 to 10.8 days | 41 to 70 µA, 7.5 to 12.7 days |
+| All coefficients at one end | 33 to 113 µA | 28 to 101 µA |
+| Light on, of 24 h | 1.8 h | 5.6 h |
 
-Our main makes 7 days with the coefficients as they are, with 13 µA to spare. Within the likely range it can also miss them.
+Our main makes 7 days with the coefficients as they are, with 24 µA to spare, and over the likely range too; only with every coefficient at its bad end it does not.
 
 | µA while | Stock | Our main |
 |---|---|---|
-| Desk | 64 | 46 to 47 |
-| Walk | 77 to 83 | 44 |
-| Off the finger | 32 | 24 |
-| Sitting still, evening | 49 | 96 |
-| Sleep | 47 | 91 |
+| Desk | 64 | 42 |
+| Walk | 77 to 83 | 40 |
+| Off the finger | 32 | 20 |
+| Sitting still, evening | 49 | 73 |
+| Sleep | 47 | 68 |
 
 Consumers, µA on average over the day:
 
 | | Stock | Our main |
 |---|---|---|
-| Green light | 3.9 | **17.6** |
-| CPU running | **13.8** | 11.9 |
+| Green light | 3.9 | **13.6** |
+| CPU running | **13.8** | 10.5 |
 | Charger chip | 6.5 | 6.5 |
-| Optical chip without its LEDs | 1.5 | 5.0 |
-| Advertising, radio only | **9.8** | 4.7 |
+| Optical chip without its LEDs | 1.5 | 3.9 |
+| Advertising, radio only | **9.8** | 1.9 |
 | Chip asleep | 3.9 | 3.9 |
 | Regulator | 3.0 | 3.0 |
-| Proximity light | 0.7 | 2.8 |
-| I2C pull-ups | 1.9 | 2.0 |
-| CPU waiting, wake-ups | 3.3 | 2.2 |
+| Proximity light | 0.7 | 2.1 |
+| I2C pull-ups | 1.9 | 1.9 |
+| CPU waiting, wake-ups | 3.3 | 1.6 |
 | Accelerometer | 5.1 | 1.2 |
 | Red and infrared light | 3.1 | 0 (our main does not use it) |
-| Self-discharge, flash, link | about 0.7 | 1.2 |
+| Self-discharge, flash, link | about 0.7 | 1.0 |
 
-Our main spends on light what it saves everywhere else. Its light follows key 1 (450 minutes a day): the day gave 455, so whatever the
+Our main spends on light what it saves everywhere else. Its light follows key 1 (340 minutes a day): the day gave 348, so whatever the
 evening does not use, the night does.
 
 ## Other days
+
+Our main at `2b9579c`, with 62 µA for the reference day; not run again.
 
 | | Stock | Our main |
 |---|---|---|
@@ -70,19 +72,29 @@ evening does not use, the night does.
 **The LED fault, repaired in `2b9579c`.** At `b379f82` the ring turned its LED up while it was off the finger (code `40` to `7F`) and left it there. The
 same day cost **76.7 µA, 6.8 days**: over the goal. The repair is worth 14.7 µA. `emu/test_power.py` would fail on the old firmware.
 
-**Three cheapest savings (not built):**
+**Built since:**
+
+| | Reference day |
+|---|---|
+| before | 62.0 µA, 8.5 days |
+| the tape made to fit a day; of it 340 minutes of light instead of 450 do nearly all | 54.9 µA, 9.6 days |
+| advertising every 5 s between syncs | 50.9 µA, 10.3 days. The price, a phone that takes longer to find the ring: `MAIN.md` section 4 |
+
+**Cheap savings, not built:**
 
 | | Saves | How it was sized |
 |---|---|---|
-| 1. Let the CPU sleep (`wfi`) during I2C transfers instead of polling | **about 7 µA** | 207 of the 285 µAh of running CPU are spent waiting for the bus, 8.6 µA; waiting costs a sixth. The interrupts take a little of it back. Depends on the assumed 3 mA and 0.5 mA |
-| 2. Advertise every 5 s between syncs, not only 2 h after the last | **about 4 µA** | the day without a phone does that: 62.0 against 58.1 µA. The price: a phone takes longer to find the ring |
-| 3. Proximity light once a second instead of 5 times | **about 2 µA** | four fifths of 2.8 µA. Whether the chip can do it beside the green light is not known |
+| 1. Let the CPU sleep (`wfi`) during I2C transfers instead of polling | **about 6.5 µA** | 190 of the 251 µAh of running CPU are spent waiting for the bus, 7.9 µA; waiting costs a sixth. The interrupts take a little of it back. Depends on the assumed 3 mA and 0.5 mA |
+| 2. Proximity light once a second instead of 5 times | **about 1.7 µA** | four fifths of 2.1 µA. Whether the chip can do it beside the green light is not known |
+
+**Why 1 is not built:** the transfers take 0.1 to 4 ms and the tick is 10 ms, so only an interrupt can end the wait, and `ringemu.py` does not let one through: it stops at any I2C interrupt mask other than 0,
+and takes a `wfi` in a task for running CPU. A missed interrupt, the danger of this change, would not show, nor would the saving. First the emulator has to model both.
 
 Not cheap, but the strongest lever: **key 1**. A minute of light costs about 1.4 µAh, so 100 minutes less a day saves 6 µA and loses that much of the night's beats.
 
 ## Against NF3
 
-NF3 said 62 µA for "rich, gated" and 102 for stock.
+NF3 said 62 µA for "rich, gated" and 102 for stock. Compared with our main at `2b9579c`.
 
 - **Ours, 62: the same number, by chance.** NF3's figure has a workout hour (7.3) and blood oxygen (1.8), which the reference day has not; like for like NF3 says 53, and we are
   9 above it. More light at night (315 minutes, not 240) and the I2C waiting go up, the accelerometer takes 4 less.
@@ -95,7 +107,7 @@ NF3 said 62 µA for "rich, gated" and 102 for stock.
 
 ## What a ring has to measure first
 
-By how far the answer for our main moves, µA, when one coefficient goes to the ends of its band:
+By how far the answer for our main (at `2b9579c`) moves, µA, when one coefficient goes to the ends of its band:
 
 | | Down / up | How |
 |---|---|---|

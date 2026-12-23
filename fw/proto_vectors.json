@@ -7,7 +7,7 @@
 {"name": "status", "command": "STATUS", "tag": 3, "request": {}, "request_hex": "0303", "status": "OK", "reply": {"state": 2, "worn": 1, "mv": 3801, "percent": 64, "charger": 0, "uptime": 101, "heap": 19000, "buffers": 5200}, "reply_hex": "8303000201d90e400065000000384a5014"},
 {"name": "counters 0 to 3", "command": "COUNTERS", "tag": 4, "request": {"first": 0}, "request_hex": "040400", "status": "OK", "reply": {"c0": 86400, "c1": 1234567, "c2": 17280, "c3": 915840}, "reply_hex": "8404008051010087d612008043000080f90d00"},
 {"name": "counters 8 to 11: the last two do not exist and read 0", "command": "COUNTERS", "tag": 5, "request": {"first": 8}, "request_hex": "040508", "status": "OK", "reply": {"c0": 300, "c1": 24, "c2": 0, "c3": 0}, "reply_hex": "8405002c010000180000000000000000000000"},
-{"name": "config get", "command": "CONFIG_GET", "tag": 6, "request": {"key": 1}, "request_hex": "050601", "status": "OK", "reply": {"value": 450}, "reply_hex": "850600c2010000"},
+{"name": "config get", "command": "CONFIG_GET", "tag": 6, "request": {"key": 1}, "request_hex": "050601", "status": "OK", "reply": {"value": 340}, "reply_hex": "85060054010000"},
 {"name": "config set", "command": "CONFIG_SET", "tag": 7, "request": {"key": 2, "value": 5}, "request_hex": "06070205000000", "status": "OK", "reply": {"value": 5}, "reply_hex": "86070005000000"},
 {"name": "config set, out of range", "command": "CONFIG_SET", "tag": 8, "request": {"key": 2, "value": 61}, "request_hex": "0608023d000000", "status": "BAD_ARGUMENT", "reply": {}, "reply_hex": "860803"},
 {"name": "config get, unknown key", "command": "CONFIG_GET", "tag": 9, "request": {"key": 9}, "request_hex": "050909", "status": "BAD_ARGUMENT", "reply": {}, "reply_hex": "850903"},
