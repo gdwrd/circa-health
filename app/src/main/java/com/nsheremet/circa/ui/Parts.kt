@@ -131,8 +131,10 @@ internal fun Group(modifier: Modifier = Modifier, content: @Composable () -> Uni
             val shown = measurables.map { it.measure(constraints.copy(minHeight = 0)) }.filter { it.height > 0 }
             val gap = 2.dp.roundToPx()
             var y = 0
-            rows = shown.map { p -> (y to p.height).also { y += p.height + gap } }
-            layout(constraints.maxWidth, (y - gap).coerceAtLeast(0)) { shown.forEachIndexed { i, p -> p.placeRelative(0, rows[i].first) } }
+            val places = shown.map { p -> (y to p.height).also { y += p.height + gap } }
+            // The tabs are laid out ahead too, where a part that opens is a row already: that pass places by its own list and leaves what is drawn alone.
+            if (!isLookingAhead) rows = places
+            layout(constraints.maxWidth, (y - gap).coerceAtLeast(0)) { shown.forEachIndexed { i, p -> p.placeRelative(0, places[i].first) } }
         }
     }
 }

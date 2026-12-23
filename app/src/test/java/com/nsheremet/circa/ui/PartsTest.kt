@@ -1,5 +1,7 @@
 package com.nsheremet.circa.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -83,5 +85,33 @@ class PartsTest {
         middle = false
         rule.onNodeWithTag("last").assertTopPositionInRootIsEqualTo(42.dp)
         rule.onNodeWithTag("group").assertHeightIsEqualTo(92.dp)
+    }
+
+    @Test fun aPartOpensInAGroupOfATab() {
+        var open by mutableStateOf(false)
+        rule.setContent {
+            AppTheme(dark = false) {
+                // As App and the Sleep page nest them: the shared transition lays the tabs out ahead, where an opening part has its height
+                // at once, while the pass that is shown still gives it none.
+                SharedTransitionLayout {
+                    TabHost(TabItem.Sleep, 0, {}) {
+                        LargeTitleScaffold("Sleep") {
+                            item {
+                                Group {
+                                    GroupRow("Skin temperature")
+                                    AnimatedVisibility(open) { Box(Modifier.testTag("part").fillMaxWidth().height(100.dp)) }
+                                    GroupRow("Blood oxygen")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.runOnIdle { open = true }
+        rule.onNodeWithTag("part").assertHeightIsEqualTo(100.dp)
+        rule.runOnIdle { open = false }
+        rule.onNodeWithTag("part").assertDoesNotExist()
+        rule.onNodeWithText("Blood oxygen").assertExists()
     }
 }
