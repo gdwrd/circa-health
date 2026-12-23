@@ -34,6 +34,7 @@ object Prefs {
     private const val KEY_THEME_MODE      = "theme_mode"
     private const val KEY_OWN_COLORS      = "own_colors"
     private const val KEY_PURE_BLACK      = "pure_black"
+    private const val KEY_BACKDROP        = "backdrop"
     private const val KEY_HOLD_PLACE      = "hold_place"
     private const val KEY_HOLD_DISMISSED  = "hold_dismissed"
     private const val KEY_CAR_ADDRESS     = "car_address"
@@ -312,7 +313,7 @@ object Prefs {
         get() = prefs(this).getString(KEY_SUGGEST_DISMISSED, "") ?: ""
         set(v) = prefs(this).edit().putString(KEY_SUGGEST_DISMISSED, v).apply()
 
-    /** Bumped by the three setters below and read by their getters, so the theme recomposes at once. */
+    /** Bumped by the four setters below and read by their getters, so the theme recomposes at once. */
     private val themeChanges = mutableIntStateOf(0)
 
     /** Theme: "system" (default), "light" or "dark". */
@@ -329,4 +330,9 @@ object Prefs {
     var Context.pureBlack: Boolean
         get() = themeChanges.intValue.let { prefs(this).getBoolean(KEY_PURE_BLACK, false) }
         set(v) { prefs(this).edit().putBoolean(KEY_PURE_BLACK, v).apply(); themeChanges.intValue++ }
+
+    /** The background behind the pages: the key of a `BackdropKind`. */
+    var Context.backdrop: String
+        get() = themeChanges.intValue.let { prefs(this).getString(KEY_BACKDROP, "drift") ?: "drift" }
+        set(v) { prefs(this).edit().putString(KEY_BACKDROP, v).apply(); themeChanges.intValue++ }
 }

@@ -152,8 +152,8 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
 
         var trend by remember { mutableStateOf<String?>(null) } // the metric Trends opens on; Trends clears it
 
-        Scaffold(
-            containerColor = AppTheme.colors.background,
+        Backdrop { Scaffold(
+            containerColor = Color.Transparent, // the backdrop is the page
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
                 // Only the five tabs draw the bar; Reports, Breathe and Settings keep just the system bar's inset.
@@ -195,7 +195,7 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
                 }
             } }
             }
-        }
+        } }
     }
 }
 

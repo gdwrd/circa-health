@@ -26,7 +26,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.nsheremet.circa.Prefs.phoneMoves
 import com.nsheremet.circa.registerMoves
 import com.nsheremet.circa.unregisterMoves
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +69,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
+import com.nsheremet.circa.Prefs.backdrop
 import com.nsheremet.circa.Prefs.ownColors
 import com.nsheremet.circa.Prefs.pureBlack
 import com.nsheremet.circa.Prefs.themeMode
@@ -393,13 +398,13 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     AnimatedContent(
         page, label = "page",
         transitionSpec = {
-            // iOS push: the page comes in from the right over the root, which drifts a third to the left; Back reverses it.
+            // The page comes in from the right and pushes the root out to the left; Back reverses it. They never overlap: neither has a ground of its own.
             val push = targetState != null
             val move = spring<IntOffset>(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
             when {
                 reduce -> EnterTransition.None togetherWith ExitTransition.None
-                push -> slideInHorizontally(move) { it } togetherWith slideOutHorizontally(move) { -it / 3 }
-                else -> (slideInHorizontally(move) { -it / 3 } togetherWith slideOutHorizontally(move) { it }).apply { targetContentZIndex = -1f }
+                push -> slideInHorizontally(move) { it } togetherWith slideOutHorizontally(move) { -it }
+                else -> slideInHorizontally(move) { -it } togetherWith slideOutHorizontally(move) { it }
             }
         },
     ) { p ->
@@ -808,6 +813,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 SwitchRow("Pure black", ctx.pureBlack, supporting = "A black page in the dark theme", icon = Icons.Rounded.DarkMode) { haptic.tick(); ctx.pureBlack = it }
             }
         }
+        item { SettingsGroup("Background") { BackdropRow() } }
         item {
             SettingsGroup("Numbers") {
                 key(patchFailed) {
@@ -1497,6 +1503,29 @@ private fun ChoiceRow(title: String, supporting: String, icon: ImageVector, opti
     Column {
         GroupRow(title, supporting, icon)
         Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { Segmented(options, selected) { haptic.tick(); onSelect(it) } }
+    }
+}
+
+/** The backgrounds as small still pictures; the chosen one wears a ring. */
+@Composable
+private fun BackdropRow() {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val s = MaterialTheme.colorScheme
+    val chosen = BackdropKind.of(ctx.backdrop)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(AppSpace.m), Arrangement.spacedBy(AppSpace.xs)) {
+        BackdropKind.entries.forEach { k ->
+            Column(
+                Modifier.clip(RoundedCornerShape(20.dp)).selectable(k == chosen, role = Role.RadioButton) { haptic.tick(); ctx.backdrop = k.key }.padding(AppSpace.xs),
+                Arrangement.spacedBy(AppSpace.xs), Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.border(2.dp, if (k == chosen) s.primary else Color.Transparent, AppShape.card).padding(AppSpace.xs)) {
+                    // 9.5: a morning for Horizon, and any moment for the others.
+                    BackdropLayers(k, Modifier.size(72.dp, 128.dp).clip(RoundedCornerShape(24.dp))) { 9.5f }
+                }
+                Text(k.name, style = AppType.footnote, color = if (k == chosen) s.primary else s.onSurfaceVariant)
+            }
+        }
     }
 }
 

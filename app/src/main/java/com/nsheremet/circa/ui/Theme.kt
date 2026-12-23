@@ -1,5 +1,6 @@
 package com.nsheremet.circa.ui
 
+import android.content.Context
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.DateUtils
@@ -293,6 +294,9 @@ private val LocalColors = staticCompositionLocalOf<AppColors> { error("AppColors
 /** True when the system animator scale is 0 (Settings > Accessibility > Remove animations). */
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
+/** The setting behind [LocalReduceMotion] as it is now. */
+internal fun animationsOff(ctx: Context) = Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
 /** Light selection tick for selection changes and measurement lock. */
 fun HapticFeedback.tick() = performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
@@ -322,8 +326,7 @@ fun AppTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> U
     val ctx = LocalContext.current
     val scheme = chooseScheme(dark, ctx.themeMode, ctx.ownColors, ctx.pureBlack) { if (it) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx) }
     is24h = DateFormat.is24HourFormat(ctx)
-    val resolver = ctx.contentResolver
-    val reduceMotion = remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val reduceMotion = remember { animationsOff(ctx) }
     MaterialExpressiveTheme(colorScheme = scheme, typography = AppTypography) {
         CompositionLocalProvider(
             LocalColors provides AppColors(scheme),
@@ -383,7 +386,7 @@ fun LargeTitleScaffold(
             content()
         }
     }
-    Column(Modifier.fillMaxSize().background(c.background)) {
+    Column(Modifier.fillMaxSize()) {
         LargeFlexibleTopAppBar(
             title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             subtitle = subtitle?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
@@ -394,8 +397,8 @@ fun LargeTitleScaffold(
                     FilledTonalIconButton({ haptic.tick(); o() }, IconButtonDefaults.shapes(), Modifier.padding(end = AppSpace.s)) { Icon(Icons.Rounded.SettingsIcon, "Settings") }
                 }
             },
-            // The scrolled default is the cards' tone, so a card would run into the bar.
-            colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = c.background),
+            // The page is the backdrop; the list ends under the bar, so nothing scrolls behind the title.
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
             scrollBehavior = scroll,
         )
         if (onRefresh == null) list() else {
