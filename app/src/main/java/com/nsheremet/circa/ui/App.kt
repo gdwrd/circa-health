@@ -21,6 +21,9 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -158,7 +161,8 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
                 LocalOpenBreathe provides (if (backend == true) ({ nav.navigate("breathe") { launchSingleTop = true } }) else null),
             ) {
             SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) {
-            NavHost(nav, startDestination = TabItem.Today.route) {
+            // One screen after the other: the default draws both for 700 ms.
+            NavHost(nav, startDestination = TabItem.Today.route, enterTransition = { fadeIn(tween(120, delayMillis = 60)) }, exitTransition = { fadeOut(tween(60)) }) {
                 composable(TabItem.Today.route) {
                     CompositionLocalProvider(LocalNavScope provides this) {
                         TodayScreen(backend, { nav.navigate("breathe") }, journalDate, onLinkHandled, { settings(it) }) {
