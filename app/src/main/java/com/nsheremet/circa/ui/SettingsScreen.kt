@@ -441,7 +441,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                             else -> "Synced " + SimpleDateFormat("d MMM, ", Locale.getDefault()).format(Date(lastSync)) + clock(lastSync / 1000.0)
                         }
                         Text(synced + if (interval <= 0) " · sync off" else " · every ${intervalLabel(interval)}", style = AppType.subhead, color = c.secondaryLabel)
-                        when { battery < 0 -> "Battery not read yet"; ctx.lastCharging -> "Charging"; battery <= 20 -> "Battery low"; else -> null }
+                        when { battery < 0 -> null; ctx.lastCharging -> "Charging"; battery <= 20 -> "Battery low"; else -> null }
                             ?.let { Text(it, style = AppType.subhead, color = c.secondaryLabel) }
                         FilledTonalButton({
                             SyncWorker.runNow(ctx)
@@ -458,7 +458,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             SettingsGroup("Ring and phone") {
                 val battery = ctx.lastBatteryPct
                 GroupRow(
-                    "Ring", (if (interval <= 0) "Sync off" else "Every ${intervalLabel(interval)}") + " · stress readings " + if (ctx.autoReadings) "on" else "off",
+                    "Ring", "Stress readings " + if (ctx.autoReadings) "on" else "off",
                     lead = { ScoreRing(battery / 100f, Modifier.size(40.dp), if (battery < 0) RingState.EMPTY else RingState.SOLID, animate = false) },
                 ) { open("Ring") }
                 val phone = listOf(phoneOn, holdOn, movesOn).count { it }
@@ -496,7 +496,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         item {
             SettingsGroup("The app") {
                 GroupRow(
-                    "Appearance", (if (ctx.ownColors) "Circa's own colours" else "Colour from your wallpaper") + " · ${ctx.themeMode} theme", Icons.Rounded.Palette,
+                    "Appearance", (if (ctx.ownColors) "Circa colours" else "Wallpaper colours") + " · ${ctx.themeMode} theme", Icons.Rounded.Palette,
                 ) { open("Appearance") }
                 GroupRow("Server and data", serverState(url, med != null, asked), Icons.Rounded.Cloud) { open("Server and data") }
                 GroupRow("About", "Circa $version", Icons.Rounded.Info) { open("About") }
@@ -509,14 +509,13 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(c.brandTile), contentAlignment = Alignment.Center) {
                     Image(painterResource(R.drawable.ic_launcher_fg), contentDescription = null, modifier = Modifier.requiredSize(66.dp))
                 }
-                Text("Circa $version", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs))
             }
         }
         }
         "Ring" -> {
         if (url.isEmpty()) item { Group { ChevronRow("Connect the server", "Set its URL and token") { open("Server and data") } } }
         item {
-            SettingsGroup(null, "Each sync reads new data from the ring and pushes it to the server. Android delays background sync while battery optimisation is on.") {
+            SettingsGroup(null, "What a sync does and sends", "Each sync reads new data from the ring and pushes it to the server. Android delays background sync while battery optimisation is on.") {
                 val battery = ctx.lastBatteryPct
                 val stretch = when {
                     interval <= 0 -> ""
@@ -525,7 +524,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                     else -> ""
                 }
                 ChevronRow("Sync every", intervalLabel(interval) + stretch) { pickInterval = true }
-                ChevronRow("Android battery", if (batteryOk) "Unrestricted" else "Optimised") {
+                ChevronRow("Android battery", if (batteryOk) "Unrestricted" else "Optimised · delays sync") {
                     if (!batteryOk) MainActivity.requestBatteryExemption(ctx)
                     else Toast.makeText(ctx, "Already unrestricted", Toast.LENGTH_SHORT).show()
                 }
@@ -533,7 +532,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         val known = ctx.rings
         if (known.isNotEmpty()) item {
-            SettingsGroup("Rings", "Rings that have synced. The app follows the ring you are wearing; a ring you tap stays active until a sync sees it worn.") {
+            SettingsGroup("Rings", "The app follows the ring you wear", "Rings that have synced. A ring you tap stays active until a sync sees it worn.") {
                 known.forEachIndexed { i, r ->
                     ChevronRow(r.name ?: r.address, if (r.address == ring) "Active" else "", ringCaption(r.firmware)) {
                         if (r.address != ring) { ring = r.address; ctx.ringAddress = ring; ctx.ringPicked = true }
@@ -548,14 +547,14 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
         }
         item {
-            SettingsGroup(null, "A sync takes a stress reading about every 30 minutes, day and night, while the ring is worn: about a minute of ring light each time. Uses ring battery.") {
+            SettingsGroup(null, "About every 30 min, uses ring battery", "Each reading is taken by a sync, day and night, while the ring is worn: about a minute of ring light each time.") {
                 SwitchRow("Automatic stress readings", ctx.autoReadings) { ctx.autoReadings = it }
             }
         }
         }
         "You" -> {
         item {
-            SettingsGroup(null, "Your birth year sets your maximum heart rate for cardio zones. Goals shape the Activity and Sleep scores.") {
+            SettingsGroup(null, "Birth year sets your cardio zones", "The zones follow from your maximum heart rate. Goals shape the Activity and Sleep scores.") {
                 // Birth year is stored by the backend; without one there are no cardio zones.
                 if (med != null) {
                     FieldRow("Birth year", birth, "Not set", KeyboardType.Number) {
@@ -580,14 +579,14 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         med?.let { s ->
             item {
-                SettingsGroup(null, "Wake times set tonight's bedtime plan; weekends mean the nights before Saturday and Sunday.") {
+                SettingsGroup(null, "For tonight's bedtime plan", "Weekends mean the nights before Saturday and Sunday.") {
                     listOf("wake_weekday" to "Wake up · weekdays", "wake_weekend" to "Wake up · weekends").forEachIndexed { i, (k, title) ->
                         ChevronRow(title, (s[k] as? JsonPrimitive)?.contentOrNull.orEmpty().ifEmpty { null }?.let(::clock) ?: "Off") { pickWake = k }
                     }
                 }
             }
             item {
-                SettingsGroup("Workouts", "The ring can't tell cycling from a gym session — both show few steps. Pick what you do most; you can change any session on the Activity screen.") {
+                SettingsGroup("Workouts", "Cycling and gym look alike to the ring", "Both show few steps. Pick what you do most; you can change any session on the Activity screen.") {
                     ChevronRow("Low-step sessions are", lowStepLabel((s["low_step_kind"] as? JsonPrimitive)?.contentOrNull)) { pickLowStep = true }
                 }
             }
@@ -595,7 +594,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         "Today and logging" -> {
         item {
-            SettingsGroup("My day tiles", "The \"I had\" tiles in Fill in. A hidden tile keeps what it already logged.") {
+            SettingsGroup("My day tiles", "The \"I had\" tiles in Fill in", "A hidden tile keeps what it already logged.") {
                 INTAKES.forEach { (kind, label, icon) ->
                     SwitchRow(label, kind !in hiddenTiles, lead = {
                         Notch()
@@ -610,7 +609,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         med?.let { s ->
             item {
-                SettingsGroup("Things to mark", "Name something that comes and goes: a migraine, an afternoon crash, heartburn. Tap it when it happens and " +
+                SettingsGroup("Things to mark", "What comes and goes, like a migraine", "Name an afternoon crash, heartburn or anything else. Tap it when it happens and " +
                     "Circa shows what your body did the day before. Clear the name to stop; old marks are kept.") {
                     things.forEachIndexed { i, name ->
                         FieldRow("Thing ${i + 1}", name, "Not set", onLeave = { if (typing.remove("mark_${i + 1}")) patchMed("mark_${i + 1}", JsonPrimitive("")) }) {
@@ -623,7 +622,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             item {
                 SettingsGroup("Morning") {
                     key(patchFailed) {
-                        SwitchRow("Guess first", (s["guess"] as? JsonPrimitive)?.contentOrNull == "1", supporting = "Say how recovered you feel before the scores show") { on ->
+                        SwitchRow("Guess first", (s["guess"] as? JsonPrimitive)?.contentOrNull == "1", supporting = "Your recovery, before the scores") { on ->
                             haptic.tick()
                             patchMed("guess", JsonPrimitive(if (on) "1" else ""))
                         }
@@ -635,7 +634,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         "Medication and mind" -> med?.let { s ->
             val started = (s["medication_started"] as? JsonPrimitive)?.contentOrNull.orEmpty()
             item {
-                SettingsGroup(null, "Used to mark doses on the Heart screen and to compare your heart rate with the days before you started.") {
+                SettingsGroup(null, "Marks doses on the Heart screen", "Also used to compare your heart rate with the days before you started.") {
                     key(patchFailed) {
                         SwitchRow("I take medication", started.isNotEmpty()) { on ->
                             patchMed("medication_started", JsonPrimitive(if (on) LocalDate.now().toString() else ""))
@@ -655,7 +654,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
             if (started.isNotEmpty()) item {
                 val steps = Api.doseSteps(s)
-                SettingsGroup("Dose steps", "A day counts under the latest step on or before it. Mind, on the Body tab, shows each step side by side.") {
+                SettingsGroup("Dose steps", "A day counts under its latest step", "That is the latest step on or before the day. Mind, on the Body tab, shows each step side by side.") {
                     val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
                     steps.forEach { st ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
@@ -676,7 +675,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 }
             }
             item {
-                SettingsGroup("Questionnaire", "The PHQ-9: nine questions about the last two weeks. Stored only when all nine are answered.") {
+                SettingsGroup("Questionnaire", "Stored only when all nine are answered", "The PHQ-9: nine questions about the last two weeks.") {
                     key(patchFailed) {
                         SwitchRow("Depression questionnaire every two weeks", (med?.get("phq") as? JsonPrimitive)?.contentOrNull == "1") { on ->
                             haptic.tick()
@@ -689,10 +688,10 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         "Reports" -> {
         item {
             val writer = PROVIDERS.first { it.first == provider }.second
-            SettingsGroup(null, if (provider == "phone") "Circa can write each report card as a short note, on this phone, with an open model (Gemma 4). " +
-                "Nothing you write or measure leaves the phone for it. Without the model the cards show their plain text."
+            SettingsGroup(null, if (provider == "phone") "On this phone, nothing is sent for it" else "Sends health figures and name to $writer", if (provider == "phone") "Circa can write each report card as a short note with an open model (Gemma 4). " +
+                "Without the model the cards show their plain text."
                 else "Circa can write each report card as a short note with a model from $writer, using your own key. " +
-                    "The facts in the note's prompt, your health figures and your name, are sent to $writer for it.") {
+                    "They are sent as the facts in the note's prompt.") {
                 SwitchRow("Write reports", writerOn) { on ->
                     haptic.tick()
                     ctx.reportWriter = on; writerOn = on
@@ -723,7 +722,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 item {
                     SettingsGroup(
                         header,
-                        if (gi < groups.lastIndex) null else "Notifications arrive with a sync, so they can run a few minutes late.",
+                        if (gi < groups.lastIndex) null else "May run minutes late, as they need a sync",
                     ) {
                         if (med != null) kinds.forEachIndexed { i, (kind, title) ->
                             key(patchFailed) {
@@ -741,36 +740,36 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         "Phone sensors" -> {
         item {
-            SettingsGroup(null, "Screen on/off times fix nights where you scrolled in bed. Only the times are sent." +
-                (if (phoneOn && !usageOk) " Allow Usage access for Circa to start. Greyed out? In App info, tap ⋮, then Allow restricted settings." else "")) {
+            SettingsGroup(null, "Sends only screen on and off times", "The times fix nights where you scrolled in bed." +
+                (if (phoneOn && !usageOk) " Usage access greyed out? In App info, tap ⋮, then Allow restricted settings." else "")) {
                 SwitchRow("Phone as sleep sensor", phoneOn) { on ->
                     if (on && ctx.lastScreenMs != 0L) ctx.lastScreenMs = System.currentTimeMillis()  // never send the time it was off
                     ctx.phoneSensor = on; phoneOn = on
                     if (on && !ctx.usageAccess) ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                 }
                 if (phoneOn && !usageOk) {
-                    ChevronRow("Usage access", "Off") { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                    ChevronRow("Usage access", "Off · allow it to start") { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
                 }
             }
         }
         item {
-            SettingsGroup(null, "Hold my place shows where in a podcast or audiobook you fell asleep. Android calls the permission notification access; " +
-                "Circa only uses it to see what is playing and never reads your notifications." +
-                (if (holdOn && !listenOk) " Allow Notification access for Circa to start. Greyed out? In App info, tap ⋮, then Allow restricted settings." else "")) {
-                SwitchRow("Hold my place", holdOn) { on ->
+            SettingsGroup(null, "Never reads your notifications", "It works for audiobooks too. Android calls the permission notification access; " +
+                "Circa only uses it to see what is playing." +
+                (if (holdOn && !listenOk) " Notification access greyed out? In App info, tap ⋮, then Allow restricted settings." else "")) {
+                SwitchRow("Hold my place", holdOn, supporting = "Where you dozed off in a podcast") { on ->
                     haptic.tick()
                     ctx.holdPlace = on; holdOn = on
                     if (!on) File(ctx.filesDir, "playback.log").delete()
                     if (on && !ctx.notificationAccess) ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
                 if (holdOn && !listenOk) {
-                    ChevronRow("Notification access", "Off") { haptic.tick(); ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    ChevronRow("Notification access", "Off · allow it to start") { haptic.tick(); ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 }
             }
         }
         item {
-            SettingsGroup(null, "Notice rides and walks lets your phone tell Circa when you start and stop walking, running or cycling, and adds them to Activity. " +
-                "Android calls the permission physical activity; Circa never reads your location.") {
+            SettingsGroup(null, "Never reads your location", "Your phone tells Circa when you start and stop walking, running or cycling, and Circa adds them to Activity. " +
+                "Android calls the permission physical activity.") {
                 key(movesDenied) {
                     SwitchRow("Notice rides and walks", movesOn) { on ->
                         haptic.tick()
@@ -782,8 +781,8 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             }
         }
         item {
-            SettingsGroup("Driving", "When your phone connects to this Bluetooth device, Circa checks last night's sleep and how long you have been awake, " +
-                "and warns once if you are short. It never says you are fine to drive. It needs the ring on since you woke up.") {
+            SettingsGroup("Driving", "A warning only, never a clearance to drive", "When your phone connects to this Bluetooth device, Circa checks last night's sleep and how long you have been awake, " +
+                "and warns once if you are short. It needs the ring on since you woke up.") {
                 ChevronRow("Car", car.ifEmpty { "None" }) {
                     haptic.tick()
                     if (!hasPermissions()) requestPermissions()
@@ -801,7 +800,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         "Appearance" -> {
         item {
             SettingsGroup("Colour") {
-                ChoiceRow("Colour source", "The wallpaper's colours or Circa's own indigo", Icons.Rounded.Palette, listOf("Wallpaper", "Circa"), if (ctx.ownColors) 1 else 0) {
+                ChoiceRow("Colour source", Icons.Rounded.Palette, listOf("Wallpaper", "Circa"), if (ctx.ownColors) 1 else 0) {
                     ctx.ownColors = it == 1
                     activity.lifecycleScope.launch { recolourWidgets(ctx) }
                 }
@@ -810,7 +809,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         item {
             SettingsGroup("Theme") {
                 val modes = listOf("system", "light", "dark")
-                ChoiceRow("Theme", "System follows the phone", Icons.Rounded.Contrast, listOf("System", "Light", "Dark"), modes.indexOf(ctx.themeMode)) {
+                ChoiceRow("Theme", Icons.Rounded.Contrast, listOf("System", "Light", "Dark"), modes.indexOf(ctx.themeMode)) {
                     ctx.themeMode = modes[it]
                     activity.lifecycleScope.launch { recolourWidgets(ctx) }
                 }
@@ -827,7 +826,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                 key(patchFailed) {
                     SwitchRow(
                         "Calm mode", (med?.get("calm") as? JsonPrimitive)?.contentOrNull == "1", enabled = med != null,
-                        supporting = if (med == null) "Needs the server" else "Words instead of numbers. Numbers stay one tap away.", icon = Icons.Rounded.TextFields,
+                        supporting = if (med == null) "Needs the server" else "Words · numbers one tap away", icon = Icons.Rounded.TextFields,
                     ) { on ->
                         haptic.tick()
                         patchMed("calm", JsonPrimitive(if (on) "1" else ""))
@@ -840,10 +839,9 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         item {
             SettingsGroup(
                 "Server",
-                "Point the server at the backend (:8429).\n\n" +
-                    if (stored.first == 0) "Stored on this phone: no samples yet"
-                    else "Stored on this phone: ${"%,d".format(stored.first)} samples since " +
-                        SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(stored.second)) + " · ${"%,d".format(stored.third)} waiting to send",
+                if (stored.first == 0) "No samples on this phone yet" else "${"%,d".format(stored.first)} samples on this phone · ${"%,d".format(stored.third)} to send",
+                "Point the server at the backend (:8429)." +
+                    if (stored.first == 0) "" else " The samples go back to ${SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(stored.second))}.",
             ) {
                 ValueRow("Status", serverState(url, med != null, asked))
                 FieldRow("URL", url, "http://host:8429", KeyboardType.Uri) { url = it.trim(); ctx.vmUrl = url; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
@@ -852,7 +850,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         }
         med?.let { s ->
         item {
-            SettingsGroup("Your data", "The last 90 days as a one-page PDF or a spreadsheet file. Estimates from a consumer ring, not medical measurements.") {
+            SettingsGroup("Your data", "The last 90 days · not medical measurements", "A one-page PDF or a spreadsheet file, with estimates from a consumer ring.") {
                 ButtonRow("Share report", enabled = !sharing) {
                     share("circa-report.pdf", "application/pdf") { Api.exportCsv(ctx)?.let { csv -> { f: File -> writeReport(ctx, csv, f) } } }
                 }
@@ -864,7 +862,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         // MH6: shown once there is a dose step.
         Api.doseSteps(s).firstOrNull()?.let { first ->
             item {
-                SettingsGroup(null, "Dose steps, averages by dose, blood pressure by step and the last 14 days of mood on one page, for your prescriber.") {
+                SettingsGroup(null, "One page for your prescriber", "Dose steps, averages by dose, blood pressure by step and the last 14 days of mood.") {
                     ButtonRow("Titration summary (PDF)", enabled = !sharing) {
                         share("circa-titration.pdf", "application/pdf") { loadTitration(ctx, s, first) }
                     }
@@ -896,7 +894,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         "About" -> {
         item { Group { ValueRow("Version", version) } }
         item {
-            SettingsGroup("Developer", "For troubleshooting.") {
+            SettingsGroup("Developer") {
                 ChevronRow("Sync log", "") { showLog = true }
                 ChevronRow("Ring lab", "") { showLab = true }
             }
@@ -1416,18 +1414,16 @@ private fun SyncLogScreen(onBack: () -> Unit) {
 
 // ── Grouped-list pieces ────────────────────────────────────────────────────
 
-/** A [Group] with an optional title above and an explanation under it. */
+/** A [Group] with an optional title above and one line under it, [footer]; with [more] that line opens what it does not say itself. */
 @Composable
-internal fun SettingsGroup(header: String?, footer: String? = null, rows: @Composable () -> Unit) {
+internal fun SettingsGroup(header: String?, footer: String? = null, more: String? = null, rows: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         // null: the page's large title already names it.
         if (header != null) SectionTitle(header)
         Group(content = rows)
         if (footer != null) {
-            Text(
-                footer, style = AppType.footnote, color = AppTheme.colors.secondaryLabel,
-                modifier = Modifier.padding(horizontal = AppSpace.l),
-            )
+            val line = @Composable { Text(footer, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l)) }
+            if (more == null) line() else Opening(line) { Note(more) }
         }
     }
 }
@@ -1506,10 +1502,10 @@ private fun SwitchRow(
 
 /** Row with its few choices as connected buttons under it. */
 @Composable
-private fun ChoiceRow(title: String, supporting: String, icon: ImageVector, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+private fun ChoiceRow(title: String, icon: ImageVector, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val haptic = LocalHapticFeedback.current
     Column {
-        GroupRow(title, supporting, icon)
+        GroupRow(title, icon = icon)
         Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { Segmented(options, selected) { haptic.tick(); onSelect(it) } }
     }
 }

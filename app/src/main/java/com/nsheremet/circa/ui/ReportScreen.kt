@@ -71,7 +71,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -491,13 +490,18 @@ private fun Modifier.bleed() = layout { child, limits ->
     layout(p.width - 2 * side, p.height) { p.place(-side, 0) }
 }
 
-/** What a chart shows and its [answer] in words; TalkBack hears the answer from the plot. */
+/** A chart under its title, which opens the [notes] on it; without any it is a title only. */
 @Composable
-private fun ChartHead(title: String, answer: String? = null) = Column(Modifier.padding(bottom = AppSpace.s)) {
-    Text(title, style = AppType.headline)
-    // No-break spaces keep "7 h 30 min" on one line.
-    if (!answer.isNullOrEmpty()) Text(answer.replace(Regex("(?<=\\d) (?=h |min)|(?<=\\d h) (?=\\d)"), "\u00A0"), style = AppType.subhead, color = AppTheme.colors.secondaryLabel, modifier = Modifier.clearAndSetSemantics {})
+private fun ChartPart(title: String, notes: List<String> = emptyList(), chart: @Composable () -> Unit) {
+    if (notes.isEmpty()) Column {
+        Text(title, Modifier.padding(bottom = AppSpace.s), style = AppType.headline)
+        chart()
+    } else Opening(title, Modifier.bleed(), face = { Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { chart() } }) { Notes(notes) }
 }
+
+/** No-break spaces keep "7 h 30 min" on one line. */
+@Composable
+private fun Notes(notes: List<String>) = notes.forEach { Note(it.replace(Regex("(?<=\\d) (?=h |min)|(?<=\\d h) (?=\\d)"), "\u00A0")) }
 
 /** Readiness of the last seven days as one figure on its usual band: from three days on, as in Trends. */
 @Composable
@@ -505,31 +509,28 @@ internal fun ReadinessWeek(past: Map<LocalDate, Double>, today: LocalDate) {
     val week = past.filterKeys { it > today.minusDays(7) }.values
     if (week.size < 3) return EmptyPlot("The average readiness of a week needs 3 days with a score.")
     val mean = week.average().roundToInt().toDouble()
-    BandRow("Readiness, last 7 days", mean, whole(mean), "", usualRange(past.values.toList()), Modifier.bleed(), estimate = true)
+    val usual = usualRange(past.values.toList())
+    Opening({ BandRow("7-day readiness", mean, whole(mean), "", usual, estimate = true, remark = Remark("", "average of ${count(week.size, "day")}")) }, Modifier.bleed()) {
+        Note(usualText(null, usual))
+        Note("Average of ${count(week.size, "day")}")
+    }
 }
 
 @Composable
 internal fun NightStages(segs: List<Seg>, start: Double, end: Double) {
     if (segs.isEmpty()) return EmptyPlot("No stages were measured for this night.")
-    Column {
-        ChartHead("Sleep stages", remember(segs) { nightSentence(segs, start, end) })
+    ChartPart("Sleep stages", listOf(remember(segs) { nightSentence(segs, start, end) }).filter { it.isNotEmpty() }) {
         Box(Modifier.bleed()) { Hypnogram(segs, start, end, emptyList(), null, lane = 19.dp) }
     }
 }
 
 @Composable
-internal fun YesterdayStress(day: StressDay) = Column {
-    ChartHead("Stress through the day")
-    StressLanes(day, 112.dp)
-}
+internal fun YesterdayStress(day: StressDay) = ChartPart("Stress through the day") { StressLanes(day, 112.dp) }
 
 @Composable
 internal fun YesterdaySteps(rows: List<Hour>) {
     if (rows.sumOf { it.steps } <= 0) return EmptyPlot(if (rows.any { it.worn }) "No steps on this day." else "The ring was off on this day.")
-    Column {
-        ChartHead("Steps by hour")
-        Box(Modifier.bleed()) { HourlySteps(rows, GRAPH) }
-    }
+    ChartPart("Steps by hour") { Box(Modifier.bleed()) { HourlySteps(rows, GRAPH) } }
 }
 
 /** The body signals of the 14 days to [today]: how far the night's readings were from the usual, 0 to 100; the server calls them raised from 25. */
@@ -565,9 +566,12 @@ internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<
         })
     }
     fun date(i: Int) = dayName(first.plusDays(i.toLong()))
-    Column {
-        if (past != null) BandRow(name, mean, whole(mean), unit, usual, Modifier.bleed(), remark = Remark("Average of ${count(known.size, "day")}"))
-        else ChartHead(name, "Average ${whole(mean)} $unit")
+    val days = "Average of ${count(known.size, "day")}"
+    val notes = listOfNotNull(
+        if (past != null) usualText(null, usual) else null, days, "No day $mark your usual".takeIf { usual != null && out.isEmpty() },
+        "Coloured dot: a day $mark your usual".takeIf { out.isNotEmpty() }, "Line: 7-day average".takeIf { average.any { it != null } },
+    )
+    val plot = @Composable {
         Plot(
             "$name, ${known.size} of ${values.size} days measured, average ${whole(mean)} $unit, " + when {
                 past == null -> "highest ${whole(known.max())}, lowest ${whole(known.min())}"
@@ -576,9 +580,6 @@ internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<
                 else -> "$mark your usual: " + out.joinToString { "${date(it)} ${whole(values[it]!!)}" }
             },
             panels, if (today == null) weekTicks(first) else dateTicks(first, values.size).dropLast(1) + Tick(slot(values.lastIndex, values.size), "today"),
-            rest = listOfNotNull(
-                "Line: 7-day average".takeIf { average.any { it != null } }, "● $mark your usual".takeIf { out.isNotEmpty() },
-            ).joinToString(". ").ifEmpty { if (usual != null) "No day $mark your usual" else "Tap or drag to read a day" },
             read = { x, _ ->
                 val i = (x * values.size).toInt().coerceAtMost(values.lastIndex)
                 val v = values[i]
@@ -586,26 +587,30 @@ internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<
             },
         )
     }
+    if (past == null) ChartPart("$name · ${whole(mean)} $unit", notes) { plot() }
+    else Opening(
+        { BandRow(name, mean, whole(mean), unit, usual, remark = Remark("", days.replaceFirstChar { it.lowercase() })) }, Modifier.bleed(),
+        face = { Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { plot() } },
+    ) { Notes(notes) }
 }
 
 private fun weekTicks(first: LocalDate) = List(7) { Tick(slot(it, 7), shortDay(first.plusDays(it.toLong()))) }
 
 private fun weekday(day: LocalDate) = day.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
 
-/** Seven columns Mon to Sun with their values, [best] in full colour; the [answer] over them. [said] is a day's value in full. */
+/** Seven columns Mon to Sun with their values, [best] in full colour. The [answer] is only said; [note] opens, for what the columns do not show. [said] is a day's value in full. */
 @Composable
 private fun WeekColumns(
-    title: String, answer: String, first: LocalDate, values: List<Double?>, best: Int?, rest: String, ref: YLabel? = null, word: (Double) -> String, said: (Int) -> String,
-) = Column {
+    title: String, answer: String, first: LocalDate, values: List<Double?>, best: Int?, ref: YLabel? = null, note: String? = null, word: (Double) -> String, said: (Int) -> String,
+) = ChartPart(title, listOfNotNull(note)) {
     val panels = remember(values, ref?.y) {
         listOf(Panel(GRAPH, Scale(0.0, maxOf(values.filterNotNull().max(), ref?.y ?: 0.0, 1.0), refs = listOfNotNull(ref), under = false)) {
             columns(values, best) { i -> word(values[i]!!) }
         })
     }
     fun day(i: Int) = dayName(first.plusDays(i.toLong()))
-    ChartHead(title, answer)
     Plot(
-        "$title. $answer " + values.indices.joinToString { "${day(it)} ${said(it)}" }, panels, weekTicks(first), rest = rest,
+        "$title. $answer " + values.indices.joinToString { "${day(it)} ${said(it)}" }, panels, weekTicks(first),
         read = { x, _ -> (x * 7).toInt().coerceAtMost(6).let { Reading(slot(it, 7), "${day(it)}, ${said(it)}") } },
     )
 }
@@ -622,7 +627,7 @@ internal fun WeekSleep(first: LocalDate, days: List<JsonObject>) {
         "Time asleep",
         if (need == null) "Longest on ${weekday(first.plusDays(longest.toLong()))}, ${duration(known.max().roundToInt())}."
         else "${known.count { it >= need }} of ${known.size} ${if (known.size == 1) "night" else "nights"} reached your need of ${duration(need.roundToInt())}.",
-        first, mins, null, "Hours asleep", need?.let { YLabel(it, "need\n${hoursMinutes(it)}") }, ::hoursMinutes,
+        first, mins, null, need?.let { YLabel(it, "need\n${hoursMinutes(it)}") }, need?.let { n -> "${known.count { it >= n }} of ${count(known.size, "night")} reached your need" }, ::hoursMinutes,
     ) { i -> mins[i]?.let { duration(it.roundToInt()) } ?: "no sleep recorded" }
 }
 
@@ -636,7 +641,7 @@ internal fun WeekSteps(first: LocalDate, days: List<JsonObject>, workouts: Strin
     val most = steps.filterNotNull().maxOrNull() ?: 0.0
     if (most <= 0) EmptyPlot("No steps recorded in this week.")
     else WeekColumns(
-        "Steps", "Most on ${weekday(first.plusDays(steps.indexOf(most).toLong()))}, ${whole(most)}.", first, steps, steps.indexOf(most), "Steps a day", word = ::thousands,
+        "Steps", "Most on ${weekday(first.plusDays(steps.indexOf(most).toLong()))}, ${whole(most)}.", first, steps, steps.indexOf(most), word = ::thousands,
     ) { i ->
         (steps[i]?.let(::whole) ?: "no reading") + (days[i]["workout_min"].num() ?: 0.0).roundToInt().let { if (it > 0) ", workouts ${duration(it)}" else "" }
     }
@@ -662,10 +667,10 @@ internal fun WeekBody(first: LocalDate, days: List<JsonObject>, rhr: Map<LocalDa
 @Composable
 internal fun WeekStress(first: LocalDate, values: List<Double?>) {
     val known = values.filterNotNull()
-    if (known.distinct().size <= 2) return Column { ChartHead("Time stressed"); Text(stressSentence(first, values), style = AppType.subhead) }
+    if (known.distinct().size <= 2) return ChartPart("Time stressed") { Text(stressSentence(first, values), style = AppType.subhead) }
     val most = values.indexOf(known.max())
     WeekColumns(
-        "Time stressed", "Most on ${weekday(first.plusDays(most.toLong()))}, about ${duration(known.max().roundToInt())}.", first, values, most, "Minutes stressed a day", word = ::whole,
+        "Minutes stressed a day", "Most on ${weekday(first.plusDays(most.toLong()))}, about ${duration(known.max().roundToInt())}.", first, values, most, word = ::whole,
     ) { i -> values[i]?.let { duration(it.roundToInt()) } ?: "no reading" }
 }
 
@@ -704,16 +709,14 @@ internal fun WeekMind(first: LocalDate, days: List<JsonObject>) {
         }
     }
     Column {
-        ChartHead("Mood and energy", answer)
-        Plot(
+        ChartPart("Mood and energy", listOf(answer, if (logged.any { weekMeans(it.third).isNotEmpty() }) "Dot: a day. Line: the week's average" else "Dot: a day")) { Plot(
             "Mood and energy from 1 to 5. $answer", panels, weekTicks(first),
-            rest = if (logged.any { weekMeans(it.third).isNotEmpty() }) "Dot: a day. Line: the week's average" else "Dot: a day",
             read = { x, _ ->
                 val i = (x * 7).toInt().coerceAtMost(6)
                 val said = logged.mapNotNull { (row, _, v) -> v[i]?.let { "${row.first.lowercase()} ${if (it % 1 == 0.0) whole(it) else "%.1f".format(it)}" } }
                 Reading(slot(i, 7), (listOf(dayName(first.plusDays(i.toLong()))) + said.ifEmpty { listOf("nothing logged") }).joinToString())
             },
-        )
+        ) }
         missing.forEach { (row) -> EmptyPlot("No ${row.first.lowercase()} logged in this week.", Modifier.padding(top = AppSpace.s)) }
     }
 }

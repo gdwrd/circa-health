@@ -83,7 +83,7 @@ class ReportChartsTest {
 
     @Test fun weekStress() {
         rule.shot("c9", "week-stress") { WeekStress(monday, listOf(30.0, 0.0, null, 90.0, 150.0, 0.0, 60.0)) }
-        spoken("Time stressed. Most on Friday, about 2 h 30 min. Mon 14 Dec 30 min")
+        spoken("Minutes stressed a day. Most on Friday, about 2 h 30 min. Mon 14 Dec 30 min")
     }
 
     @Test fun weekMind() {
@@ -95,6 +95,16 @@ class ReportChartsTest {
         show { WeekSleep(monday, empty); WeekSteps(monday, empty, null); WeekBody(monday, empty, null, null); WeekMind(monday, empty) }
         listOf("No sleep recorded in this week.", "No steps recorded in this week.", "No readings in this week.", "No mood or energy logged in this week.")
             .forEach { rule.onNodeWithText(it).assertExists() }
+    }
+
+    /** What the chart no longer writes on the surface is one tap on its title away. */
+    @Test fun aChartOpensItsNotes() {
+        show { DayDots("Resting heart rate", "bpm", monday, week().map { d -> d["rhr"].toString().toDoubleOrNull() }, rhr) }
+        listOf("Your usual · 53–56", "Average of 6 days", "Coloured dot: a day outside your usual").let { notes ->
+            notes.forEach { rule.onNodeWithText(it).assertDoesNotExist() }
+            rule.onNodeWithContentDescription("Resting heart rate, 56 bpm, in your usual, 53 to 56, average of 6 days").performClick()
+            notes.forEach { rule.onNodeWithText(it).assertExists() }
+        }
     }
 
     @Test fun oneValueAndEqualValues() {
@@ -118,7 +128,7 @@ class ReportChartsTest {
 
     @Test fun readinessIsOneFigure() {
         rule.shot("c9", "today-readiness") { ReadinessWeek(past(sunday, 80, 84, 91, 77, 88, 86, 90, 85, 84, 92, 88, 87, 90, 86), sunday) }
-        spoken("Readiness, last 7 days, about 87, in your usual, 84 to 90")
+        spoken("7-day readiness, about 87, in your usual, 84 to 90, average of 7 days")
     }
     @Test fun readinessNeedsThreeDays() {
         show { ReadinessWeek(past(sunday, 80, 84), sunday) }
@@ -199,7 +209,7 @@ class ReportChartsTest {
     }
 
     @Test @Config(qualifiers = "en-w412dp-h3400dp-420dpi")
-    fun reportsScreen() = screen("screen-reports", false, "Readiness, last 7 days", "Asleep 23:33 to 06:21", "not counted", "In bed by about 22:15", "Body signals, 14 of 14")
+    fun reportsScreen() = screen("screen-reports", false, "7-day readiness", "Asleep 23:33 to 06:21", "not counted", "In bed by about 22:15", "Body signals, 14 of 14")
 
     @Test @Config(qualifiers = "en-w412dp-h3400dp-420dpi")
     fun weekScreen() = screen("screen-week", true, "Time asleep.", "Bed and wake times", "Steps. Most on Friday", "HRV, 6 of 7", "Mood and energy from 1")

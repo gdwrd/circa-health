@@ -74,6 +74,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
 // The PHQ-9 as published (phqscreeners.com, PHQ-9_English.pdf); do not reword.
 private const val STEM = "Over the last 2 weeks, how often have you been bothered by any of the following problems?"
@@ -251,10 +252,8 @@ private fun Result(total: Int, item9: Int, last: Pair<Long, Int>?) {
                 Text(phqBand(total), style = AppType.title)
                 last?.let { (ts, prev) ->
                     val on = Instant.ofEpochSecond(ts).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
-                    Text(
-                        phqChange(total, prev, on),
-                        style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs),
-                    )
+                    val change = changeRemark((total - prev).toDouble(), "${abs(total - prev)} since $on", phqChange(total, prev, on))
+                    Text(change.text, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs).semantics { contentDescription = change.spoken })
                 }
             }
         }

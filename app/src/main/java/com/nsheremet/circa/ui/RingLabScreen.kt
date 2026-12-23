@@ -337,10 +337,10 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     ) {
         if (ry02 || r09Shown >= 2) item {
             SettingsGroup(
-                "Raw motion",
-                if (r09) "Records every accelerometer sample (25 a second) to a file you can share. Needs our R09 build ca0002 or later. Streaming drains the ring's battery fast."
+                "Raw motion", "Drains the ring's battery fast",
+                if (r09) "Records every accelerometer sample (25 a second) to a file you can share. Needs our R09 build ca0002 or later."
                 else "Records every accelerometer sample (25 a second) to a file you can share. Needs the patched firmware; stock firmware sends one sample a second. " +
-                    "Firmware before the no-gaps patch only samples while the ring thinks it is moving. Streaming drains the ring's battery fast.",
+                    "Firmware before the no-gaps patch only samples while the ring thinks it is moving.",
             ) {
                 Row(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.m), horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                     MOTION_LABELS.forEach { k ->
@@ -376,9 +376,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         }
         if (ry02) item {
             SettingsGroup(
-                "Light",
+                "Light", "The green light is on while it records",
                 "Records the optical sensor's samples to a file shared with the motion recordings. " +
-                    "Runs a live heart rate measurement while recording, so the green light is on. Needs the patched firmware.",
+                    "Runs a live heart rate measurement meanwhile. Needs the patched firmware.",
             ) {
                 ButtonRow(if (lightJob != null) "Stop recording" else "Start recording", enabled = address != null && (lightJob != null || !busy), onClick = ::toggleLight)
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -389,9 +389,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         }
         if (r09Shown >= 4) item {
             SettingsGroup(
-                "Light",
-                "Records the optical sensor's readings, undecoded, to a file shared with the other recordings, for at most 5 minutes. " +
-                    "Runs the live HRV measurement while recording, so the green light is on. Needs our R09 build ca0004 or later.",
+                "Light", "The green light is on, for 5 min at most",
+                "Records the optical sensor's readings, undecoded, to a file shared with the other recordings. " +
+                    "Runs the live HRV measurement meanwhile. Needs our R09 build ca0004 or later.",
             ) {
                 ButtonRow(if (lightJob != null) "Stop recording" else "Start recording", enabled = address != null && (lightJob != null || !busy), onClick = ::toggleLight)
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -406,9 +406,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         }
         if (r09) item {
             SettingsGroup(
-                "Record beats",
+                "Record beats", "Keep the hand still for 5 minutes",
                 "Records the beat-to-beat intervals the ring reports during its live HRV measurement, so the green light is on. " +
-                    "Wear the ring and keep the hand still for 5 minutes.",
+                    "Wear the ring.",
             ) {
                 ButtonRow(if (beatsJob != null) "Stop recording" else "Start recording", enabled = address != null && (beatsJob != null || !busy), onClick = ::toggleBeats)
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -426,9 +426,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         item {
             val f = file
             SettingsGroup(
-                "Firmware",
-                "Installs an update file on the ring over Bluetooth. A file that is wrong for this ring, or modified code that fails to start, " +
-                    "can leave the ring unusable with no way to repair it. Keep the ring on its charger and next to the phone until it restarts.",
+                "Firmware", "A wrong file can ruin the ring for good",
+                "Installs an update file on the ring over Bluetooth. Modified code that fails to start " +
+                    "can ruin it as well, and there is no way to repair it. Keep the ring on its charger and next to the phone until it restarts.",
             ) {
                 if (ry02) {
                     ButtonRow("Use built-in RY02 build ca0010", enabled = !busy) {
@@ -501,9 +501,9 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         }
         if (ry02 || r09) item {
             SettingsGroup(
-                "Memory dump",
+                "Memory dump", "Can take an hour or more",
                 "Reads the ring's whole memory (ROM, RAM, flash) into a zip file to share. Needs our firmware (on an R09: RT09_3.10.22_ca0001 or later). " +
-                    "Can take an hour or more: keep the ring next to the phone, off the finger or on the charger. A stopped dump keeps what it read; " +
+                    "Keep the ring next to the phone, off the finger or on the charger. A stopped dump keeps what it read; " +
                     "the last part is the ROM, the least needed, and may be stopped.",
             ) {
                 ButtonRow(if (dumpJob != null) "Stop dump" else "Dump", enabled = address != null && (dumpJob != null || !busy), onClick = ::toggleDump)

@@ -13,7 +13,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -184,26 +182,11 @@ fun BreatheScreen(onBack: () -> Unit) {
         when (state) {
             START -> {
                 item {
-                    var expanded by remember { mutableStateOf(false) }
                     HeroCard {
                         val idle = if (reduce) 1f else rememberInfiniteTransition(label = "idle")
                             .animateFloat(0.96f, 1f, infiniteRepeatable(tween(4000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "idle").value
                         Orb(idle, box = 224.dp) { Text("4 · 7 · 8", style = AppType.display) }
-                        Text("In through the nose 4 s, hold 7 s, out through the mouth 8 s.", style = AppType.subhead, color = c.secondaryLabel, textAlign = TextAlign.Center)
                         PhaseBar()
-                        Column(Modifier.fillMaxWidth().clip(AppShape.small).clickable { expanded = !expanded }.heightIn(min = 48.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("What the evidence says", style = AppType.footnote, color = c.secondaryLabel)
-                                ExpandChevron(expanded)
-                            }
-                            AnimatedVisibility(expanded) {
-                                Text(
-                                    "Slow breathing lowers your heart rate and raises heart rate variability for a few minutes afterwards; " +
-                                        "that part is well studied. Whether it helps you sleep is something your own data will show in What affects you.",
-                                    style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.Center, modifier = Modifier.padding(top = AppSpace.xs),
-                                )
-                            }
-                        }
                     }
                 }
                 item {
@@ -215,6 +198,13 @@ fun BreatheScreen(onBack: () -> Unit) {
                                 FilledTonalIconButton({ rounds++; ctx.breathRounds = rounds; haptic.tick() }, enabled = rounds < 12) { Icon(Icons.Rounded.Add, "More rounds") }
                             }
                         })
+                        Opening({ GroupRow("How it works") }) {
+                            Note("Breathe in through the nose and out through the mouth.")
+                            Note(
+                                "Slow breathing lowers your heart rate and raises heart rate variability for a few minutes afterwards; " +
+                                    "that part is well studied. Whether it helps you sleep is something your own data will show in What affects you.",
+                            )
+                        }
                     }
                 }
                 item { FeelCard("How do you feel?", feelBefore) { feelBefore = it } }
@@ -248,7 +238,7 @@ fun BreatheScreen(onBack: () -> Unit) {
                             val low = samples.minBy { it.second }
                             Text("Lowest ${low.second} · after ${(low.first - startMs) / 1000} s", style = AppType.footnote, color = c.secondaryLabel)
                         }
-                        Text("Stress change arrives with your next sync.", style = AppType.footnote, color = c.secondaryLabel)
+                        Text("Stress change: after the next sync", style = AppType.footnote, color = c.secondaryLabel)
                     }
                 }
                 item { FeelCard("And now?", feelAfter) { feelAfter = it } }

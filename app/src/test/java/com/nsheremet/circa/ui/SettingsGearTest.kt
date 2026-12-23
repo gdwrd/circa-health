@@ -85,6 +85,15 @@ class SettingsGearTest {
         rule.onNodeWithText("Medication and mind").assertIsNotEnabled()
     }
 
+    /** What a permission is used for stands one tap under the few words that promise what is not read. */
+    @Test fun aPrivacyTextOpensWhole() {
+        show { SettingsScreen({ true }, {}, "Phone sensors") {} }
+        val whole = "Android calls the permission physical activity."
+        rule.onNodeWithText(whole, substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Never reads your location").performScrollTo().performClick()
+        rule.onNodeWithText(whole, substring = true).assertExists()
+    }
+
     @Test fun appearanceChangesTheAppAtOnce() {
         val ctx = RuntimeEnvironment.getApplication()
         var page = Color.Unspecified
