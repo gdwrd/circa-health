@@ -99,6 +99,7 @@ class BodyPagesTest {
 
     private fun stressDay(d: LocalDate, points: List<Pair<Long, Int>>) {
         answers["/today?date=$d"] = """{"stress":{"restored":4,"relaxed":3,"engaged":2,"stressed":1}}"""
+        listOf(d, d.plusDays(1)).forEach { answers["/sleep?date=$it"] = """{"session":null,"naps":[]}""" }
         answers["/stress?date=$d"] = """{"points":[${points.joinToString { """{"t":${it.first},"v":${it.second}}""" }}]}"""
     }
 
