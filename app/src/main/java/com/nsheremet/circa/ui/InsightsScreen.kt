@@ -54,6 +54,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -221,6 +224,8 @@ internal fun effectValues(metric: String, with: Double, without: Double): Pair<S
     return if (metric == "rhr" && text(with) == text(without)) "%.1f bpm".format(with) to "%.1f bpm".format(without) else text(with) to text(without)
 }
 
+private fun shortHours(v: String) = if (" h " in v) v.removeSuffix(" min") else v // "1 h 23"
+
 // How much the whole line of a metric is, in its own unit: 12 times the smallest spread the server counts (insights.FLOORS),
 // so that the dots of the smallest clear difference still stand apart and an hour is equally long for every factor.
 private val LINE_SPAN = mapOf(
@@ -255,12 +260,11 @@ private val FACTOR_INDENT = 56.dp // the notch, the icon and the gaps after them
 private fun EffectRail(kind: String, metric: String, with: Double, without: Double, basis: String) {
     val (a, b) = effectValues(metric, with, without)
     val (x, y) = effectSpots(metric, with, without)
-    fun short(v: String) = if (" h " in v) v.removeSuffix(" min") else v // "1 h 23"
     // At a large font the two words may not fit in one row; the second then stands under the line.
     val large = LocalDensity.current.fontScale > 1.1f
     Plot(
         "${(AFTER[kind] ?: "around days you felt unwell").replaceFirstChar { it.uppercase() }}, ${METRIC[metric]?.second ?: metric} $a instead of $b. $basis.",
-        listOf(Panel(20.dp, Scale(under = large)) { rail(listOf(Mark(x, "with ${short(a)}"), Mark(y, "without ${short(b)}", Tone.OUTLINE, hollow = true))) }),
+        listOf(Panel(20.dp, Scale(under = large)) { rail(listOf(Mark(x, "with ${shortHours(a)}"), Mark(y, "without ${shortHours(b)}", Tone.OUTLINE, hollow = true))) }),
         emptyList(),
     )
 }
@@ -306,14 +310,16 @@ private fun FactorRow(kind: String, k: JsonObject) {
     val nights = "$nWith ${if (kind == "sick") "days" else "nights"} with, $nWithout without"
     val with = e?.get("with").num()
     val without = e?.get("without").num()
-    Opening({ SaidRow(icon, name, e?.let { effectWords(it) + if (early) " · early" else "" } ?: "No clear difference so far") }, face = {
-        if (e != null && with != null && without != null) Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l)) {
-            EffectRail(kind, e["metric"].str().orEmpty(), with, without, listOfNotNull(strength, nights).joinToString(", "))
+    Opening({
+        Column {
+            SaidRow(icon, name, e?.let { effectWords(it) + if (early) " ·\u00A0early" else "" } ?: "No clear difference so far")
+            if (e != null && with != null && without != null) Box(Modifier.underTitle().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l)) {
+                EffectRail(kind, e["metric"].str().orEmpty(), with, without, listOfNotNull(strength, nights).joinToString(", "))
+            }
         }
     }) {
         Column(Modifier.padding(start = FACTOR_INDENT)) {
             Note(listOfNotNull(strength.takeIf { !early }, nights).joinToString(" · "))
-            top.drop(1).forEach { Note("Also: ${effectWords(it)}") }
             // Breathe only: the ring's stress in the hour after vs before a session.
             k["stress"].obj()?.let { s -> s["delta"].num()?.roundToInt()?.let { r ->
                 Note("Stress ${if (r < 0) "−" else "+"}${kotlin.math.abs(r)} in the hour after · ${s["n"].num()?.roundToInt() ?: 0} sessions")
@@ -326,9 +332,27 @@ private fun FactorRow(kind: String, k: JsonObject) {
             k["cost"].obj()?.takeIf { it["status"].str() == "ok" }?.let { p -> p["nights"].num()?.let { v ->
                 Note((if (v == 0.0) "Usually no extra nights" else "Usually costs you ${nightsText(v)}") + " · ${p["n"].num()?.roundToInt() ?: 0} times")
             } }
-            // The two dots have the averages of the clearest effect; only the sentence says that a feeling is of the morning after, out of 100.
-            all.filter { it != e || it["metric"].str() == "felt" }.mapNotNull { sentence(kind, it) }.forEach { Note(it) }
-            Note("Averages from your own nights. Other things may play a part.")
+        }
+        // The two dots have the averages of the clearest effect; only a row says that a feeling is of the morning after, out of 100.
+        EffectTable(kind, top, (top + all).distinct().filter { it != e || it["metric"].str() == "felt" })
+        Box(Modifier.padding(start = FACTOR_INDENT)) { Note("Averages from your own nights. Other things may play a part.") }
+    }
+}
+
+/** [effects] as rows of their averages with and without the thing, the clear ones ([top]) in the main colour; TalkBack reads each as a sentence. It starts at the card's edge as the line with two dots does: the names need the width. */
+@Composable
+private fun EffectTable(kind: String, top: List<JsonObject>, effects: List<JsonObject>) {
+    val c = AppTheme.colors
+    val rows = effects.mapNotNull { e -> sentence(kind, e)?.let { e to it } }
+    if (rows.isNotEmpty()) Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        TableHead("With" to TABLE_VALUE, "Without" to TABLE_VALUE, modifier = Modifier.clearAndSetSemantics {})
+        rows.forEach { (e, spoken) ->
+            val metric = e["metric"].str().orEmpty()
+            val (with, without) = effectValues(metric, e["with"].num() ?: 0.0, e["without"].num() ?: 0.0)
+            TableRow(
+                if (metric == "felt") "Felt the morning after, out of 100" else effectName(metric), AnnotatedString(shortHours(with)), AnnotatedString(shortHours(without)),
+                Modifier.clearAndSetSemantics { contentDescription = spoken }, if (e in top) c.label else c.secondaryLabel,
+            )
         }
     }
 }

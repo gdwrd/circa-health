@@ -366,7 +366,7 @@ internal fun Movement(mo: JsonObject) {
     if (still + moving <= 0) return
     fun text(min: Double) = duration((min / 5).roundToInt() * 5)
     InsetCard {
-        Opening("Movement", face = { Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        Opening({ Column { OpeningTitle("Movement"); Column(Modifier.underTitle().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             // Each name stands over its own end of the bar; the bar speaks for both.
             Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf("Still" to still, "Moving" to moving).forEach { (label, min) ->
@@ -380,7 +380,7 @@ internal fun Movement(mo: JsonObject) {
             Plot("Still about ${text(still)}, moving about ${text(moving)}", listOf(Panel(20.dp, Scale(above = false, under = false)) {
                 blocks(listOf(Block(0f, split, Tone.PALE), Block(split, 1f, Tone.PRIMARY)).filter { it.to > it.from })
             }), emptyList())
-        } }) { Note("Your waking time, as far as the ring's motion log covers it. Moving means your hand was moving, not steps.") }
+        } } }) { Note("Your waking time, as far as the ring's motion log covers it. Moving means your hand was moving, not steps.") }
     }
 }
 
@@ -436,7 +436,7 @@ internal fun CardioLoad(cd: JsonObject, today: Boolean) {
             else Column(Modifier.padding(top = AppSpace.l), content = face)
             return@InsetCard
         }
-        Opening("Cardio load", face = face) {
+        Opening({ Column { OpeningTitle("Cardio load"); Column(Modifier.underTitle(), content = face) } }) {
             if (coach != null) Note(coach)
             if (minutes != null && !below) Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
                 minutes.forEachIndexed { i, m ->

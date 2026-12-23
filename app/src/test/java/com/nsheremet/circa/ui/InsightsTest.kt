@@ -72,21 +72,37 @@ class InsightsTest {
         basis.assertDoesNotExist()
         rule.onNodeWithContentDescription("After alcohol, deep sleep 52 min instead of 1 h 12 min. Large difference, 6 nights with, 40 without.", useUnmergedTree = true).assertExists()
         val sentence = "On nights after alcohol your HRV averaged 47 ms vs 50 ms."
-        rule.onNodeWithText(sentence, useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription(sentence, useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithText("Alcohol").performClick()
         basis.assertIsDisplayed()
-        rule.onNodeWithText(sentence, useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("your deep sleep averaged", substring = true, useUnmergedTree = true).assertDoesNotExist() // the two dots have these averages
+        rule.onNodeWithContentDescription(sentence, useUnmergedTree = true).assertIsDisplayed() // the row speaks it
+        rule.onNodeWithContentDescription("your deep sleep averaged", substring = true, useUnmergedTree = true).assertDoesNotExist() // the two dots have these averages
     }
 
     @Test fun anEarlyEffectSaysSoWhileClosedAndOnlyThere() {
         val effect = """{"metric":"bed_start","delta":20,"pct":null,"z":1.3,"strong":true,"n_with":4,"n_without":40,"with":15,"without":-5}"""
         rule.setContent { AppTheme { WhatAffectsYou(listOf("workout" to json("""{"status":"ok","n_with":4,"n_without":40,"top":[$effect],"all":[$effect]}""")), null) } }
-        rule.onNodeWithText("Bedtime 20 min later · early", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Bedtime 20 min later ·\u00A0early", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithContentDescription("Early, few days, 4 nights with, 40 without.", substring = true, useUnmergedTree = true).assertExists()
         rule.onNodeWithText("Workout").performClick()
         rule.onNodeWithText("4 nights with, 40 without", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("Early, few days", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun theClearEffectsComeFirstAndAFeelingSaysWhatItIsOf() {
+        fun effect(metric: String, with: Int, without: Int, strong: Boolean) = """{"metric":"$metric","delta":${with - without},"pct":-10,"z":-1.1,"strong":$strong,"with":$with,"without":$without}"""
+        val felt = effect("felt", 60, 72, true)
+        val rem = effect("rem_min", 83, 110, true)
+        val hrv = effect("hrv", 47, 50, false)
+        rule.setContent { AppTheme { WhatAffectsYou(listOf("alcohol" to json("""{"status":"ok","n_with":6,"n_without":40,"top":[$felt,$rem],"all":[$hrv,$rem,$felt]}""")), null) } }
+        rule.onNodeWithText("Alcohol").performClick()
+        val tops = listOf(
+            "The morning after alcohol you felt 60 vs 72 out of 100.",
+            "On nights after alcohol your REM sleep averaged 1 h 23 min vs 1 h 50 min.",
+            "On nights after alcohol your HRV averaged 47 ms vs 50 ms.",
+        ).map { rule.onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y }
+        assertEquals(tops.sorted(), tops)
+        rule.onNodeWithText("Also", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun aThingYouMarkOpensToWhatItsCardDoesNotShow() {

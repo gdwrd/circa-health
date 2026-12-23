@@ -44,6 +44,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,7 +140,10 @@ class TrendsScreenTest {
         rule.waitUntil(20_000) { runCatching { rule.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(hasText("What held up")) }.isSuccess }
         rule.onNodeWithContentDescription("Previous month").assertExists()
         rule.onNodeWithText("Alcohol: sleep score −6 over 9 nights").assertExists()
-        rule.onNodeWithText("averages · vs ", substring = true).performScrollTo().performClick()
+        val head = rule.onNodeWithText("averages · vs ", substring = true).performScrollTo()
+        fun top(description: String) = rule.onNodeWithContentDescription(description, substring = true, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        assertTrue(top("Sleep, about 78") < top("Previous month")) // the rings stay with their title
+        head.performClick()
         rule.onNodeWithContentDescription("Previous month").assertDoesNotExist()
     }
 

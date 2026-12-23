@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -363,7 +362,6 @@ private fun startedBefore90Days(started: String) = runCatching { LocalDate.parse
 /** [med] null: the comparison did not come. */
 @Composable
 internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObject>) {
-    val c = AppTheme.colors
     val since = runCatching { LocalDate.parse(started).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())) }.getOrDefault(started)
     val all = (med?.get("all") as? JsonArray)?.mapNotNull { it.obj() }?.associateBy { it["metric"].str() }.orEmpty()
     val nWith = med?.get("n_with").num()?.roundToInt() ?: 0
@@ -373,22 +371,14 @@ internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObj
         val method = "Averages from your own data. Other things may play a part. Not medical advice."
         if (med?.get("status").str() == "ok" && all.isNotEmpty()) {
             Opening("With and without a dose", face = { Column(face, verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                Row {
-                    Spacer(Modifier.weight(1f))
-                    listOf("With" to 84.dp, "Without" to 84.dp, "Change" to 64.dp).forEach { (name, width) ->
-                        Text(name, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(width))
-                    }
-                }
+                TableHead("With" to TABLE_VALUE, "Without" to TABLE_VALUE, "Change" to 64.dp)
                 MED_ROWS.forEach { m ->
                     val e = all[m] ?: return@forEach
                     val w = e["with"].num()
                     val wo = e["without"].num()
                     // From the displayed (whole-number) values, so "65 / 65" never reads "+1".
                     val d = if (w != null && wo != null) (w.roundToInt() - wo.roundToInt()).toDouble() else e["delta"].num() ?: 0.0
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(METRIC[m]?.first ?: m, style = AppType.subhead, modifier = Modifier.weight(1f))
-                        Text(medValue(m, w), style = AppType.subhead, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(84.dp))
-                        Text(medValue(m, wo), style = AppType.subhead, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(84.dp))
+                    TableRow(METRIC[m]?.first ?: m, medValue(m, w), medValue(m, wo)) {
                         Text(metricDelta(m, d, null), style = AppType.subhead, color = effectColor(m, d), textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
                     }
                 }

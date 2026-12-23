@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -55,8 +57,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -66,7 +72,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -192,7 +200,7 @@ internal fun GroupRow(
 /**
  * The one way to show more: a title row that opens a part in place. [head] is that row without its chevron (a text, a [BandRow] or a [GroupRow] without
  * a click of its own); all of it is the tap target. [more] is the part that opens, directly under that row, where the finger is; it holds only what the closed
- * card does not show. [face] stays on the surface below it, such as a chart that keeps its own touch, and moves down. Both bring their own padding, as in any card. It starts closed and survives a tab switch; pass [state] only to open it from outside.
+ * card does not show. A short figure without a touch of its own stands in [head] too, with [underTitle]. [face] stays on the surface below, such as a chart that keeps its own touch, and moves down. All bring their own padding, as in any card. It starts closed and survives a tab switch; pass [state] only to open it from outside.
  */
 @Composable
 internal fun Opening(
@@ -206,11 +214,14 @@ internal fun Opening(
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); open = !open }
-                .semantics { stateDescription = if (open) "Open" else "Closed" }.heightIn(min = 48.dp).padding(end = AppSpace.l),
-            verticalAlignment = Alignment.CenterVertically,
+                .semantics { stateDescription = if (open) "Open" else "Closed" }.padding(end = AppSpace.l),
         ) {
-            Box(Modifier.weight(1f)) { head() }
-            ExpandChevron(open, Modifier.clearAndSetSemantics {}, still)
+            // The chevron is centred on the title row, which ends where a figure under it begins.
+            Box(
+                Modifier.weight(1f).alignBy { (if (it[TitleEnd] == AlignmentLine.Unspecified) it.measuredHeight else it[TitleEnd]) / 2 }.heightIn(min = 48.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) { head() }
+            ExpandChevron(open, Modifier.alignBy { it.measuredHeight / 2 }.clearAndSetSemantics {}, still)
         }
         AnimatedVisibility(
             open,
@@ -226,12 +237,47 @@ internal fun Opening(
 internal fun Opening(
     title: String, modifier: Modifier = Modifier, state: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
     face: @Composable ColumnScope.() -> Unit = {}, more: @Composable ColumnScope.() -> Unit,
-) = Opening({ Text(title, Modifier.padding(AppSpace.l).semantics { heading() }, style = AppType.headline) }, modifier, state, face, more)
+) = Opening({ OpeningTitle(title) }, modifier, state, face, more)
+
+/** The one title line of a card that opens. */
+@Composable
+internal fun OpeningTitle(title: String) = Text(title, Modifier.padding(AppSpace.l).semantics { heading() }, style = AppType.headline)
+
+private val TitleEnd = HorizontalAlignmentLine(::minOf)
+
+/** For a short figure under the title in the head of an [Opening]: it is as wide as the card, also under the chevron, which stays level with the title. */
+internal fun Modifier.underTitle() = layout { figure, room ->
+    val placed = figure.measure(room.copy(maxWidth = room.maxWidth + (20.dp + AppSpace.l).roundToPx())) // the chevron and the space after it
+    layout(room.maxWidth, placed.height, mapOf(TitleEnd to 0)) { placed.placeRelative(0, 0) }
+}
 
 /** A paragraph of an opened part: plain small text. */
 @Composable
 internal fun Note(text: String) =
     Text(text, Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), style = AppType.footnote, color = AppTheme.colors.secondaryLabel)
+
+/** The head of a table of [TableRow]s: each column's name and width. */
+@Composable
+internal fun TableHead(vararg columns: Pair<String, Dp>, modifier: Modifier = Modifier) = Row(modifier) {
+    Spacer(Modifier.weight(1f))
+    columns.forEach { (name, width) ->
+        Text(name, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(width))
+    }
+}
+
+/** The width of a value in a [TableRow]. */
+internal val TABLE_VALUE = 84.dp
+
+/** One measure with and without something, in [color]; [end] is a column of the table's own. */
+@Composable
+internal fun TableRow(
+    name: String, with: AnnotatedString, without: AnnotatedString, modifier: Modifier = Modifier, color: Color = Color.Unspecified, end: @Composable () -> Unit = {},
+) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    Text(name, style = AppType.subhead, color = color, modifier = Modifier.weight(1f))
+    Text(with, style = AppType.subhead, color = color, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(TABLE_VALUE))
+    Text(without, style = AppType.subhead, color = AppTheme.colors.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.width(TABLE_VALUE))
+    end()
+}
 
 /** One choice of a dialog's list: the chosen one is in primary with a check. */
 @Composable

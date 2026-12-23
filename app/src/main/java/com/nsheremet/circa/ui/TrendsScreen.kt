@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
@@ -587,34 +588,37 @@ private fun MonthCard(mo: JsonObject?, loaded: Boolean, ym: YearMonth, open: Mut
         SectionTitle(if (now) "This month" else "Month", mo?.takeIf { scored < ym.lengthOfMonth() }?.let { "$scored of ${ym.lengthOfMonth()} days" })
         InsetCard {
             Opening({
-                Row(Modifier.padding(AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                    Text(name(ym), style = AppType.headline, modifier = Modifier.weight(1f).alignByBaseline())
-                    Text(
-                        "averages" + if (changes.any { it != null && it != "the same" }) " · vs ${name(before, java.time.format.TextStyle.SHORT_STANDALONE)}" else "",
-                        style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline(),
-                    )
-                }
-            }, state = open, face = {
-                Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                    if (mo == null) return@Column if (loaded) Text("Could not load this month. Pull down to try again.", style = AppType.subhead, color = c.secondaryLabel) else Loading()
-                    if (scored >= 10 || open.value && scored > 0) Row(Modifier.fillMaxWidth()) {
-                        SCORES.forEachIndexed { i, (k, label) ->
-                            val v = mo["means"].obj()?.get(k).num()?.roundToInt()
-                            val spoken = changes[i]?.let { ", $it ${if (it == "the same") "as" else "on"} ${name(before)}" }.orEmpty()
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                                ScoreRing((v ?: 0) / 100f, Modifier.size(64.dp), if (v == null) RingState.EMPTY else RingState.PROGRESS, label = "$label, ${spokenScore(v)}$spoken") {
-                                    Text(v?.let { circa("$it") } ?: AnnotatedString("–"), style = AppType.headline)
-                                }
-                                Text(label, Modifier.clearAndSetSemantics {}, style = AppType.subhead)
-                                changes[i]?.takeIf { it != "the same" }?.let {
-                                    Text(it.replace("up", "↑").replace("down", "↓"), Modifier.clearAndSetSemantics {}, style = AppType.footnote, color = c.secondaryLabel)
+                Column {
+                    Row(Modifier.padding(AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                        Text(name(ym), style = AppType.headline, modifier = Modifier.weight(1f).alignByBaseline())
+                        Text(
+                            "averages" + if (changes.any { it != null && it != "the same" }) " · vs ${name(before, java.time.format.TextStyle.SHORT_STANDALONE)}" else "",
+                            style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                    Column(Modifier.underTitle().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+                        if (mo == null) return@Column if (loaded) Text("Could not load this month. Pull down to try again.", style = AppType.subhead, color = c.secondaryLabel)
+                        // As high as the rings, so that the month picker below does not move away from the finger.
+                        else Box(Modifier.heightIn(min = 108.dp), contentAlignment = Alignment.Center) { Loading() }
+                        if (scored >= 10 || open.value && scored > 0) Row(Modifier.fillMaxWidth()) {
+                            SCORES.forEachIndexed { i, (k, label) ->
+                                val v = mo["means"].obj()?.get(k).num()?.roundToInt()
+                                val spoken = changes[i]?.let { ", $it ${if (it == "the same") "as" else "on"} ${name(before)}" }.orEmpty()
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+                                    ScoreRing((v ?: 0) / 100f, Modifier.size(64.dp), if (v == null) RingState.EMPTY else RingState.PROGRESS, label = "$label, ${spokenScore(v)}$spoken") {
+                                        Text(v?.let { circa("$it") } ?: AnnotatedString("–"), style = AppType.headline)
+                                    }
+                                    Text(label, Modifier.clearAndSetSemantics {}, style = AppType.subhead)
+                                    changes[i]?.takeIf { it != "the same" }?.let {
+                                        Text(it.replace("up", "↑").replace("down", "↓"), Modifier.clearAndSetSemantics {}, style = AppType.footnote, color = c.secondaryLabel)
+                                    }
                                 }
                             }
                         }
+                        if (scored < 10) Text("Learning your month · $scored of 10 days", style = AppType.subhead, color = c.secondaryLabel)
                     }
-                    if (scored < 10) Text("Learning your month · $scored of 10 days", style = AppType.subhead, color = c.secondaryLabel)
                 }
-            }) {
+            }, state = open) {
                 Box(Modifier.padding(horizontal = AppSpace.s)) { MonthPicker(ym, onMonth) }
                 if (mo == null || scored < 10) return@Opening
                 mo["best_week"].obj()?.let { b ->

@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -147,6 +149,22 @@ class PartsTest {
         assertTrue(top("The night") < top("How to read it"))
         assertTrue(top("How to read it") < top("chart"))
         assertTrue(closed < top("chart"))
+    }
+
+    @Test fun theChevronIsLevelWithTheTitleAndCentredWithoutAFigure() {
+        rule.setContent {
+            AppTheme(dark = false) {
+                Column(Modifier.width(300.dp)) {
+                    Opening({ Column { Box(Modifier.height(60.dp)); Box(Modifier.underTitle().testTag("figure").fillMaxWidth().height(100.dp)) } }) {}
+                    Opening({ Box(Modifier.height(80.dp)) }) {}
+                    Opening({ Box(Modifier.height(20.dp)) }) {}
+                }
+            }
+        }
+        rule.onNodeWithTag("figure", useUnmergedTree = true).assertWidthIsEqualTo(300.dp)
+        // Each row begins where the one before ends: 160 dp with the figure, 80 dp, and the least height of 48 dp.
+        val middles = rule.onAllNodes(hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes().map { with(rule.density) { it.children.last().boundsInRoot.center.y.toDp().value } }
+        assertEquals(listOf(30f, 200f, 264f), middles)
     }
 
     @Test fun anOpenPartStaysOpen() {
