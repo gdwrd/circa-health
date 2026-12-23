@@ -1346,7 +1346,7 @@ private fun writeTitration(ctx: Context, out: File, settings: JsonObject, medica
 private class Confirm(val title: String, val text: String, val button: String, val act: () -> Unit)
 
 /** One read or save of the settings at a time, also across a closed and reopened page: no reply overtakes a newer one. */
-private val saves = Mutex()
+internal val saves = Mutex()
 
 /** [answered]: the settings were read, from the server or from its last good answer; [asked]: that was tried. */
 private fun serverState(url: String, answered: Boolean, asked: Boolean) = when {

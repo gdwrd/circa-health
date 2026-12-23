@@ -536,28 +536,30 @@ internal fun YesterdaySteps(rows: List<Hour>) {
 @Composable
 internal fun BodySignals14(past: Map<LocalDate, Double>, today: LocalDate) {
     val first = today.minusDays(13)
-    DayDots("Body signals", "of 100", first, List(14) { past[first.plusDays(it.toLong())] }, past, YLabel(25.0, "raised\nfrom 25"), today)
+    DayDots("Body signals", "of 100", first, List(14) { past[first.plusDays(it.toLong())] }, past, YLabel(25.0, "raised\nfrom 25"), today, onlyAbove = true)
 }
 
 /**
  * A dot per day from [first] under the average on its usual band; only the highest and the lowest are named and a day outside the usual is marked.
  * [past] gives the usual range (the last 14 values), null when it did not come. A week's dots are joined by a pale line; with [today]
- * the days run up to it and the line is the 7-day average.
+ * the days run up to it and the line is the 7-day average. With [onlyAbove] a low value is a good one, so only the days above the usual are marked.
  */
 @Composable
-internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<Double?>, past: Map<LocalDate, Double>?, ref: YLabel? = null, today: LocalDate? = null) {
+internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<Double?>, past: Map<LocalDate, Double>?, ref: YLabel? = null, today: LocalDate? = null, onlyAbove: Boolean = false) {
     val known = values.filterNotNull()
     if (known.isEmpty()) return EmptyPlot("$name: no readings in these days.")
     val mean = known.average().roundToInt().toDouble()
     val usual = remember(past) { past?.let { usualRange(it.values.toList()) } }
-    val out = values.indices.filter { i -> usual != null && values[i]?.let { it !in usual } == true }
+    val quiet = if (onlyAbove) usual?.let { Double.NEGATIVE_INFINITY..it.endInclusive } else usual // no mark in here
+    val mark = if (onlyAbove) "above" else "outside"
+    val out = values.indices.filter { i -> quiet != null && values[i]?.let { it !in quiet } == true }
     val average = remember(values) { if (today == null) emptyList() else average7(values) }
     val last = values.lastIndex.takeIf { today != null }
     val panels = remember(values, usual) {
         val points = slots(values)
         listOf(Panel(96.dp, valueScale(values, refs = listOfNotNull(ref))) {
             if (today == null) line(points, Tone.PALE)
-            days(points, usual, last)
+            days(points, quiet, last)
             if (today != null) line(slots(average))
             highLow(points, last) { whole(it.y!!) }
         })
@@ -570,13 +572,13 @@ internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<
             "$name, ${known.size} of ${values.size} days measured, average ${whole(mean)} $unit, " + when {
                 past == null -> "highest ${whole(known.max())}, lowest ${whole(known.min())}"
                 usual == null -> "learning your usual"
-                out.isEmpty() -> "no day outside your usual"
-                else -> "outside your usual: " + out.joinToString { "${date(it)} ${whole(values[it]!!)}" }
+                out.isEmpty() -> "no day $mark your usual"
+                else -> "$mark your usual: " + out.joinToString { "${date(it)} ${whole(values[it]!!)}" }
             },
             panels, if (today == null) weekTicks(first) else dateTicks(first, values.size).dropLast(1) + Tick(slot(values.lastIndex, values.size), "today"),
             rest = listOfNotNull(
-                "Line: 7-day average".takeIf { average.any { it != null } }, "● outside your usual".takeIf { out.isNotEmpty() },
-            ).joinToString(". ").ifEmpty { if (usual != null) "No day outside your usual" else "Tap or drag to read a day" },
+                "Line: 7-day average".takeIf { average.any { it != null } }, "● $mark your usual".takeIf { out.isNotEmpty() },
+            ).joinToString(". ").ifEmpty { if (usual != null) "No day $mark your usual" else "Tap or drag to read a day" },
             read = { x, _ ->
                 val i = (x * values.size).toInt().coerceAtMost(values.lastIndex)
                 val v = values[i]

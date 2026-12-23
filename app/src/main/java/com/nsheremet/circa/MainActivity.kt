@@ -1,10 +1,12 @@
 package com.nsheremet.circa
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -16,14 +18,21 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import com.nsheremet.circa.Prefs.askedBattery
+import com.nsheremet.circa.Prefs.ownColors
+import com.nsheremet.circa.Prefs.pureBlack
 import com.nsheremet.circa.Prefs.themeMode
 import com.nsheremet.circa.ui.App
+import com.nsheremet.circa.ui.chooseScheme
 import com.nsheremet.circa.ui.isDark
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +68,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             // The clock and battery follow the app's theme, which may differ from the system's.
             val dark = isDark(isSystemInDarkTheme(), themeMode)
+            // The window behind the page: the page's colour from the first frame on.
+            val page = chooseScheme(isSystemInDarkTheme(), themeMode, ownColors, pureBlack) { if (it) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this) }.surface.toArgb()
+            SideEffect { window.setBackgroundDrawable(ColorDrawable(page)) }
+            // The system remembers this for the start window of the next start; auto is the system's own theme. uiMode is in configChanges, so no page is lost.
+            LaunchedEffect(themeMode) {
+                getSystemService(UiModeManager::class.java).setApplicationNightMode(
+                    when (themeMode) { "light" -> UiModeManager.MODE_NIGHT_NO; "dark" -> UiModeManager.MODE_NIGHT_YES; else -> UiModeManager.MODE_NIGHT_AUTO },
+                )
+            }
             LaunchedEffect(dark) { SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }.let { enableEdgeToEdge(it, it) } }
             App(::hasPermissions, ::requestPermissions, link) { link = null }
         }

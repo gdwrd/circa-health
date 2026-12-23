@@ -130,6 +130,7 @@ import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -194,6 +195,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.nsheremet.circa.Prefs.lastSyncMs
@@ -266,12 +268,13 @@ private fun dayOf(d: JsonObject) = runCatching { LocalDate.parse(d["date"].str()
 
 /**
  * One load of Today, shown as one change. [asked] is the phone's day it was made on; [d] is `/today`, null when it did not come and none was saved,
- * and so is [journal]. [past] = the last days of what stands on a usual band here, whole numbers as they are shown; [temps] the nights' skin temperature.
+ * and so is [journal]. [past] = the last days of what stands on a usual band here, whole numbers as they are shown; [temps] the nights' skin temperature;
+ * null where the answer did not come: then no word about the usual stands there.
  */
 private data class TodayPage(
     val asked: LocalDate, val d: JsonObject?, val report: ReportCard?, val hold: Hold?, val journal: List<Entry>?, val entries: List<DayEntry>, val body: DayBody?,
     val things: List<String>, val medTime: String, val medStarted: String?, val birthSet: Boolean, val exp: JsonObject?,
-    val past: Map<String, List<Double>>, val temps: List<Double>, val syncMs: Long,
+    val past: Map<String, List<Double>?>, val temps: List<Double>?, val syncMs: Long,
 )
 
 private suspend fun loadToday(ctx: Context, asked: LocalDate): TodayPage = withContext(Dispatchers.Default) {
@@ -279,10 +282,10 @@ private suspend fun loadToday(ctx: Context, asked: LocalDate): TodayPage = withC
     val journal = async { Api.journal(ctx, 2)?.let(::parseJournal) }
     val settings = async { Api.settings(ctx) }
     val exp = async { Api.experiments(ctx).obj()?.get("active").obj() } // for the "Experiment today" row
-    val past = listOf("readiness", "sleep", "rhr", "hrv").map { k -> async { k to trend(Api.trends(ctx, k, 91))?.value.orEmpty().map { it.second.roundToInt().toDouble() } } }
+    val past = listOf("readiness", "sleep", "rhr", "hrv").map { k -> async { k to Api.trends(ctx, k, 91)?.let { j -> trend(j)?.value.orEmpty().map { it.second.roundToInt().toDouble() } } } }
     val d = Api.today(ctx).obj()
     val body = async { d?.let { dayBody(ctx, dayOf(it), it) } }
-    val temps = async { if (d?.get("temp").obj() == null) emptyList() else trend(Api.trends(ctx, "temp", 30))?.value.orEmpty().map { it.second } }
+    val temps = async { if (d?.get("temp").obj() == null) emptyList() else Api.trends(ctx, "temp", 30)?.let { j -> trend(j)?.value.orEmpty().map { it.second } } }
     // Hold my place: last night's sleep onset against the playback log. Read here, on the phone; nothing about it is sent.
     val hold = async {
         if (d == null || !ctx.holdPlace || !ctx.notificationAccess) null else Api.sleep(ctx, d["date"].str().orEmpty()).obj()?.get("session").obj()?.let { s ->
@@ -394,7 +397,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         val said = guess?.get("value").num()?.roundToInt()
         item {
             Column {
-                Hero(d, n, said, report, usualRange(p.past.getValue("readiness")), why, { haptic.tick(); why = !why }) { haptic.tick(); onReports() }
+                Hero(d, n, said, report, p.past["readiness"], why, { haptic.tick(); why = !why }) { haptic.tick(); onReports() }
                 AnimatedVisibility(why) { Why(d, p.past, p.medStarted, Modifier.padding(top = AppSpace.m)) }
             }
         }
@@ -483,12 +486,13 @@ private fun RingFigure(score: Int?, style: TextStyle, room: Dp) = Text(
 /** The answer first: the readiness ring, beside it the word, one sentence and the usual band; then "why" and the way into the day's report. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, usual: ClosedFloatingPointRange<Double>?, why: Boolean, onWhy: () -> Unit, onReports: () -> Unit) {
+private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, past: List<Double>?, why: Boolean, onWhy: () -> Unit, onReports: () -> Unit) {
     val c = AppTheme.colors
     val r = d["readiness"].obj()
     val score = r?.get("score").num()?.roundToInt()
     val calm = d["calm"].str() == "true"
     val sure = ringState(d["confidence"].obj()?.get("readiness").str())
+    val usual = past?.let(::usualRange)
     Column {
         Row(
             Modifier.fillMaxWidth().clip(AppShape.card).clickable(onClickLabel = "Why this score", onClick = onWhy).padding(vertical = AppSpace.s),
@@ -500,12 +504,14 @@ private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, usual: 
                 nights = n, animate = !calm,
                 label = "Readiness, ${if (calm) calmWord("readiness", score) else spokenScore(score, sure)}" + if (n < 14) ", learning your normal, $n of 14 nights" else "",
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // The ring does not grow with the font, so its words grow only as far as they fit.
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(if (n < 14) 1f else 1.3f))) { Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (calm) Text(calmWord("readiness", score), style = AppType.title, textAlign = TextAlign.Center, modifier = Modifier.width(100.dp))
                     else RingFigure(score, AppType.display, 108.dp)
                     Text("Readiness", style = AppType.footnote, color = c.secondaryLabel)
                     if (n < 14) Text("$n of 14 nights", style = AppType.tab, color = c.secondaryLabel)
-                }
+                } }
             }
             Column(Modifier.weight(1f).hero(), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                 // One verdict: the day's report replaces the coach line; the two never show together.
@@ -524,7 +530,7 @@ private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, usual: 
                         UsualBand(score.toDouble(), usual)
                         Text(if (calm) place else "usual ${rangeText(usual)}", style = AppType.footnote, color = c.secondaryLabel)
                     }
-                } else if (score != null) Text("Learning your usual", style = AppType.footnote, color = c.secondaryLabel)
+                } else if (score != null && past != null) Text("Learning your usual", style = AppType.footnote, color = c.secondaryLabel)
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -547,16 +553,16 @@ private fun TwoScores(d: JsonObject) {
     @Composable fun RowScope.half(key: String, name: String, fact: AnnotatedString?, unit: String, onOpen: () -> Unit) {
         val score = d[key].obj()?.get("score").num()?.roundToInt()
         val sure = ringState(d["confidence"].obj()?.get(key).str())
-        Row(
-            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(c.card).clickable(role = Role.Button, onClickLabel = "Open $name") { haptic.tick(); onOpen() }
-                .padding(horizontal = AppSpace.m, vertical = AppSpace.l),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m),
-        ) {
+        val box = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(c.card).clickable(role = Role.Button, onClickLabel = "Open $name") { haptic.tick(); onOpen() }
+            .padding(horizontal = AppSpace.m, vertical = AppSpace.l)
+        val ring = @Composable {
             ScoreRing(
                 (score ?: 0) / 100f, Modifier.size(56.dp), if (score == null) RingState.EMPTY else sure ?: RingState.SOLID, animate = !calm,
                 label = if (calm) calmWord(key, score) else spokenScore(score, sure),
             ) { if (!calm) RingFigure(score, AppType.subhead.copy(fontWeight = FontWeight.SemiBold), 38.dp) }
-            Column(Modifier.weight(1f)) {
+        }
+        val words = @Composable {
+            Column {
                 Text(name, style = AppType.footnote, color = c.secondaryLabel)
                 if (calm) Text(calmWord(key, score), style = AppType.headline, modifier = Modifier.clearAndSetSemantics {}) // the ring says it
                 else {
@@ -565,6 +571,9 @@ private fun TwoScores(d: JsonObject) {
                 }
             }
         }
+        // Beside the ring a large font would break "Activity" and "7,420" in the middle.
+        if (LocalDensity.current.fontScale >= 1.3f) Column(box, Arrangement.spacedBy(AppSpace.s)) { ring(); words() }
+        else Row(box, Arrangement.spacedBy(AppSpace.m), Alignment.CenterVertically) { ring(); words() }
     }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(AppShape.card), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         half("sleep", "Sleep", asleep?.let { circa(it) }, "asleep") { ctx.openLink("sleep") }
@@ -575,7 +584,7 @@ private fun TwoScores(d: JsonObject) {
 
 /** The last readings, each on its usual band where its days are known; a row opens its trend, blood oxygen the Sleep tab, heart rate and stress the Body tab. [hr] = today's pulse, null when it did not load. */
 @Composable
-private fun Vitals(d: JsonObject, past: Map<String, List<Double>>, temps: List<Double>, hr: List<Double>?) {
+private fun Vitals(d: JsonObject, past: Map<String, List<Double>?>, temps: List<Double>?, hr: List<Double>?) {
     val ctx = LocalContext.current
     val open = LocalOpenTrend.current
     val inputs = d["inputs"].obj()
@@ -583,15 +592,18 @@ private fun Vitals(d: JsonObject, past: Map<String, List<Double>>, temps: List<D
     // At the precision shown, so that the word never disagrees with the figures.
     fun tenth(v: Double) = (v * 10).roundToInt() / 10.0
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        SectionTitle("Vitals", "thick is your usual")
+        SectionTitle("Vitals", "thick is your usual".takeIf { listOf(past["rhr"], past["hrv"], temps).any { it?.let(::usualRange) != null } })
         Group {
             listOf(Triple("rhr", "Resting heart rate", "bpm"), Triple("hrv", "HRV", "ms")).forEach { (k, name, unit) ->
                 val v = inputs?.get(k).num()?.roundToInt()
-                BandRow(name, v?.toDouble(), v?.toString() ?: "—", unit, usualRange(past.getValue(k)), limits = k == "rhr") { open(k) }
+                val days = past[k]
+                if (days == null) GroupRow(name, value = v?.let { "$it $unit" } ?: "—") { open(k) }
+                else BandRow(name, v?.toDouble(), v?.toString() ?: "—", unit, usualRange(days), limits = k == "rhr") { open(k) }
             }
             // `/today` sends null without a temperature ring, so nothing draws.
             d["temp"].obj()?.get("median").num()?.let { t ->
-                BandRow("Skin temperature", tenth(t), "%.1f".format(t), "°C", usualRange(temps.map(::tenth)), format = { "%.1f".format(it) }) { open("temp") }
+                if (temps == null) GroupRow("Skin temperature", value = "%.1f °C".format(t)) { open("temp") }
+                else BandRow("Skin temperature", tenth(t), "%.1f".format(t), "°C", usualRange(temps.map(::tenth)), format = { "%.1f".format(it) }) { open("temp") }
             }
             val spo2 = now?.get("spo2").num()?.roundToInt()
             GroupRow("Blood oxygen", if (spo2 != null) "Latest reading" else "No reading in the last 24 hours", value = spo2?.let { "$it %" } ?: "—") { ctx.openLink("sleep") }
@@ -811,7 +823,7 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
 
 /** Why a score is what it is, for each of the three: its contributors, the lowest first, then how it is made; readiness adds your guesses and the medication note. */
 @Composable
-private fun Why(d: JsonObject, past: Map<String, List<Double>>, medStarted: String?, modifier: Modifier) {
+private fun Why(d: JsonObject, past: Map<String, List<Double>?>, medStarted: String?, modifier: Modifier) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val names = listOf("Readiness", "Sleep", "Activity")
@@ -833,7 +845,7 @@ private fun Why(d: JsonObject, past: Map<String, List<Double>>, medStarted: Stri
                 val m = measured[k]
                 key(which, k) {
                     Contributor(
-                        NAMES[k] ?: k, v.num()?.roundToInt(), CONTRIBUTOR_INFO[k], m?.first?.roundToInt(), m?.let { usualRange(past.getValue(it.second)) }, m?.third.orEmpty(),
+                        NAMES[k] ?: k, v.num()?.roundToInt(), CONTRIBUTOR_INFO[k], m?.first?.roundToInt(), m?.let { past[it.second] }?.let(::usualRange), m?.third.orEmpty(),
                         estimate = k == "sleep",
                     )
                 }

@@ -629,7 +629,7 @@ internal fun Regularity(score: Double?, week: List<Pair<LocalDate, JsonObject?>>
     Plot(
         "Bed and wake times: " + rows.joinToString { (day, n) -> "${dayName(day)} ${said(n).replace("–", " to ")}" },
         panels, noonTicks(lo, hi), Modifier.padding(AppSpace.l),
-        lines = if (learning) emptyList() else listOf(VLine(part(bed), "usually ${noonClock(bed)}"), VLine(part(up), noonClock(up))),
+        lines = if (learning) emptyList() else listOf(VLine(part(bed), noonClock(bed)), VLine(part(up), noonClock(up))),
         rest = "Tap a night for its times",
         read = { _, y -> rows[(y * rows.size).toInt().coerceAtMost(rows.lastIndex)].let { (day, n) -> Reading(null, "${dayName(day)}, ${said(n)}") } },
     )

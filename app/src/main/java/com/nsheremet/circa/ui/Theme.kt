@@ -8,6 +8,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -474,14 +476,14 @@ internal fun DayPicker(date: LocalDate, scores: Map<LocalDate, Int>, score: Stri
     val list = rememberLazyListState(if (back > 6) middle else 0)
     LaunchedEffect(date) {
         snapshotFlow { list.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }.let { l ->
-            // An eighth of slack: seven rounded slots may be a few pixels wider than the row.
-            if (l.visibleItemsInfo.any { it.index == back && it.offset >= -it.size / 8 && it.offset + it.size * 7 / 8 <= l.viewportEndOffset }) return@LaunchedEffect
+            if (l.visibleItemsInfo.any { it.index == back && it.offset >= 0 && it.offset + it.size <= l.viewportEndOffset }) return@LaunchedEffect
         }
         if (reduce) list.scrollToItem(middle) else list.animateScrollToItem(middle)
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val slot = maxOf(maxWidth / 7, 48.dp)
-        LazyRow(Modifier.fillMaxWidth().selectableGroup(), list, reverseLayout = true) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        // Whole pixels, and a row of exactly seven of them: no part of an eighth day, at any width. It comes to rest on a whole day.
+        val slot = with(LocalDensity.current) { (constraints.maxWidth / 7).toDp() }
+        LazyRow(Modifier.width(slot * 7).selectableGroup(), list, reverseLayout = true, flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start)) {
             items(DAYS_BACK + 1) { i ->
                 val day = today.minusDays(i.toLong())
                 val selected = day == date

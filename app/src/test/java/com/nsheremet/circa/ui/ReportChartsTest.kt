@@ -129,7 +129,8 @@ class ReportChartsTest {
     private val signals = past(today, 6, 9, 0, 4, 12, 8, 5, 10, 7, 3, 9, 14, 11, 6, 8, 10, 22, 38, 31, 9)
     @Test fun bodySignals() {
         rule.shot("c9", "body-signals") { BodySignals14(signals, today) }
-        spoken("Body signals, 14 of 14 days measured, average 13 of 100, outside your usual: ")
+        spoken("Body signals, 14 of 14 days measured, average 13 of 100, above your usual: ")
+        rule.onNodeWithContentDescription("${dayName(today.minusDays(10))} 3", substring = true).assertDoesNotExist() // low is good: no mark
     }
     @Test fun bodySignalsLargeFont() = rule.shot("c9", "body-signals-font-1.3", 1.3f) { BodySignals14(signals.filterKeys { it != today.minusDays(6) }, today) }
     @Test fun bodySignalsWithoutReadings() {

@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -311,14 +312,17 @@ internal fun Plot(
         }
     }
     Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken; reading?.let { stateDescription = it.text } }) {
-        if (read != null || rest.isNotEmpty()) Text(
-            buildAnnotatedString {
-                append(reading?.text ?: rest)
-                if (reading == null) rest.indexOf('●').let { if (it >= 0) addStyle(SpanStyle(scheme.tertiary), it, it + 1) }
-            },
-            style = direct, color = if (reading != null) scheme.onSurface else scheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = AppSpace.xs),
-        )
+        if (read != null || rest.isNotEmpty()) Box(Modifier.padding(bottom = AppSpace.xs)) {
+            // It wraps at a large font, and keeps its room under a reading, so the plot does not move.
+            Text(
+                buildAnnotatedString {
+                    append(rest)
+                    rest.indexOf('●').let { if (it >= 0) addStyle(SpanStyle(scheme.tertiary), it, it + 1) }
+                },
+                Modifier.alpha(if (reading == null) 1f else 0f), style = direct, color = scheme.onSurfaceVariant,
+            )
+            reading?.let { Text(it.text, style = direct, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
         Box(Modifier.fillMaxWidth().height(with(density) { frame.height.toDp() }).then(touch)) {
             Canvas(Modifier.matchParentSize()) {
                 val right = size.width - frame.right

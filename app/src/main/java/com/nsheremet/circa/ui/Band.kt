@@ -3,6 +3,7 @@ package com.nsheremet.circa.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -161,7 +162,13 @@ internal fun BandRow(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(usualText(value, usual, format), style = AppType.subhead, color = c.secondaryLabel)
+                    val line = usualText(value, usual, format)
+                    val measurer = rememberTextMeasurer()
+                    BoxWithConstraints {
+                        // The range on its own line needs no dot before it.
+                        val fits = measurer.measure(line, AppType.subhead).size.width <= constraints.maxWidth
+                        Text(if (fits) line else line.replace(" · ", "\n"), style = AppType.subhead, color = c.secondaryLabel)
+                    }
                     if (remark != null) Text(remark, style = AppType.subhead, color = c.secondaryLabel)
                 }
                 if (usual != null) UsualBand(value, usual, limits = format.takeIf { limits })

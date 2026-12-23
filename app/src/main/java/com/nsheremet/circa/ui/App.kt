@@ -1,5 +1,6 @@
 package com.nsheremet.circa.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,6 +71,7 @@ import com.nsheremet.circa.Prefs.hasStoredGoals
 import com.nsheremet.circa.Prefs.sleepNeedHours
 import com.nsheremet.circa.Prefs.stepGoal
 import com.nsheremet.circa.Prefs.vmUrl
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlin.math.roundToInt
@@ -90,6 +92,27 @@ private const val TABS = "tabs"
 /** The chosen day when the app comes back: a [date] that was today when the app was [left] is today again, any other stays. */
 internal fun dayOnReturn(date: LocalDate, left: LocalDate, now: LocalDate): LocalDate = if (date == left) now else date
 
+/** Sends goals the server does not hold yet, then copies the server's down. Goals changed on the phone while an answer is on its way are newer than it, and stay. */
+internal suspend fun loadGoals(ctx: Context) {
+    if (ctx.vmUrl.isBlank()) return
+    fun goals() = ctx.stepGoal to ctx.sleepNeedHours
+    val before = goals()
+    if (!ctx.goalsPushed && ctx.hasStoredGoals) {
+        val sent = Api.patchSettings(ctx, mapOf(
+            "step_goal" to JsonPrimitive(ctx.stepGoal.coerceIn(1000, 100000)),
+            "sleep_need_min" to JsonPrimitive((ctx.sleepNeedHours * 60).roundToInt().coerceIn(240, 720)),
+        )) != null
+        if (sent && goals() == before) ctx.goalsPushed = true
+    }
+    val s = Api.settings(ctx) ?: return
+    if (goals() != before) return
+    if (!ctx.hasStoredGoals) ctx.goalsPushed = true
+    if (ctx.goalsPushed) {
+        (s["step_goal"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.stepGoal = it.roundToInt() }
+        (s["sleep_need_min"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.sleepNeedHours = it.toFloat() / 60 }
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pair<String, String?>?, onLinkHandled: () -> Unit) {
@@ -103,19 +126,7 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
         // Re-detect on every tab change so a URL/token edited in Settings takes effect.
         LaunchedEffect(route, tab) { backend = Api.cached(ctx) ?: Api.hasBackend(ctx) }
         // Same steps as Settings › You, once at start, so Activity shows the server's goal without opening Settings.
-        LaunchedEffect(Unit) {
-            if (ctx.vmUrl.isBlank()) return@LaunchedEffect
-            if (!ctx.goalsPushed && ctx.hasStoredGoals) ctx.goalsPushed = Api.patchSettings(ctx, mapOf(
-                "step_goal" to JsonPrimitive(ctx.stepGoal.coerceIn(1000, 100000)),
-                "sleep_need_min" to JsonPrimitive((ctx.sleepNeedHours * 60).roundToInt().coerceIn(240, 720)),
-            )) != null
-            val s = Api.settings(ctx) ?: return@LaunchedEffect
-            if (!ctx.hasStoredGoals) ctx.goalsPushed = true
-            if (ctx.goalsPushed) {
-                (s["step_goal"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.stepGoal = it.roundToInt() }
-                (s["sleep_need_min"] as? JsonPrimitive)?.doubleOrNull?.let { ctx.sleepNeedHours = it.toFloat() / 60 }
-            }
-        }
+        LaunchedEffect(Unit) { saves.withLock { loadGoals(ctx) } }
         fun go(t: TabItem) {
             nav.popBackStack(TABS, inclusive = false) // whatever stands over the tabs, Settings on top of Reports too
             tab = t
