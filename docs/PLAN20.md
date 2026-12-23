@@ -43,11 +43,11 @@ T12. **Report pages are the place for sentences.** The body of a day or week rep
 
 D1. The app already opens things in place with a chevron: the stage rows on Sleep, the Tonight card, "Why this score", the month card on Trends, the effect cards on Insights. That is the one way. There is one shared composable for it in `ui/Parts.kt`; if the existing uses are separate copies, make one from them and use it everywhere, do not write a second. No bottom sheets and no tooltips are added for this.
 
-D2. A card opens by a tap on its title row (the chevron sits there). The chart area keeps tap and drag for its readout. A row with a "›" that leads to another page keeps leading there and does not also open.
+D2. A card opens by a tap on its title row (the chevron sits there), and the opened part comes directly under that row, before the chart: a tap answers where the finger is. The chart area keeps tap and drag for its readout. A row with a "›" that leads to another page keeps leading there and does not also open.
 
 D3. Closed is the default. The state survives a tab switch (`rememberSaveable`) and is not stored between launches. Opening takes at most 180 ms and is instant when `still(ctx)` is true.
 
-D4. The opened part holds, in this order: the range and status in words, the second finding, how to read the chart, the note on method. It is plain small text, not a second card.
+D4. The opened part holds, in this order: the range and status in words, the second finding, how to read the chart, the note on method. It is plain small text, not a second card. It holds only what the closed card does not show: the opened part never repeats the surface.
 
 ## Rules for marks on charts
 
