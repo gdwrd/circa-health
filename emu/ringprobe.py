@@ -19,6 +19,14 @@
   python ringprobe.py fault-select 12              a1 13: which word the next HardFault leaves in the latch's lr
                                                    (ca0006); 255 reads it back.  Back to 0 at every restart.
 
+  Only on the R09 probe build RT09_3.10.22_ca0000 (patch_r09_probe.py, docs/newfw/PROBE.md):
+  python ringprobe.py regs                         every register the docs ask for: chips, pads, watchdogs, clocks, battery
+  python ringprobe.py i2c 0x19 0x0f 1              a1 17: registers of the chip at 0x19 (accelerometer), 0x33 (optical), 0x07 (charger)
+  python ringprobe.py word 0x40000130 1            a1 18: 32-bit peripheral registers (those in patch_r09_probe.WORDS)
+  python ringprobe.py clock 3600                   the ring's low-speed clock against this PC's over so many seconds
+  python ringprobe.py light 25 raw.csv             stock's heart-rate measurement (69 01) with the raw light copied (a1 19) into a
+                                                   file (ms,hex) and summed up; --codes 20,40,60 holds the LED at each code in turn
+
 Ring address: --addr, else RING_ADDR, else 31:37:42:30:68:07.  RESP=1 writes with response, V2=1 also logs de5bf729.
 """
 import argparse, asyncio, collections, os, re, struct, sys, time
@@ -35,6 +43,16 @@ DUMP_RANGES = ((0x000000, 0x1000), (0x800000, 0x3000), (0x848000, 0x6000), (0x87
 STREAM = {(0xA1, 0x0C): "light", (0xA1, 0x05): "motion"}
 REC_MAGIC = 0x48535243
 FRAME = {1: ("r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr"), 2: ("mode", "reason", "r2", "r3", "r4", "r5", "r6", "r7")}
+PROBE = "RT09_3.10.22_ca0000"
+ACCEL, OPTIC, CHARGER = 0x19, 0x33, 0x07
+# What regs reads.  Accelerometer: not 28..2D (each read takes a sample out of stock's queue) nor 37..3B (reading clears the interrupt).
+REGS = ((ACCEL, 0x0D, 3), (ACCEL, 0x20, 7), (ACCEL, 0x2E, 9), (ACCEL, 0x3C, 4), (OPTIC, 0x00, 2), (OPTIC, 0x40, 10), (OPTIC, 0x4A, 10), (OPTIC, 0x54, 4),
+        (CHARGER, 0x00, 10), (CHARGER, 0x0A, 1))
+REG_WORDS = (("RTC", 0x40000100, 13), ("AON watchdog control", 0x40000190, 1), ("clocks", 0x40000210, 10), ("pin functions", 0x40000280, 10),
+             ("clock dividers", 0x4000035C, 2), ("GPIO interrupt setup", 0x40001030, 6), ("GPIO levels", 0x40001050, 1), ("watchdog", 0x40006000, 1),
+             ("I2C setup", 0x40015000, 4), ("I2C speed", 0x40015014, 4), ("I2C state", 0x40015070, 4))
+PADS = (("I2C SCL", 0xC8), ("I2C SDA", 0xCA), ("accelerometer", 0xCC), ("battery", 0xCE), ("charger", 0xA6), ("optical", 0xA8))    # AON registers
+BATTERY, LIMITS, PM, PAD_WAKES = 0x209CDC, 0x2089E0, 0x200788, 0x20E7E8     # RAM: battery block, proximity air / finger, power manager, our two counters
 FAULT_SPIN = 0x83FD28           # patch_fw.FAULT_SPIN (ca0006): the fault hook's b ., latched as pc after a HardFault;
                                 # + 2 = its spin for a word of 0 (lr = EXC_RETURN: a latched lr of 0 is lost at boot)
 R09_FAULT_SPIN = 0x847CEC       # patch_r09_full.FAULT_SPIN: the same hook in the R09 images (ca0002 and later)
@@ -106,12 +124,14 @@ class Ring:
         self.addr, self.client, self.rx, self.t0 = addr, None, asyncio.Queue(), time.monotonic()
         self.gone, self.counts, self.samples, self.last = asyncio.Event(), collections.Counter(), collections.Counter(), {}
         self.echo = False                   # plan mode: print packets as they arrive instead of queueing them
+        self.light = None                   # light: a list takes every light and 69 packet as (ms, packet)
 
     def now(self) -> float:
         return time.monotonic() - self.t0
 
     def on(self, _, d) -> None:
         d = bytes(d)
+        if self.light is not None and (d[:2] == b"\xa1\x0c" or d[0] == 0x69): return self.light.append((round(1000 * self.now()), d))
         k = STREAM.get((d[0], d[1]))
         if not k: return print(f"{self.now():7.2f} <- {d.hex()}") if self.echo else self.rx.put_nowait(d)
         sec = int(self.now())
@@ -220,6 +240,122 @@ async def read(ring: Ring, addr: int, length: int, sink, done: int = 0, retries:
         if show and (done % 0x300 < 12 or done == length): print(f"  {done}/{length} bytes ({100 * done // length}%)", flush=True)
 
 
+async def probe_gate(ring: Ring) -> None:
+    fw = await ring.text(FW_REV)
+    if fw != PROBE: raise SystemExit(f"this needs the probe build {PROBE}; the ring reports {fw or 'nothing'}. Nothing was sent.")
+
+
+async def i2c(ring: Ring, chip: int, reg: int, n: int) -> tuple:
+    """a1 17: (n registers of a chip from reg on, polls until the bus was idle after stock's read)."""
+    d = (await ring.ask(pkt(bytes([0xA1, 0x17, chip, reg, n])), 0x17))[0]
+    if d[2] != n: raise ValueError(f"ring {'refused' if d[2] == 0xFF else 'got no answer from the chip for'} {n} registers at {reg:#x} of {chip:#x}")
+    return d[5:5 + n], d[3] | d[4] << 8
+
+
+async def words(ring: Ring, addr: int, count: int) -> list:
+    """a1 18, 3 words a request."""
+    out = []
+    for a in range(addr, addr + 4 * count, 12):
+        n = min(3, (addr + 4 * count - a) // 4)
+        d = (await ring.ask(pkt(bytes([0xA1, 0x18]) + struct.pack("<IB", a, n)), 0x18))[0]
+        if d[2] != n: raise ValueError(f"ring refused {n} words at {a:#x} (not in patch_r09_probe.WORDS)")
+        out += struct.unpack_from(f"<{n}I", d, 3)
+    return out
+
+
+async def regs(ring: Ring) -> None:
+    print(time.strftime("%Y-%m-%d %H:%M:%S"))
+    for chip, reg, n in REGS:
+        try: print("chip %02x from %02x  %s  (bus busy for %d polls after the read)" % (chip, reg, *(lambda v, p: (v.hex(" "), p))(*await i2c(ring, chip, reg, n))))
+        except ValueError as e: print(f"  {e}")
+    for name, addr, n in REG_WORDS: print(f"{name} {addr:#x}  " + " ".join(f"{v:08x}" for v in await words(ring, addr, n)))
+    for name, reg in PADS: print(f"pad {name}  AON {reg:#x} = {(await ring.aon(reg, 1))[reg]:#06x}")
+    print(decode_aon(await ring.aon(0x1C0, 12) | await ring.aon(0x14, 1)))
+    async def ram(addr: int, n: int) -> bytes:
+        if (v := await ring.peek(addr, n)) is None: raise IOError(f"no answer for {addr:#x}")
+        return v
+    print("battery %d mV, %d %%" % (*struct.unpack_from("<2xH", await ram(BATTERY, 4)), (await ram(BATTERY + 0xC, 1))[0]))
+    print("proximity limits: air %d, finger %d" % struct.unpack("<IB", await ram(LIMITS, 5)))
+    print("deep sleep: %d wake-ups, last wake-up at %d, last sleep at %d (low-speed clock)" % struct.unpack("<I4xII", await ram(PM + 0xC, 8) + await ram(PM + 0x14, 8)))
+    print("woken by the accelerometer's pin %d times, by the charger's %d" % struct.unpack("<HH", await ram(PAD_WAKES, 4)))
+
+
+async def clock(ring: Ring, seconds: float) -> float:
+    """The low-speed clock in Hz.  Each end is the quickest of five reads, taken at the middle of its round trip."""
+    async def now() -> tuple:
+        best = None
+        for _ in range(5):
+            t = time.monotonic()
+            v = (await words(ring, 0x40000130, 1))[0]
+            if not best or time.monotonic() - t < best[2]: best = (t + time.monotonic()) / 2, v, time.monotonic() - t
+        return best
+    scale = (await words(ring, 0x4000010C, 1))[0] + 1
+    (t1, v1, d1), _, (t2, v2, d2) = await now(), await asyncio.sleep(seconds), await now()
+    hz = (v2 - v1 & 0xFFFFFFFF) * scale / (t2 - t1)
+    print(f"{hz:.1f} Hz over {t2 - t1:.1f} s, at most {hz * (d1 + d2) / 2 / (t2 - t1):.1f} Hz off")
+    return hz
+
+
+def light_reads(packets: list) -> list:
+    """The a1 0c packets put together: (ms, read number, samples a frame, slots, extras, registers 40..46, data); incomplete reads left out."""
+    out = []
+    for ms, d in packets:
+        if d[:2] != b"\xa1\x0c": continue
+        if d[2] == 0: out.append([ms, d[3], d[5], d[6], d[7], d[8:15], b"", d[4]])
+        elif out: out[-1][6] += d[3:3 + d[2]]
+    return [tuple(r[:7]) for r in out if len(r[6]) == r[7]]
+
+
+def light_report(packets: list) -> str:
+    """Level per LED setting, and which way the light goes fast: blood comes in quickly and leaves slowly, so the steep side of the wave is the heartbeat."""
+    runs, last = [], None               # reads in a row with one setting: [setting, green samples, proximity]
+    for ms, n, per, slots, extras, r, data in light_reads(packets):
+        if slots != 1 or not per: continue
+        size = 2 * (per + extras)
+        if (r, n) != last: runs.append([r, [], []])
+        last = r, n + 1 & 0xFF
+        for f in range(0, len(data), size):
+            v = struct.unpack_from(f">{per + extras}H", data, f)
+            runs[-1][1] += v[:per]
+            runs[-1][2].append(v[-1])
+    lines, best = [], []
+    for r, green, prox in runs:
+        green = green[10:]              # the first two frames may still be of the setting before
+        if len(green) < 10: continue
+        lines.append(f"slot 0 {r[:4].hex(' ')} (LED code {r[2]:02x}, gain {r[3] >> 4:x}): {len(green)} samples, light {min(green)}..{max(green)}, "
+                     f"mean {sum(green) / len(green):.0f}; proximity {min(prox) >> 8}..{max(prox) >> 8}")
+        best = max(best, green, key=len)
+    if len(best) < 125: return "\n".join(lines + ["no 5 s with one LED setting: nothing said about the heartbeat"])
+    steps = [b - a for a, b in zip(best, best[1:])]
+    mean = sum(steps) / len(steps)
+    spread = (sum((s - mean) ** 2 for s in steps) / len(steps)) ** 0.5
+    skew = sum((s - mean) ** 3 for s in steps) / len(steps) / spread ** 3 if spread else 0
+    return "\n".join(lines + [f"at a heartbeat the light {'RISES' if skew > 0 else 'FALLS'} (skew of the steps {skew:+.2f}"
+                              + (", too small to be sure: look at the file" if abs(skew) < 0.3 else "") + ")"])
+
+
+async def light(ring: Ring, seconds: float, out: str, codes: list, spo2: bool = False) -> None:
+    """Stock's 69 01 (69 03: blood oxygen) with its queue reads copied; ends it whatever happens.  Stock itself ends it after about 30 s."""
+    ring.light = []
+    try:
+        await ring.send(pkt(b"\x69\x03" if spo2 else b"\x69\x01"))
+        for code in codes or [0]:
+            await ring.ask(pkt(bytes([0xA1, 0x19, 255, code])), 0x19)
+            await asyncio.sleep(seconds / len(codes or [0]) / 2)
+            if code == (codes or [0])[0]:
+                print("optical chip 40..57 while measuring  " + " ".join([(await i2c(ring, OPTIC, r, n))[0].hex(" ") for r, n in ((0x40, 10), (0x4A, 10), (0x54, 4))]))
+            await asyncio.sleep(seconds / len(codes or [0]) / 2)
+    finally:
+        try:
+            for end in (b"\xa1\x19", b"\x6a\x03" if spo2 else b"\x6a\x01"): await ring.send(pkt(end))
+            await asyncio.sleep(0.5)
+        finally:
+            with open(out, "w", encoding="utf-8") as f: f.writelines(f"{ms},{d.hex()}\n" for ms, d in ring.light)
+    print(light_report(ring.light))
+    if (refused := next((d for _, d in ring.light if d[0] == 0x69 and d[2]), None)):
+        print(f"the ring said {refused.hex()}: byte 2 = 1 on the charger or not worn, 2 no factory calibration")
+
+
 async def dumpall(ring: Ring, out: str) -> None:
     """DUMP_RANGES into out/<start>.bin, each file resumed at its size, and out/info.txt (no Bluetooth address)."""
     stamp = lambda: time.strftime("%Y-%m-%d %H:%M:%S")
@@ -287,6 +423,13 @@ async def main() -> None:
     p = sub.add_parser("crash"); p.add_argument("--clear", action="store_true")
     p = sub.add_parser("aon"); p.add_argument("reg", type=lambda s: int(s, 0)); p.add_argument("count", type=lambda s: int(s, 0))
     p = sub.add_parser("fault-select"); p.add_argument("n", type=lambda s: int(s, 0), choices=range(256), metavar="n")
+    sub.add_parser("regs")
+    p = sub.add_parser("i2c"); [p.add_argument(k, type=lambda s: int(s, 0)) for k in ("chip", "reg", "count")]
+    p = sub.add_parser("word"); [p.add_argument(k, type=lambda s: int(s, 0)) for k in ("addr", "count")]
+    p = sub.add_parser("clock"); p.add_argument("seconds", type=float)
+    p = sub.add_parser("light"); p.add_argument("seconds", type=float); p.add_argument("file")
+    p.add_argument("--codes", type=lambda s: [int(c, 16) for c in s.split(",")], default=[], metavar="hex,hex", help="LED codes 01..7f to hold in turn")
+    p.add_argument("--spo2", action="store_true", help="blood oxygen (69 03) instead: red and infrared, two frames a read")
     a = ap.parse_args()
     if a.cmd == "scan":
         from bleak import BleakScanner
@@ -324,6 +467,13 @@ async def main() -> None:
             with open(a.file, "ab") as f:
                 await read(ring, a.addr, a.len, lambda b: (f.write(b), f.flush()), done)
         elif a.cmd == "dumpall": await dumpall(ring, a.dir)
+        elif a.cmd in ("regs", "i2c", "word", "clock", "light"):
+            await probe_gate(ring)
+            if a.cmd == "regs": await regs(ring)
+            elif a.cmd == "i2c": print("%s  (bus busy for %d polls after the read)" % (lambda v, p: (v.hex(" "), p))(*await i2c(ring, a.chip, a.reg, a.count)))
+            elif a.cmd == "word": print(" ".join(f"{v:08x}" for v in await words(ring, a.addr, a.count)))
+            elif a.cmd == "clock": await clock(ring, a.seconds)
+            else: await light(ring, a.seconds, a.file, a.codes, a.spo2)
         elif a.cmd == "aon":
             v = await ring.aon(a.reg, a.count)
             print("a1 12 not supported (firmware before ca0004)" if v is None else "\n".join(f"{r:#05x}  {x:#06x}" for r, x in v.items()))

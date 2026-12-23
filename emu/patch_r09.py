@@ -57,6 +57,17 @@ reply:
 """
 
 
+def seal(img: bytearray) -> bytes:
+    """The finished image: lengths, digest and byte sum made true."""
+    assert len(img) <= MAX_FILE
+    struct.pack_into("<I", img, WRAP + 8, len(img) - WRAP - HDR)        # Realtek header: payload length
+    assert struct.unpack_from("<H", img, WRAP + 2)[0] == 0x0981         # left as stock: the firmware clears "not ready" itself
+    img[WRAP + DIGEST:WRAP + DIGEST + 32] = digest(img)
+    struct.pack_into("<II", img, 4, len(img) - WRAP, len(img) - WRAP)   # wrapper: length, twice
+    struct.pack_into("<I", img, 0x0C, sum(img[WRAP:]) & 0xFFFFFFFF)     # wrapper: byte sum of everything after it
+    return bytes(img)
+
+
 def patch(stock: bytes) -> bytes:
     assert hashlib.sha256(stock).hexdigest() == STOCK_SHA256, "not the stock RT09_3.10.22_260420.bin"
     img = bytearray(stock)
@@ -71,13 +82,7 @@ def patch(stock: bytes) -> bytes:
     img[off(UNKNOWN_SUB):off(UNKNOWN_SUB) + 4] = asm(f"bl 0x{new_addr:x}", UNKNOWN_SUB)
     img += asm(CMD, new_addr)
     while len(img) % 4: img.append(0xFF)
-    assert len(img) <= MAX_FILE
-    struct.pack_into("<I", img, WRAP + 8, len(img) - WRAP - HDR)        # Realtek header: payload length
-    assert struct.unpack_from("<H", img, WRAP + 2)[0] == 0x0981         # left as stock: the firmware clears "not ready" itself
-    img[WRAP + DIGEST:WRAP + DIGEST + 32] = digest(img)
-    struct.pack_into("<II", img, 4, len(img) - WRAP, len(img) - WRAP)   # wrapper: length, twice
-    struct.pack_into("<I", img, 0x0C, sum(img[WRAP:]) & 0xFFFFFFFF)     # wrapper: byte sum of everything after it
-    return bytes(img)
+    return seal(img)
 
 
 if __name__ == "__main__":
