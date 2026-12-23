@@ -211,6 +211,23 @@ def test_update_installs_the_probe_from_stock_and_from_ca0005_and_goes_back(buil
         assert v1[:15] == b"\x933.10.22_ca0000" and who[2] == 1 and who[5] == 0x44 and v2[:15] == b"\x933.10.22_260420" and no == ca1.A1FF
 
 
+def test_update_installs_ca0005_over_the_probe_and_ca0005_behaves():
+    # The way back in one step: version, log, wear state, motion stream, the temperature as measured, and none of the probe's commands.
+    ca5, version, log0e = full_tests.IMAGE[5].read_bytes(), full_tests.VERSION, full_tests.LOG0E
+    temp, temp_off = bytes([0x69, 0x0B]), bytes([0x6A, 0x0B])
+    e, flags = full_tests.update(CA, [(2000, cmdmap.SET_TIME), (2300, version), (2500, chip(ACCEL, 0x0F, 1)), (3000, ca5), (14000, version), (14300, bytes([0xA1, 0x11])),
+        (14600, chip(ACCEL, 0x0F, 1)), (15000, full_tests.ON), (18000, full_tests.OFF), (20000, HR), (27000, full_tests.WEAR_ASK), (27500, HR_OFF),
+        (30000, temp), (62000, temp_off), (240000, log0e)], 242000, lambda e: (rests(e), setattr(e, "skin_c", 33.0)))
+    assert e.resets == 1 and e.ota["state"] == 5 and flags == [0xFFFF] + full_tests.INSTALLED and not e.hung
+    assert [n[:15] for n in full_tests.words(e) if n[0] == 0x93] == [b"\x933.10.22_ca0000", b"\x933.10.22_ca0005"]
+    assert bytes(e.uc.mem_read(ca1.BASE + 4, len(ca5) - ca1.WRAP - 4)) == ca5[ca1.WRAP + 4:]
+    assert [n[2] for n in a1(e, 0x11)] == list(range(6)) and len(a1(e, 0x17)) == 1 and e.notified.count(ca1.A1FF) == 1
+    assert len(a1(e, 0x14)) > 10 and [n[2] for n in a1(e, 0x0F)] == [1]                  # the motion stream; worn
+    assert {n[3] for n in e.notified if n[:2] == temp} - {0} == {130}                     # 33.0 C as measured; stock sends 0xA6
+    oldest, seq, busy = full_tests.status(a1(e, 0x0E)[0])
+    assert (oldest, busy) == (0, 0) and seq >= 2                                          # a minute at a time into the motion log
+
+
 def test_damaged_probe_is_not_installed(built):
     e, flags = full_tests.update(STOCK, [(3000, ca1.flip(built)), (14000, full_tests.VERSION)], 16000)
     assert e.resets == 1 and flags == [0xFFFF, 0x0981] and full_tests.words(e)[0][:15] == b"\x933.10.22_260420"
@@ -220,6 +237,13 @@ def test_damaged_probe_is_not_installed(built):
 @full_tests.KERNELS
 def test_the_probe_installs_and_answers_on_the_ring_flash(kernel):
     full_tests.test_update_on_the_ring_flash_installs_restarts_and_answers(kernel, "ca0000")
+
+
+@full_tests.on_the_ring
+@full_tests.KERNELS
+def test_ca0005_installs_over_the_probe_on_the_ring_flash(kernel, monkeypatch):
+    monkeypatch.setattr(full_tests, "CA1", CA)          # the image the ring starts on
+    full_tests.test_update_on_the_ring_flash_installs_restarts_and_answers(kernel, "ca0005")
 
 
 # ---- ringprobe.py's probe commands with the image as their ring

@@ -135,6 +135,10 @@ const val R09_CA0004_SHA256 = "bc1106d0fad4656cc2745a01090b547f42054ae88ba7a9b61
 const val R09_CA0005_SHA256 = "d2218bdfe81dcc9a2068615c98e1117070d772223d63f44a6a46c506503374a1"
 const val R09_STOCK_SHA256 = "5e85bb1a2fc0c4d2f25dd7ef8927bf00b17d15c78b60851f0183fe0aa4d71d2e"
 
+/** The probe build (docs/newfw/PROBE.md): stock plus read-only commands. Not carried by the app and not in [R09_CHAIN]. */
+const val R09_PROBE = "RT09_3.10.22_ca0000"
+const val R09_PROBE_SHA256 = "efe6876b162b2fcc584a25d2f267606c83ca0c49e650f40419770eb8c6651cbd"
+
 /** Stock, then our builds in the order they go on an R09, one at a time, each only after the one before runs. */
 val R09_CHAIN = listOf("RT09_3.10.22_260420", "RT09_3.10.22_ca0001", "RT09_3.10.22_ca0002", "RT09_3.10.22_ca0003", "RT09_3.10.22_ca0004", "RT09_3.10.22_ca0005")
 
@@ -148,8 +152,9 @@ fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").d
 
 /**
  * Why [fw] may not go on a ring that runs [running]; null when it may (the other checks in [flashFirmware] still follow).
- * An R09 on 3.10.22 takes only the six bundled R09 files: anything else was never run in the emulator on that model.
+ * An R09 on 3.10.22 takes only the six bundled R09 files and the probe: anything else was never run in the emulator on that model.
  * Of those, the stock file always and a build only right after the one before it, whatever version the screen last showed.
+ * The probe goes over any build in [R09_CHAIN]; from the probe, stock or straight to the newest build (emu/test_r09_probe.py ran both).
  * Our own rescue or first.bin goes on there too. The rescue takes our files and Colmi's own; our main takes none.
  */
 fun installRefusal(running: String?, fw: FirmwareFile): String? = when {
@@ -160,8 +165,11 @@ fun installRefusal(running: String?, fw: FirmwareFile): String? = when {
     running?.startsWith("RT09_3.10.22_") == true -> when {
         fw.kind == FirmwareKind.RESCUE || fw.kind == FirmwareKind.FIRST -> null
         fw.kind == FirmwareKind.MAIN -> "Main needs our rescue on the ring: install first.bin, or rescue.bin and then this file"
-        sha256Hex(fw.bytes) !in setOf(R09_CA0001_SHA256, R09_CA0002_SHA256, R09_CA0003_SHA256, R09_CA0004_SHA256, R09_CA0005_SHA256, R09_STOCK_SHA256) ->
-            "On an R09 only the built-in R09 files can be installed"
+        sha256Hex(fw.bytes) !in setOf(R09_CA0001_SHA256, R09_CA0002_SHA256, R09_CA0003_SHA256, R09_CA0004_SHA256, R09_CA0005_SHA256, R09_STOCK_SHA256, R09_PROBE_SHA256) ->
+            "On an R09 only the built-in R09 files and the probe build can be installed"
+        running == R09_PROBE -> if (fw.version == R09_CHAIN.first() || fw.version == R09_CHAIN.last()) null
+            else "From the probe build only stock or ${R09_CHAIN.last()} can be installed"
+        fw.version == R09_PROBE && running in R09_CHAIN -> null
         fw.version != R09_CHAIN[0] && fw.version != nextR09Build(running) ->
             "The ring runs $running: ${fw.version} is not the build after it. Press Check ring and choose again"
         else -> null

@@ -183,6 +183,18 @@ class RingLabTest {
         assertNull(installRefusal("RY02_3.00.33_ca0009", files[1]))
     }
 
+    @Test fun theProbeGoesOnAnR09AndComesOffAgain() {
+        val probe = FirmwareFile(java.io.File("../emu/firmware/$R09_PROBE.bin").readBytes())
+        assertNull(probe.problem)
+        assertEquals(R09_PROBE, probe.version)
+        for (ring in R09_CHAIN) assertNull(ring, installRefusal(ring, probe))
+        val changed = FirmwareFile(probe.bytes.copyOf().also { it[0x1000]++ })
+        assertEquals(R09_PROBE, changed.version)
+        assertNotNull(installRefusal(R09_CHAIN[0], changed))
+        assertNotNull(installRefusal("RT09_3.10.22_ca0006", probe))
+        for (v in R09_CHAIN) assertEquals("probe <- $v", v == R09_CHAIN.first() || v == R09_CHAIN.last(), installRefusal(R09_PROBE, FirmwareFile(asset(v))) == null)
+    }
+
     @Test fun nextR09BuildFollowsTheChain() {
         assertEquals("RT09_3.10.22_ca0001", nextR09Build("RT09_3.10.22_260420"))
         assertEquals("RT09_3.10.22_ca0002", nextR09Build("RT09_3.10.22_ca0001"))
