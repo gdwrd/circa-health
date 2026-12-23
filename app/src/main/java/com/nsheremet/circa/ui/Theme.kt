@@ -447,7 +447,7 @@ fun dayLabel(date: LocalDate): String = LocalDate.now().let { today ->
 internal fun dayScores(metric: String, refreshing: Boolean = false): Map<LocalDate, Int> {
     val ctx = LocalContext.current
     var scores by remember { mutableStateOf(emptyMap<LocalDate, Int>()) }
-    LaunchedEffect(refreshing) {
+    LoadWhenShown(refreshing) {
         if (!refreshing) trend(Api.trends(ctx, metric, DAYS_BACK + 1))?.let { t -> scores = t.value.associate { (x, v) -> t.first.plusDays(x.toLong()) to v.roundToInt() } }
     }
     return scores
