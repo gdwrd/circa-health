@@ -67,6 +67,7 @@ import com.nsheremet.circa.Prefs.ringPicked
 import com.nsheremet.circa.Prefs.ringSyncMs
 import com.nsheremet.circa.Prefs.rings
 import com.nsheremet.circa.Prefs.setRingSyncMs
+import com.nsheremet.circa.Prefs.tapeState
 import com.nsheremet.circa.Prefs.vmUrl
 import com.nsheremet.circa.ui.Api
 import com.nsheremet.circa.ui.reportsOff
@@ -548,9 +549,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val ctx = applicationContext
         ctx.rememberRing(address, MAIN_NAME, ctx.rings.firstOrNull { it.address == address }?.firmware?.takeIf(::isMainFw) ?: MAIN_FW)
         val r = readTape(ctx, address, conn, log)
-        conn.disconnect() // the link never waits for the server
         ctx.rememberRing(address, MAIN_NAME, mainVersion(r.hello))
         if (r.status == null) {
+            conn.disconnect()
             val version = r.hello.getValue("protocol")
             val what = if (version > RingProtocol.VERSION) "Update the app" else "Update the ring's firmware in Ring lab"
             log("Ring: it speaks protocol $version, this app ${RingProtocol.VERSION}. $what")
@@ -561,7 +562,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (battery != null) onBattery(battery)
         log("Ring: our firmware build ${r.hello["build"]}, read ${r.bytes} bytes of its log" +
             (battery?.let { ", battery ${it.level}%" } ?: "") + (mainState(r.status)?.let { ", $it" } ?: ""))
-        val taped = postTapes(ctx, log)
+        // on the open link, so the ring hears at once what the server holds; it hangs up by itself after 10 s
+        val taped = MainRing(conn.notifyMain, log, conn::writeMain).postThenAck({ ctx.tapeState(address).acked }) { postTapes(ctx, log) }
+        conn.disconnect()
         val sent = pushStored(emptyList(), vmUrl, log) // the phone's own rows and what waited from a stock ring
         if (!taped || sent == null) return RingSync(worn = false, sent = sent ?: 0, deep = false, pushed = false)
         ctx.setRingSyncMs(address, System.currentTimeMillis())

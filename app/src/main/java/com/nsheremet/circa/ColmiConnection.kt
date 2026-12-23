@@ -109,7 +109,8 @@ class ColmiConnection(private val context: Context, private val address: String)
 
     // ── Public API ─────────────────────────────────────────────────────────
 
-    suspend fun connect(timeoutMs: Long = 20_000): Boolean {
+    // 30 s: our firmware advertises every 5 s and a phone misses some of it
+    suspend fun connect(timeoutMs: Long = 30_000): Boolean {
         val adapter = BluetoothAdapter.getDefaultAdapter() ?: return false
         if (!BluetoothAdapter.checkBluetoothAddress(address.uppercase())) {
             SyncLog.add(context, "Ring: address is not a MAC")
