@@ -205,16 +205,17 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
                     Group {
                         if (stressed != null) {
                             // Today's load is still being counted, so it is not compared yet.
-                            if (date == LocalDate.now()) GroupRow(
-                                "Daytime stress load",
-                                p.usual?.let { u -> "Usually ${rangeText(u) { duration(it.roundToInt()) }} by the end of the day" } ?: "Learning your usual",
-                                trailing = { Text(if (stressed == 0) AnnotatedString(duration(0)) else circa(duration(stressed)), style = AppType.headline) },
-                            ) else BandRow(
-                                "Daytime stress load", stressed.toDouble(), duration(stressed), "", p.usual,
-                                estimate = stressed > 0, format = { duration(it.roundToInt()) },
-                            )
+                            val format = { v: Double -> duration(v.roundToInt()) }
+                            if (date == LocalDate.now()) Opening({
+                                GroupRow("Stress load", trailing = { Text(if (stressed == 0) AnnotatedString(duration(0)) else circa(duration(stressed)), style = AppType.headline) })
+                            }) { Note(p.usual?.let { "Usually ${rangeText(it, format)} by the end of the day" } ?: "Learning your usual") }
+                            else Opening({ BandRow("Stress load", stressed.toDouble(), duration(stressed), "", p.usual, estimate = stressed > 0, format = format) }) {
+                                Note(usualText(null, p.usual, format))
+                            }
                         }
-                        if (restorative != null) GroupRow("Calm and still", "Calm heart rate, little movement", trailing = { Text(circa(duration(restorative.roundToInt())), style = AppType.headline) })
+                        if (restorative != null) Opening({ GroupRow("Calm and still", trailing = { Text(circa(duration(restorative.roundToInt())), style = AppType.headline) }) }) {
+                            Note("Calm heart rate, little movement")
+                        }
                         if (mindful != null) GroupRow("Mindful minutes", "${mindful["week_min"].num()?.roundToInt() ?: 0} min this week", value = duration(mindful["today_min"].num()!!.roundToInt()))
                     }
                 }
@@ -230,12 +231,22 @@ internal fun DayZones(date: LocalDate, day: StressDay?, zones: List<Int>) {
     val minutes = day?.minutes ?: zones
     val read = minutes.sum()
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xl)) {
-        if (read > 0) BodyHero("Stress · ${dayLabel(date)}", "${duration(minutes.max())} of the ${duration(read)} read while awake", "Mostly ${ZONES[minutes.indexOf(minutes.max())].lowercase()}")
-        Section("Stress through the day") {
+        if (read > 0) BodyHero("Stress") {
+            Text("Mostly ${ZONES[minutes.indexOf(minutes.max())].lowercase()}", style = AppType.largeTitle)
+            // The lanes have the time in each zone at their right end.
+            if (day == null) Text("${duration(minutes.max())} of the ${duration(read)} read while awake", style = AppType.subhead, color = AppTheme.colors.secondaryLabel)
+        }
+        InsetCard {
+            if (day != null && read > 0) return@InsetCard Opening(
+                "Stress through the day", face = { StressLanes(day, 112.dp, Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), rest = "") },
+            ) {
+                if (day.minutes[3] > 0) Note(day.answer)
+                Note("Read every 30 minutes while you wear the ring. Sleep is not counted.")
+            }
+            CardTitle("Stress through the day")
             val modifier = Modifier.padding(AppSpace.l)
             when {
                 day == null -> EmptyPlot("Could not load the readings. Pull down to try again.", modifier)
-                read > 0 -> StressLanes(day, 112.dp, modifier)
                 !day.empty -> EmptyPlot("Read only while you were asleep, which is not counted.", modifier)
                 else -> EmptyPlot("${if (date == LocalDate.now()) "No readings yet" else "No readings on this day"}. Stress is read every 30 minutes while you wear the ring.", modifier)
             }
@@ -244,8 +255,8 @@ internal fun DayZones(date: LocalDate, day: StressDay?, zones: List<Int>) {
 }
 
 @Composable
-internal fun StressLanes(day: StressDay, height: Dp, modifier: Modifier = Modifier) = Plot(
-    day.spoken, remember(day, height) { listOf(Panel(height, day.scale) { blocks(day.blocks) }) }, day.ticks, modifier, day.lines, day.answer, { x, _ -> day.at(x) },
+internal fun StressLanes(day: StressDay, height: Dp, modifier: Modifier = Modifier, rest: String = day.answer) = Plot(
+    day.spoken, remember(day, height) { listOf(Panel(height, day.scale) { blocks(day.blocks) }) }, day.ticks, modifier, day.lines, rest, { x, _ -> day.at(x) },
 )
 
 private fun levelOf(t: JsonObject?) = LEVELS.indexOfFirst { it.first == (t?.get("resilience") as? JsonPrimitive)?.contentOrNull }
@@ -267,7 +278,6 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
                             "Learning · ${(t["baseline_days"] as? JsonPrimitive)?.contentOrNull ?: "?"} days",
                             style = AppType.headline,
                         )
-                        Text("Resilience appears once 5 of the last 14 days have data.", style = AppType.subhead, color = c.secondaryLabel)
                     } else {
                         Level(idx)
                     }
@@ -281,9 +291,9 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
     }
 }
 
-/** The level [idx] of [LEVELS] by name, on five steps with both ends named, and what it means. */
+/** The level [idx] of [LEVELS] by name, on five steps with both ends named; what it means is written with [meaning] and always said. */
 @Composable
-private fun Level(idx: Int) {
+private fun Level(idx: Int, meaning: Boolean = false) {
     val c = AppTheme.colors
     val name = LEVELS[idx].first.replaceFirstChar { it.uppercase() }
     Column(
@@ -299,7 +309,7 @@ private fun Level(idx: Int) {
                 listOf(LEVELS.first(), LEVELS.last()).forEach { Text(it.first, style = AppType.tab, color = c.secondaryLabel) }
             }
         }
-        Text(LEVELS[idx].second, style = AppType.subhead, color = c.secondaryLabel)
+        if (meaning) Text(LEVELS[idx].second, style = AppType.subhead, color = c.secondaryLabel)
     }
 }
 
@@ -343,7 +353,7 @@ private fun ResilienceDetail(level: Int, onBack: () -> Unit) {
             }
             return@LargeTitleScaffold
         }
-        if (level >= 0) item { InsetCard { Box(Modifier.padding(AppSpace.l)) { Level(level) } } }
+        if (level >= 0) item { InsetCard { Box(Modifier.padding(AppSpace.l)) { Level(level, meaning = true) } } }
         item { MiniChart("Time stressed each day", l, c.zoneStressed, true) }
         item { MiniChart("Readiness", ready, c.readiness, false) }
         item {
@@ -355,17 +365,21 @@ private fun ResilienceDetail(level: Int, onBack: () -> Unit) {
     }
 }
 
-/** A value per day with its average: minutes as columns ([column]) or a score as dots. [title] null: the chart alone, inside a report card. [name] is what TalkBack calls it. */
+/** A value per day with its average: minutes as columns ([column]) or a score as dots. */
 @Composable
-internal fun MiniChart(title: String?, pts: List<Pair<LocalDate, Double?>>, color: Color, column: Boolean, height: Dp = 140.dp, name: String = title.orEmpty()) {
+internal fun MiniChart(title: String, pts: List<Pair<LocalDate, Double?>>, color: Color, column: Boolean) {
     val days = remember(pts) { Days(pts) }
     val figure = if (column) { v: Double -> duration(v.roundToInt()) } else ::whole
-    val chart = @Composable { modifier: Modifier ->
+    InsetCard {
         val average = days.average
-        if (average == null) EmptyPlot("No readings yet", modifier) else Plot(
-            days.spoken(name, figure),
-            remember(days, height, column) {
-                val refs = listOf(YLabel(average, "average"))
+        if (average == null) {
+            CardTitle(title)
+            EmptyPlot("No readings yet", Modifier.padding(AppSpace.l))
+        } else Opening(title, face = { Plot(
+            days.spoken(title, figure),
+            remember(days, column) {
+                val height = 140.dp
+                val refs = listOf(YLabel(average, "average\n${figure(average)}"))
                 listOf(
                     if (column) Panel(height, valueScale(days.values, zero = true, minutes = true, refs = refs, format = figure)) {
                         val most = days.values.indexOf(days.values.filterNotNull().max())
@@ -376,10 +390,9 @@ internal fun MiniChart(title: String?, pts: List<Pair<LocalDate, Double?>>, colo
                     },
                 )
             },
-            days.ticks, modifier, rest = days.answer(figure), read = { x, _ -> days.at(x, figure) },
-        )
+            days.ticks, Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), read = { x, _ -> days.at(x, figure) },
+        ) }) { Note(days.measured) }
     }
-    if (title == null) chart(Modifier) else Section(title) { chart(Modifier.padding(AppSpace.l)) }
 }
 
 /** The values of [pts] on every date from its first to its last, null where there is none. */
@@ -394,7 +407,8 @@ internal class Days(pts: List<Pair<LocalDate, Double?>>) {
     // Rounded as shown, so that the word never disagrees with the figures.
     private val usual = usualRange(known.map { it.roundToInt().toDouble() })
 
-    fun answer(figure: (Double) -> String) = "Average ${figure(average!!)}, " + if (known.size == values.size) "${values.size} days" else "${known.size} of ${values.size} days measured"
+    val measured = "${known.size} of ${values.size} days measured"
+    fun answer(figure: (Double) -> String) = "Average ${figure(average!!)}, " + if (known.size == values.size) "${values.size} days" else measured
     fun spoken(name: String, figure: (Double) -> String) =
         "$name, ${answer(figure).replaceFirstChar { it.lowercase() }}, lowest ${figure(known.min())}, highest ${figure(known.max())}" + today?.let(values::get)?.let { ", today ${figure(it)}" }.orEmpty()
 

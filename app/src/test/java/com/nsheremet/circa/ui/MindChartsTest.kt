@@ -122,7 +122,7 @@ class MindChartsTest {
         try {
             lateinit var view: View
             rule.setContent { view = LocalView.current; AppTheme(false) { MindScreen(true) {} } }
-            rule.waitUntil(15_000) { rule.onAllNodesWithText("Last 7 days:", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            rule.waitUntil(15_000) { rule.onAllNodesWithText("Mood and energy, 30 days").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("Answer now").assertExists()
             val picture = rule.runOnIdle { Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) } }
             File("../captures/c6/screen-light.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }

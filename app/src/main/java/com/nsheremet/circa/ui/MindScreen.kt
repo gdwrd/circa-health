@@ -3,7 +3,6 @@ package com.nsheremet.circa.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,14 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -201,7 +196,7 @@ private fun phqTitle(r: Pair<Double, Double>) = "${phqDay(r)} · ${r.second.toIn
 internal fun Questionnaire(phq: List<Pair<Double, Double>>, onRemove: (Pair<Double, Double>) -> Unit, onAnswer: () -> Unit) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
-    var open by rememberSaveable { mutableStateOf<Double?>(null) } // the ts of the opened result
+    val open = rememberSaveable { mutableStateOf<Double?>(null) } // the ts of the opened result
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         SectionTitle("Questionnaire", "PHQ-9")
         Group {
@@ -209,9 +204,9 @@ internal fun Questionnaire(phq: List<Pair<Double, Double>>, onRemove: (Pair<Doub
                 val r = phq[i]
                 val total = r.second.toInt()
                 key(r.first) {
-                    Column {
+                    // The menu takes its own tap; the rest of the row opens the result.
+                    Opening({
                         GroupRow(phqTitle(r), phqBand(total), lead = { Notch() }, trailing = {
-                            ExpandChevron(open == r.first)
                             Box {
                                 var menu by remember { mutableStateOf(false) }
                                 IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "More for ${phqTitle(r)}", tint = c.secondaryLabel) }
@@ -219,26 +214,17 @@ internal fun Questionnaire(phq: List<Pair<Double, Double>>, onRemove: (Pair<Doub
                                     DropdownMenuItem({ Text("Remove") }, { menu = false; haptic.tick(); onRemove(r) })
                                 }
                             }
-                        }) { haptic.tick(); open = if (open == r.first) null else r.first }
-                        if (open == r.first) Column(
-                            Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l),
-                            verticalArrangement = Arrangement.spacedBy(AppSpace.s),
-                        ) {
-                            Column {
-                                // Over its own part of the line; the scale speaks it.
-                                Text(phqBand(total), style = AppType.footnote, modifier = Modifier.align(BiasAlignment.Horizontal(total / 27f * 2 - 1)).clearAndSetSemantics {})
-                                PhqScale(total)
-                            }
+                        })
+                    }, state = OneOpen(open, r.first)) {
+                        Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                            PhqScale(total)
                             phq.getOrNull(i - 1)?.let { Text(phqChange(total, it.second.toInt(), phqDay(it)), style = AppType.subhead) }
-                            Text(PHQ_NOTE, style = AppType.footnote, color = c.secondaryLabel)
                         }
+                        Note("$PHQ_NOTE To correct a result, remove it and answer again.")
                     }
                 }
             }
-            Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                if (phq.isNotEmpty()) Text("To correct a result, remove it and answer again.", style = AppType.footnote, color = c.secondaryLabel)
-                TintButton("Answer now", onClick = onAnswer)
-            }
+            Box(Modifier.padding(AppSpace.l)) { TintButton("Answer now", onClick = onAnswer) }
         }
     }
 }
@@ -258,25 +244,18 @@ internal fun MoodHero(days: List<JsonObject>) {
     val energy = weekMean(days, "energy")?.let { "Energy ${oneDecimal(it)}" }
     val usual = usualRange(days.mapNotNull { d -> d["valence"].num()?.let { (it * 10).roundToInt() / 10.0 } })
     val spoken = listOfNotNull(usualSpoken("Mood, last 7 days", "${oneDecimal(mood)} of 5", mood, usual, ::oneDecimal), energy).joinToString(", ")
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs).clearAndSetSemantics { contentDescription = spoken },
-        horizontalArrangement = Arrangement.spacedBy(AppSpace.xl), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column {
-            Text("Mood, last 7 days", style = AppType.footnote, color = c.secondaryLabel)
-            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                Text(oneDecimal(mood), style = AppType.display, modifier = Modifier.alignByBaseline())
-                Text("of 5", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-            }
+    Column(Modifier.fillMaxWidth().padding(horizontal = AppSpace.l).clearAndSetSemantics { contentDescription = spoken }) {
+        Text("Mood, last 7 days", style = AppType.footnote, color = c.secondaryLabel)
+        Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+            Text(oneDecimal(mood), style = AppType.display, modifier = Modifier.alignByBaseline())
+            Text("of 5", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
         }
-        Column(Modifier.weight(1f)) {
-            Text(usualText(mood, usual, ::oneDecimal).substringBefore(" · "), style = AppType.title)
-            if (energy != null) Text(energy, style = AppType.subhead, color = c.secondaryLabel)
-            if (usual != null) {
-                UsualBand(mood, usual)
-                Text("usual ${rangeText(usual, ::oneDecimal)}", style = AppType.footnote, color = c.secondaryLabel)
-            }
+        usualNews(mood, usual)?.let { Text(it, style = AppType.title) }
+        if (usual != null) {
+            UsualBand(mood, usual)
+            Text("usual ${rangeText(usual, ::oneDecimal)}", style = AppType.footnote, color = c.secondaryLabel)
         }
+        if (energy != null) Text(energy, Modifier.padding(top = AppSpace.s), style = AppType.subhead, color = c.secondaryLabel)
     }
 }
 
@@ -336,16 +315,16 @@ internal fun MoodCard(days: List<JsonObject>) {
         })
     }
     InsetCard {
-        Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            Text("Mood and energy, 30 days", style = AppType.headline)
-            if (logged.isEmpty()) EmptyPlot("No mood or energy logged in these 30 days. Log mood in Fill in.")
-            else {
-                val weeks = remember(days) { weekLines(days) }
-                val strokes = logged.any { (_, _, values) -> weekMeans(values).isNotEmpty() }
-                Text(weeks.joinToString("\n").replace("energy ", "energy\u00A0"), style = AppType.subhead)
+        if (logged.isEmpty()) {
+            CardTitle("Mood and energy, 30 days")
+            EmptyPlot("No mood or energy logged in these 30 days. Log mood in Fill in.", Modifier.padding(AppSpace.l))
+        } else {
+            val weeks = remember(days) { weekLines(days) }
+            val strokes = logged.any { (_, _, values) -> weekMeans(values).isNotEmpty() }
+            Opening("Mood and energy, 30 days", face = { Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 Plot(
                     (listOf("Mood and energy, 30 days, averages from 1 to 5") + weeks + steps("d MMMM")).joinToString(". "), panels,
-                    dateTicks(first, n).dropLast(1) + Tick(slot(n - 1, n), "today"), rest = if (strokes) "Dot: a day. Stroke: average of 7 days" else "Dot: a day",
+                    dateTicks(first, n).dropLast(1) + Tick(slot(n - 1, n), "today"),
                     read = { x, _ ->
                         val i = (x * n).toInt().coerceIn(days.indices)
                         val said = logged.mapNotNull { (row, _, v) -> v[i]?.let { "${row.first.lowercase()} ${if (it % 1 == 0.0) whole(it) else oneDecimal(it)}" } }
@@ -355,10 +334,13 @@ internal fun MoodCard(days: List<JsonObject>) {
                     },
                 )
                 missing.forEach { (row) -> EmptyPlot("No ${row.first.lowercase()} logged in these 30 days.") }
+            } }) {
+                // The hero has the last 7 days, but says nothing of energy without a mood.
+                if (weekMean(days, "valence") == null && weekMean(days, "energy") != null) Note(weeks[0])
+                Note(weeks[1].replace("The 7 before", "The 7 days before"))
                 // No-break spaces: a line breaks only after a "·", never inside one step.
-                steps("d MMM").takeIf { it.isNotEmpty() }?.let { s ->
-                    Text(s.joinToString("\u00A0· ") { it.replace(' ', '\u00A0') }, style = AppType.footnote, color = AppTheme.colors.secondaryLabel)
-                }
+                steps("d MMM").takeIf { it.isNotEmpty() }?.let { s -> Note(s.joinToString("\u00A0· ") { it.replace(' ', '\u00A0') }) }
+                Note(if (strokes) "Dot: a day. Stroke: average of 7 days" else "Dot: a day")
             }
         }
     }
@@ -387,9 +369,10 @@ internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObj
     val nWith = med?.get("n_with").num()?.roundToInt() ?: 0
     val nWithout = med?.get("n_without").num()?.roundToInt() ?: 0
     Section("Medication") {
-        Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            if (med?.get("status").str() == "ok" && all.isNotEmpty()) {
-                Text("Days with medication vs without", style = AppType.headline)
+        val face = Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l)
+        val method = "Averages from your own data. Other things may play a part. Not medical advice."
+        if (med?.get("status").str() == "ok" && all.isNotEmpty()) {
+            Opening("With and without a dose", face = { Column(face, verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 Row {
                     Spacer(Modifier.weight(1f))
                     listOf("With" to 84.dp, "Without" to 84.dp, "Change" to 64.dp).forEach { (name, width) ->
@@ -409,40 +392,28 @@ internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObj
                         Text(metricDelta(m, d, null), style = AppType.subhead, color = effectColor(m, d), textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
                     }
                 }
-                Text("$nWith days with a dose, $nWithout without, ${if (startedBefore90Days(started)) "in the last 90 days" else "since $since"}.", style = AppType.footnote, color = c.secondaryLabel)
+            } }) {
+                Note("$nWith days with a dose, $nWithout without, ${if (startedBefore90Days(started)) "in the last 90 days" else "since $since"}.")
                 val bt = med?.get("by_time").obj()
                 val later = (bt?.get("all") as? JsonArray)?.mapNotNull { it.obj() }?.firstOrNull { it["metric"].str() == "bed_start" }?.get("delta").num()
-                if (bt?.get("status").str() == "ok" && later != null && kotlin.math.abs(later) >= 5) Text(
+                if (bt?.get("status").str() == "ok" && later != null && kotlin.math.abs(later) >= 5) Note(
                     "Doses after ${clock(bt?.get("split").str().orEmpty())}: you tended to fall asleep ${kotlin.math.abs(later).roundToInt()} min ${if (later > 0) "later" else "earlier"}.",
-                    style = AppType.subhead,
                 )
-            } else {
-                val before = rhr.lastOrNull { (it["date"].str() ?: "") < started && it["baseline"].num() != null }?.get("baseline").num()
-                val after = rhr.lastOrNull { it["baseline"].num() != null }?.takeIf { (it["date"].str() ?: "") >= started }?.get("baseline").num()
-                Text(
-                    if (before != null && after != null) "Since you started ($since): resting HR from ${before.roundToInt()} to ${after.roundToInt()} bpm" else "Since you started ($since)",
-                    style = AppType.headline,
-                )
-                Text(
-                    if (med == null) "The comparison of days with and without a dose could not be loaded. Pull down to try again."
-                    else "Days with and without a dose are compared once there are 3 of each. ${if (startedBefore90Days(started)) "In the last 90 days" else "So far"}: $nWith with, $nWithout without.",
-                    style = AppType.subhead, color = c.secondaryLabel,
-                )
+                Note(method)
             }
-            val levels = Api.doseLevels(med).filter { it.n > 0 } // a step with no dose days has nothing to show
-            if (levels.isNotEmpty()) {
-                var open by rememberSaveable { mutableStateOf(false) }
-                Row(
-                    Modifier.fillMaxWidth().clip(AppShape.small).clickable(role = Role.Button) { open = !open }.heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("By dose", style = AppType.headline, modifier = Modifier.weight(1f))
-                    ExpandChevron(open)
-                }
-                if (open) ByDose(levels)
+        } else {
+            val before = rhr.lastOrNull { (it["date"].str() ?: "") < started && it["baseline"].num() != null }?.get("baseline").num()
+            val after = rhr.lastOrNull { it["baseline"].num() != null }?.takeIf { (it["date"].str() ?: "") >= started }?.get("baseline").num()
+            Opening("Since you started, $since", face = { Column(face, verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                if (before != null && after != null) Text("Resting HR from ${before.roundToInt()} to ${after.roundToInt()} bpm", style = AppType.subhead)
+                if (med == null) EmptyPlot("Could not load the comparison. Pull down to try again.")
+            } }) {
+                if (med != null) Note("Days with and without a dose are compared once there are 3 of each. ${if (startedBefore90Days(started)) "In the last 90 days" else "So far"}: $nWith with, $nWithout without.")
+                Note(method)
             }
-            Text("Averages from your own data. Other things may play a part. Not medical advice.", style = AppType.footnote, color = c.secondaryLabel)
         }
+        val levels = Api.doseLevels(med).filter { it.n > 0 } // a step with no dose days has nothing to show
+        if (levels.isNotEmpty()) Opening("By dose") { Box(face) { ByDose(levels) } }
     }
 }
 

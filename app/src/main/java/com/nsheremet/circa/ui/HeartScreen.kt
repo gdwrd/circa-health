@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -218,32 +219,29 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
         val beats = day?.beats.orEmpty()
         if (day != null && beats.isNotEmpty()) item {
             val (resting, usual) = day.resting
-            BodyHero(
-                (if (date == LocalDate.now()) "Latest, " else "Last, ") + clock(beats.last().first),
-                "${dayLabel(date)} · ${beats.minOf { it.second }.roundToInt()}–${beats.maxOf { it.second }.roundToInt()} bpm",
-                figure = {
+            Column {
+                BodyHero((if (date == LocalDate.now()) "Latest, " else "Last, ") + clock(beats.last().first)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                         Text("${beats.last().second.roundToInt()}", style = AppType.display, modifier = Modifier.alignByBaseline())
                         Text("bpm", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                     }
-                },
-            ) { if (resting != null) BandRow("Resting", resting, whole(resting), "bpm", usual) }
+                }
+                if (resting != null) Opening({ BandRow("Resting", resting, whole(resting), "bpm", usual) }) { Note(usualText(null, usual)) }
+            }
         }
         if (day != null && day.beats == null) {
             loadFailed()
             item { TintButton("Measure now") { haptic.tick(); measure = true } }
         } else item {
-            Section("Through the day") {
-                if (day == null) { if (!Api.unreachable.value) Loading() } else {
-                    HeartDay(day, Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l, bottom = AppSpace.s))
-                    if (day.off.isNotEmpty() && beats.isNotEmpty()) Text(
-                        "Ring off " + day.off.joinToString { "${clock(it.from)}–${clock(it.until)}" } + ". Blank, not zero.",
-                        style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
-                    )
-                    if (beats.isNotEmpty()) (day.settling.map { "Settling ${clock(it.from)} · asleep ${clock(it.until)}" } +
-                        day.doses.map { "Dose ${clock(it.from)} · active until c. ${clock(it.until)}" }).forEach {
-                        Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s))
-                    }
+            InsetCard {
+                if (day == null || beats.isEmpty()) {
+                    CardTitle("Through the day")
+                    if (day != null) HeartDay(day, Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l)) else if (!Api.unreachable.value) Loading()
+                } else Opening("Through the day", face = { HeartDay(day, Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s)) }) {
+                    day.settling.forEach { Note("Settling ${clock(it.from)} · asleep ${clock(it.until)}") }
+                    day.doses.forEach { Note("Dose ${clock(it.from)} · active until c. ${clock(it.until)}") }
+                    if (day.off.isNotEmpty()) Note("Ring off " + day.off.joinToString { "${clock(it.from)}–${clock(it.until)}" } + ". Blank, not zero.")
+                    Note("Bar: low to high in half an hour")
                 }
                 TintButton("Measure now", Modifier.padding(AppSpace.l)) { haptic.tick(); measure = true }
             }
@@ -253,7 +251,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
         page?.let { p ->
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                    SectionTitle("Last 30 days", "opens in Trends")
+                    SectionTitle("Last 30 days")
                     Group {
                         MonthRow("Resting heart rate", p.rhr, p.raw[3] == null, "bpm", "rhr")
                         MonthRow("Heart rate variability", p.hrv, p.raw[4] == null, "ms", "hrv")
@@ -333,7 +331,6 @@ internal fun HeartDay(day: HeartPage, modifier: Modifier = Modifier) {
         "Heart rate through the day, lowest ${whole(low.second)} bpm at ${clock(low.first)}, highest ${whole(high.second)} bpm at ${clock(high.first)}$move",
         panels, ticks, modifier,
         lines = if (now < day.t1) listOf(VLine(day.x(now), "now", now = true)) else emptyList(),
-        rest = "Bar: low to high in half an hour",
         read = { x, _ -> minOf((x * day.count).toInt(), day.count - 1).let { Reading(slot(it, day.count), day.read(it, now)) } },
     )
 }
@@ -352,17 +349,17 @@ internal fun heartHoles(slots: List<Double>, from: Double? = null, to: Double? =
 internal fun changeText(latest: Int, base: Int, unit: String): String =
     if (latest == base) "At your baseline of $base" else "${abs(latest - base)} $unit ${if (latest < base) "below" else "above"} your baseline of $base"
 
-/** The last 30 days of [metric] as one row that opens it in Trends: the latest value on the usual band and its change from the baseline. */
+/** The last 30 days of [metric] as one row that opens it in Trends: the latest value on the usual band. Its change from the baseline is only said. */
 @Composable
 internal fun MonthRow(title: String, t: Trend?, failed: Boolean, unit: String, metric: String) {
     val open = LocalOpenTrend.current
     val from = LocalDate.now().minusDays(29)
     val days = t?.value.orEmpty().associate { (x, v) -> t!!.first.plusDays(x.toLong()) to v.roundToInt().toDouble() }.filterKeys { it >= from }
     if (failed) return GroupRow(title, "Could not load. Pull down to try again.") { open(metric) }
-    if (days.isEmpty()) return GroupRow(title, "Not enough data yet. Keep the ring on; this fills in after a few syncs.") { open(metric) }
+    if (days.isEmpty()) return GroupRow(title, "Not enough data yet") { open(metric) }
     val (last, latest) = days.entries.last()
     val change = t?.base?.lastOrNull()?.second?.roundToInt()?.let { base ->
-        changeRemark(latest - base, whole(abs(latest - base)), changeText(latest.roundToInt(), base, unit))
+        Remark("", changeText(latest.roundToInt(), base, unit))
     }
     // A value that is not of today names its day.
     BandRow(title + if (last < LocalDate.now()) " · ${dayLabel(last)}" else "", latest, whole(latest), unit, usualRange(days.values.toList()), remark = change) { open(metric) }
@@ -388,7 +385,7 @@ internal fun AddReading(date: LocalDate, old: Pair<Int, Int>?, onSave: suspend (
                     Text(" mmHg", style = AppType.body, color = c.secondaryLabel)
                 }
                 Text(
-                    if (old == null) "From a cuff reading; the ring cannot measure blood pressure." else "One reading is kept for each day. Saving replaces ${old.first}/${old.second}.",
+                    "From a cuff reading; the ring cannot measure blood pressure." + if (old == null) "" else " One reading is kept for each day. Saving replaces ${old.first}/${old.second}.",
                     style = AppType.footnote, color = c.secondaryLabel,
                 )
                 if (sys.isNotEmpty() && dia.isNotEmpty() && !bpOk(text)) Text("Enter both numbers, for example 120 / 80.", style = AppType.footnote, color = c.error)
@@ -411,7 +408,7 @@ private fun MeasureNow() {
     var job by remember { mutableStateOf<Job?>(null) }
     var bpm by remember { mutableStateOf<Int?>(null) }
     var light by remember { mutableStateOf<List<Int>>(emptyList()) } // grows all measurement: PulseWave slides on growth
-    var status by remember { mutableStateOf("Tap to read your heart rate from the ring.") }
+    var status by remember { mutableStateOf("") }
     val sweep = remember { Animatable(0f) }
     val measuring = job?.isActive == true
     // Ring breathes 1 -> 1.03 while measuring; still under reduce-motion.
@@ -492,7 +489,6 @@ internal fun BreathingCard(breaths: List<JsonObject>) {
             breaths.forEach { b ->
                 val start = b["start"].num() ?: return@forEach
                 val secs = ((b["end"].num() ?: start) - start).roundToInt()
-                var open by remember(start) { mutableStateOf(false) }
                 // Points are 5 s apart (backend step); a longer silence breaks the line.
                 val pts = remember(b) {
                     val all = (b["points"] as? JsonArray)?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { t - start to it } } } }
@@ -505,8 +501,7 @@ internal fun BreathingCard(breaths: List<JsonObject>) {
                 val s0 = b["stress_before"].num()
                 val s1 = b["stress_after"].num()
                 val felt = listOf("before" to "feel_before", "after" to "feel_after").mapNotNull { (at, k) -> b[k].num()?.roundToInt()?.takeIf { it in 1..FACES.size }?.let { at to it - 1 } }
-                val more = pts.isNotEmpty() || felt.isNotEmpty()
-                Column {
+                val row = @Composable {
                     GroupRow(
                         "${clock(start)} · ${count(b["rounds"].num()?.roundToInt() ?: 0, "round")} · ${secs / 60}:%02d".format(secs % 60),
                         (if (hr0 != null && hr1 != null) "Heart rate ${hr0.roundToInt()} to ${hr1.roundToInt()} bpm" else "No heart rate") +
@@ -515,11 +510,11 @@ internal fun BreathingCard(breaths: List<JsonObject>) {
                             Notch()
                             Icon(Icons.Rounded.Air, null)
                         },
-                        trailing = { if (more) ExpandChevron(open) },
-                        onClick = if (more) ({ open = !open }) else null,
                     )
-                    if (open && pts.isNotEmpty()) BreathPlot(pts, secs, Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l))
-                    if (open && felt.isNotEmpty()) FlowRow(
+                }
+                if (pts.isEmpty() && felt.isEmpty()) row() else key(start) { Opening(row) {
+                    if (pts.isNotEmpty()) BreathPlot(pts, secs, Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l))
+                    if (felt.isNotEmpty()) FlowRow(
                         Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.l),
                     ) {
                         felt.forEach { (at, f) ->
@@ -529,7 +524,7 @@ internal fun BreathingCard(breaths: List<JsonObject>) {
                             }
                         }
                     }
-                }
+                } }
             }
         }
     }
@@ -550,7 +545,7 @@ internal fun BreathPlot(pts: List<At>, secs: Int, modifier: Modifier = Modifier)
             name(last)
             if (last !== first) name(first)
         }),
-        ticks, modifier, rest = "Beats per minute, from start to end",
+        ticks, modifier, rest = "Beats per minute",
         read = { x, _ -> nearest(pts, x)?.let { Reading(pts[it].x, "${time(pts[it].x)}, ${whole(pts[it].y!!)} bpm") } },
     )
 }
@@ -561,19 +556,17 @@ private val FELT = listOf("Very bad", "Bad", "Okay", "Good", "Very good")
 @Composable
 internal fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>, onAdd: () -> Unit) {
     val c = AppTheme.colors
-    if (pts.isEmpty()) return Section("Blood pressure", "from your cuff") {
-        EmptyPlot(
-            "No reading in the last 30 days. The ring cannot measure blood pressure; add what a cuff shows.",
-            Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l),
-        )
+    if (pts.isEmpty()) return InsetCard {
+        CardTitle("Blood pressure")
+        EmptyPlot("No reading in 30 days", Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l))
         TintButton("Add reading", Modifier.padding(AppSpace.l), onClick = onAdd)
     }
     val last = pts.last()
-    val few = pts.size < 3 // too few for a picture: the words say it all
+    val few = pts.size < 3 // too few for a picture
     val from = LocalDate.now().minusDays(29)
     fun range(of: (Triple<LocalDate, Int, Int>) -> Int) = rangeText(pts.minOf(of).toDouble()..pts.maxOf(of).toDouble())
-    Section("Blood pressure", "from your cuff") {
-        Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l).then(if (few) Modifier.clearAndSetSemantics { contentDescription = bpSpoken(pts) } else Modifier)) {
+    val latest = @Composable { modifier: Modifier ->
+        Column(modifier.padding(horizontal = AppSpace.l).then(if (few) Modifier.clearAndSetSemantics { contentDescription = bpSpoken(pts) } else Modifier)) {
             Text("Latest · ${dayLabel(last.first)}", style = AppType.footnote, color = c.secondaryLabel)
             Text(
                 buildAnnotatedString {
@@ -583,12 +576,14 @@ internal fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>, onAdd: ()
                 style = AppType.largeTitle,
             )
             if (few) pts.dropLast(1).forEach { Text("Before · ${dayLabel(it.first)} · ${it.second}/${it.third} mmHg", style = AppType.subhead, color = c.secondaryLabel) }
-            Text(
-                if (few) "A chart starts at 3 days with a reading." else "${pts.size} days with a reading in the last 30: ${range { it.second }} over ${range { it.third }}.",
-                style = AppType.subhead, color = c.secondaryLabel,
-            )
         }
-        if (!few) {
+    }
+    InsetCard {
+        if (few) {
+            CardTitle("Blood pressure")
+            latest(Modifier.padding(top = AppSpace.l))
+        } else Opening("Blood pressure", face = {
+            latest(Modifier)
             val at = pts.map { At(slot((it.first.toEpochDay() - from.toEpochDay()).toInt(), 30), it.second.toDouble()) }
             Plot(
                 bpSpoken(pts),
@@ -598,9 +593,12 @@ internal fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>, onAdd: ()
                     label("${last.third}", x(at.last().x), y(last.third.toDouble()), below = true)
                 }),
                 dateTicks(from, 30), Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.m),
-                rest = "Bar: lower to upper number",
                 read = { x, _ -> nearest(at, x)?.let { Reading(at[it].x, "${dayLabel(pts[it].first)}, ${pts[it].second}/${pts[it].third} mmHg") } },
             )
+        }) {
+            Note("${pts.size} days with a reading in the last 30: ${range { it.second }} over ${range { it.third }}.")
+            Note("Bar: lower to upper number")
+            Note("From your cuff; the ring cannot measure blood pressure.")
         }
         TintButton("Add reading", Modifier.padding(AppSpace.l), onClick = onAdd)
     }

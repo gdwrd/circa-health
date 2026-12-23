@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -109,16 +110,33 @@ class ActivityChartsTest {
 
     @Test fun cardio() = rule.shot("c3", "cardio") { CardioLoad(cardio, true) }.also { says("Load 7, in your target of 6 to 8") }
     @Test fun zones() {
-        // Each theme is a new composition, so each picture opens the row itself.
-        rule.shot("c3", "zones", act = { onNodeWithText("63 min in heart-rate zones").performClick(); waitForIdle() }) { CardioLoad(cardio, true) }
+        // Each theme is a new composition, so each picture opens the card itself.
+        rule.shot("c3", "zones", act = { onNodeWithText("Cardio load").performClick(); waitForIdle() }) { CardioLoad(cardio, true) }
+        says("Load 7, in your target of 6 to 8") // the caption "target 6–8" is part of this sentence
+        rule.onNodeWithText("Your target", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("63 min in heart-rate zones").assertExists()
         says("Zone 2, Light, 25 min")
         says("Zone 5, Max, 0 min")
+    }
+
+    @Test fun belowTheZonesNoRowOfZerosOpens() {
+        val none = json("""{"status":"ok","load":0,"minutes":[0,0,0,0,0],"target":{"lo":6,"hi":8,"band":"steady"}}""")
+        rule.shot("c3", "zones-below", act = { onNodeWithText("Cardio load").performClick(); waitForIdle() }) { CardioLoad(none, true) }
+        says("Load 0, below your target of 6 to 8. Below your zones today")
+        rule.onNodeWithText("Zones are estimated", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Zone 1", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun cardioWithNothingToOpenHasAPlainTitle() {
+        show { CardioLoad(json("""{"status":"ok","load":7,"target":{"lo":6,"hi":8,"band":"steady"}}"""), true) }
+        says("Load 7, in your target of 6 to 8")
+        rule.onNodeWithText("Cardio load").assertHasNoClickAction()
     }
 
     @Test fun noCardioYet() {
         show { CardioLoad(json("""{"status":"learning","load":null,"days":2}"""), true) }
         says("No load yet")
-        rule.onNodeWithText("Learning your usual load · 2/5 days").assertExists()
+        rule.onNodeWithText("Learning · 2/5 days").assertExists()
     }
 
     @Test fun pattern() = rule.shot("c3", "pattern") { StepsPattern(List(30) { it.toDouble() to 5000.0 + it * 977 % 3600 }) {} }
@@ -126,6 +144,6 @@ class ActivityChartsTest {
 
     @Test fun noPatternYet() {
         show { StepsPattern(emptyList()) {} }
-        rule.onNodeWithText("Not enough data yet. This fills in after a few syncs.").assertExists()
+        rule.onNodeWithText("Not enough data yet").assertExists()
     }
 }

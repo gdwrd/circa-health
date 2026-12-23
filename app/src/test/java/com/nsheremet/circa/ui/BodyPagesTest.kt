@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.test.core.app.ApplicationProvider
+import com.nsheremet.circa.Prefs.lastSyncMs
 import com.nsheremet.circa.Prefs.vmUrl
 import com.nsheremet.circa.SampleStore
 import kotlinx.serialization.json.Json
@@ -147,6 +148,8 @@ class BodyPagesTest {
         heartDay(long, end - 600 to 61, end - 300 to 62)
         answers["/today?date=${long.plusDays(1)}"] = """{"inputs":{"wind_down":600,"bed_start":660}}""" // 10 and 11 PM on the clock
         show { HeartScreen(true, long, {}) {} }
+        spoken("Heart rate through the day")
+        rule.onNodeWithText("Through the day").performClick()
         await("Settling 10:00 PM · asleep 11:00 PM")
     }
 
@@ -157,7 +160,7 @@ class BodyPagesTest {
         heartDay(b, midnightOf(b) + 36_000 to 82)
         var date by mutableStateOf(a)
         show { HeartScreen(true, date, { date = it }) {} }
-        await("71–71 bpm")
+        spoken("lowest 71 bpm")
         rule.waitForIdle()
         val held = CountDownLatch(1)
         val answered = CountDownLatch(1)
@@ -166,13 +169,13 @@ class BodyPagesTest {
         rule.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeDown(startY = centerY) }
         rule.waitUntil(15_000) { "GET /hr?date=$a" in asked }
         date = b
-        await("82–82 bpm")
+        spoken("lowest 82 bpm")
         held.countDown()
         answered.await(15, TimeUnit.SECONDS)
         Thread.sleep(300) // the old answer has come by then
         rule.waitForIdle()
-        assertEquals(1, count("82–82 bpm"))
-        assertEquals(0, count("71–71 bpm"))
+        rule.onNodeWithContentDescription("lowest 82 bpm", substring = true).assertExists()
+        rule.onNodeWithContentDescription("lowest 71 bpm", substring = true).assertDoesNotExist()
     }
 
     @Test fun aFailedJournalIsNotAnEmptyOne() {
@@ -180,7 +183,7 @@ class BodyPagesTest {
         heartDay(d, midnightOf(d) + 36_000 to 71)
         answers["/trends?metric=hrv&days=30"] = """{"points":[]}"""
         show { HeartScreen(true, d, {}) {} }
-        await("71–71 bpm")
+        spoken("lowest 71 bpm")
         await("Last 30 days")
         assertEquals(0, count("Blood pressure"))
         assertEquals(1, count("Could not load. Pull down to try again.")) // resting heart rate failed, HRV is empty
@@ -228,8 +231,25 @@ class BodyPagesTest {
         val med = Json.parseToJsonElement("""{"status":"ok","n_with":60,"n_without":30,"all":[{"metric":"rhr","with":60,"without":58,"delta":2}]}""").jsonObject
         var started by mutableStateOf(LocalDate.now().minusDays(100))
         show { MedicationCard(med, started.toString(), emptyList()) }
+        rule.onNodeWithText("With and without a dose").performClick()
         await("60 days with a dose, 30 without, in the last 90 days.")
         started = LocalDate.now().minusDays(80)
         await("60 days with a dose, 30 without, since ")
+    }
+
+    @Test fun theHeaderNamesTheSyncOnlyWhenItIsOld() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val day = LocalDate.of(2026, 3, 11)
+        fun ms(date: LocalDate, h: Int, m: Int) = date.atTime(h, m).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val noon = ms(day, 12, 0)
+        fun header(sync: Long, now: Long = noon) = bodySubtitle(ctx.also { it.lastSyncMs = sync }, day, now)
+        val date = header(0) // never synced
+        assertEquals(false, "synced" in date)
+        assertEquals(date, header(ms(day, 11, 10)))
+        assertEquals("$date · synced ${clock(ms(day, 10, 50) / 1000.0)}", header(ms(day, 10, 50)))
+        assertEquals("$date · synced 9 Mar", header(ms(day.minusDays(2), 23, 0)))
+        // Shortly after midnight an evening sync is one of the day before.
+        assertEquals("$date · synced 10 Mar", header(ms(day.minusDays(1), 22, 50), ms(day, 0, 5)))
+        assertEquals(date, header(ms(day.minusDays(1), 23, 50), ms(day, 0, 5)))
     }
 }

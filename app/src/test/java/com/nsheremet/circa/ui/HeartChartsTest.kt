@@ -189,6 +189,7 @@ class HeartChartsTest {
         assertEquals("Blood pressure, 122 over 78 on 22 December, 128 over 82 on 15 December before it", bpSpoken(two))
         assertEquals("Blood pressure, 122 over 78 on 22 December", bpSpoken(two.takeLast(1)))
         describe { BloodPressureCard(five) {} }
+        rule.onNodeWithText("Blood pressure").performClick()
         rule.onNodeWithText("5 days with a reading in the last 30: 119–131 over 77–84.").assertExists()
         rule.onNodeWithContentDescription(bpSpoken(five)).performTouchInput { click(Offset(width * 0.98f, height * 0.6f)) }
         assertEquals("Yesterday, 122/78 mmHg", rule.onNodeWithContentDescription(bpSpoken(five)).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
