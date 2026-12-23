@@ -2,6 +2,9 @@ package com.nsheremet.circa.ui
 
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -12,6 +15,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.nsheremet.circa.Prefs.vmUrl
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -19,10 +24,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 
 /** The Activity screen on invented answers of the backend, read from the client's own cache; no network. */
 @RunWith(RobolectricTestRunner::class)
@@ -89,5 +97,80 @@ class ActivityScreenTest {
         assertEquals(2, inactiveHours(rows, 24))
         assertEquals(1, inactiveHours(rows, 21))
         assertNull(inactiveHours(rows, 8))
+    }
+
+    private val guess get() = """{"start":${mid + 47400},"end":${mid + 48300},"minutes":15,"avg_bpm":102,"max_bpm":121,"load":3,"kind":"walk","confirmed":false}"""
+
+    /** [day] with a 15-minute guess, every other day with nothing; [hold] stops the answer to a PATCH. */
+    private fun serve(asked: MutableList<String>, hold: CountDownLatch) = TinyServer { method, path ->
+        asked += "$method $path"
+        if (method == "PATCH") hold.await()
+        val mine = "date=$day" in path
+        when {
+            method == "PATCH" -> """{"workouts":[${guess.replace("walk", "ride").replace("false", "true")}]}"""
+            path.startsWith("/activity") -> """{"hours":[{"h":8,"steps":500,"worn":true}]}"""
+            path.startsWith("/today") -> """{"workouts":[${if (mine) guess else ""}]}"""
+            path.startsWith("/journal") -> """{"entries":[],"id":1}"""
+            else -> """{"points":[]}"""
+        }
+    }.also { ApplicationProvider.getApplicationContext<Context>().vmUrl = it.url }
+
+    private fun waitText(text: String) = rule.waitUntil(20_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun settle() = repeat(20) { Thread.sleep(50); rule.waitForIdle() }
+
+    @Test fun aGuessIsNotWrittenToTheJournalByTheApp() {
+        val asked = CopyOnWriteArrayList<String>()
+        val server = serve(asked, CountDownLatch(0))
+        rule.setContent { AppTheme(dark = false) { ActivityScreen(true, day) } }
+        waitText("Walk · 15 min")
+        settle()
+        server.close()
+        assertEquals(emptyList<String>(), asked.filter { "/journal" in it })
+    }
+
+    @Test fun aSlowRelabelStaysOnItsOwnDay() {
+        val asked = CopyOnWriteArrayList<String>()
+        val hold = CountDownLatch(1)
+        val server = serve(asked, hold)
+        var date by mutableStateOf(day)
+        rule.setContent { AppTheme(dark = false) { ActivityScreen(true, date) } }
+        waitText("Walk · 15 min")
+        rule.onNodeWithText("Walk · 15 min").performScrollTo().performClick()
+        rule.onNodeWithText("Ride").performClick()
+        rule.waitUntil(20_000) { asked.any { it.startsWith("PATCH") } }
+        date = day.minusDays(1)
+        waitText("No workouts on this day")
+        hold.countDown()
+        settle()
+        server.close()
+        rule.onNodeWithText("Ride · 15 min").assertDoesNotExist()
+        rule.onNodeWithText("No workouts on this day").assertExists()
+    }
+
+    @Test fun aKindThatWasNotSavedSaysSo() {
+        show(walk)
+        rule.onNodeWithText("Walk · 24 min").performScrollTo().performClick()
+        rule.onNodeWithText("Ride").performClick()
+        rule.waitUntil(20_000) { ShadowToast.getTextOfLatestToast() == "Could not save the workout" }
+    }
+
+    @Test fun aDayThatDidNotLoadSaysSo() {
+        ApplicationProvider.getApplicationContext<Context>().vmUrl = "http://127.0.0.1:1"
+        rule.setContent { AppTheme(dark = false) { ActivityScreen(true, day) } }
+        waitText("Could not load this page")
+    }
+
+    @Test fun aPartThatDidNotLoadIsNotCalledEmpty() {
+        ApplicationProvider.getApplicationContext<Context>().vmUrl = "http://127.0.0.1:1"
+        answer("/activity?date=$day", """{"hours":[{"h":8,"steps":500,"worn":true}]}""")
+        rule.setContent { AppTheme(dark = false) { ActivityScreen(true, day) } }
+        waitText("Could not load the workouts")
+        rule.onNodeWithText("Could not load the last 30 days. Pull down to try again.").assertExists()
+    }
+
+    @Test fun theReadingAtTheNextMidnightIsLeftOut() {
+        val next = day.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
+        val json = Json.parseToJsonElement("""{"points":[{"t":${next - 300},"bpm":61},{"t":$next,"bpm":99},{"t":$mid,"bpm":55}]}""") as JsonObject
+        assertEquals(listOf(mid.toDouble() to 55.0, next - 300.0 to 61.0), hrOf(json, day))
     }
 }

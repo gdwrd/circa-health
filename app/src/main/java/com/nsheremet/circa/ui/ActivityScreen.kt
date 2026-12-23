@@ -1,6 +1,8 @@
 package com.nsheremet.circa.ui
 
+import android.content.Context
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,7 +66,10 @@ import com.patrykandpatrick.vico.core.common.data.ExtraStore
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import com.nsheremet.circa.Prefs.lastSyncMs
 import com.nsheremet.circa.Prefs.stepGoal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -75,7 +81,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.ceil
@@ -87,55 +92,77 @@ private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
 
 private const val SLOT_S = 300.0
 
-internal class Hour(val h: Int, val steps: Double, val worn: Boolean)
+internal data class Hour(val h: Int, val steps: Double, val worn: Boolean)
+
+/** What one load of [date] brought; [rows] is null when `/activity` did not come, [day] when `/today` did not, [steps] when the 30 days did not. */
+private data class ActivityPage(
+    val date: LocalDate,
+    val rows: List<Hour>?,
+    val total: Double,
+    val kcal: Double,
+    val km: Double,
+    val day: JsonObject?,
+    val workouts: List<JsonObject>,
+    val hr: List<Pair<Double, Double>>,
+    val steps: List<Pair<Double, Double>>?,
+)
+
+/** `/hr?date=` as (epoch s, bpm) in time order, without the reading at the next midnight that the server sends along. */
+internal fun hrOf(json: JsonObject?, date: LocalDate): List<Pair<Double, Double>> {
+    val end = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
+    return (json?.get("points") as? JsonArray)
+        ?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { t to it } } } }
+        ?.filter { it.first < end }?.sortedBy { it.first }.orEmpty()
+}
+
+private suspend fun loadActivity(ctx: Context, date: LocalDate): ActivityPage = withContext(Dispatchers.Default) {
+    val activity = async { Api.activity(ctx, date).obj() }
+    val today = async { Api.today(ctx, date).obj() }
+    val hr = async { hrOf(Api.hr(ctx, date).obj(), date) }
+    val steps = async { Api.trends(ctx, "steps", 30)?.let { trend(it)?.value.orEmpty() } }
+    val hours = activity.await()?.let { a -> (a["hours"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty() }
+    fun sum(k: String) = hours.orEmpty().sumOf { it[k].num() ?: 0.0 }
+    val day = today.await()
+    ActivityPage(
+        date, hours?.mapNotNull { o -> o["h"].num()?.let { Hour(it.toInt(), o["steps"].num() ?: 0.0, o["worn"].str() == "true") } },
+        sum("steps"), sum("calories"), sum("distance_m") / 1000,
+        day, (day?.get("workouts") as? JsonArray)?.mapNotNull { it.obj() }.orEmpty(), hr.await(), steps.await(),
+    )
+}
 
 @Composable
 fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (LocalDate) -> Unit = {}, linkDate: String? = null, onLinkHandled: () -> Unit = {}) {
     if (backend != true) return NoBackendTab("Activity", backend)
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val shown = LocalTabShown.current
+    var loaded by remember { mutableStateOf<ActivityPage?>(null) }
+    val page = loaded?.takeIf { it.date == date }
+    var refresh by remember { mutableIntStateOf(0) }
+    var refreshed by remember { mutableIntStateOf(0) } // the [refresh] whose load has ended
+    val refreshing = refresh != refreshed && shown()
+    LoadWhenShown(date, refresh) {
+        val asked = refresh
+        val new = loadActivity(ctx, date)
+        if (new.rows != null || loaded?.date != date) loaded = new // a failed load keeps what is shown
+        refreshed = asked
+    }
     var linked by remember { mutableStateOf(false) } // the notification's row still has to open
-    // "Was this a workout?" notification: show the day it asks about.
+    // "Was this a workout?" notification: show the day it asks about, read anew, as the guess may be younger than the page.
     LaunchedEffect(linkDate) {
-        if (linkDate != null) { runCatching { LocalDate.parse(linkDate) }.getOrNull()?.let { linked = true; onDate(it) }; onLinkHandled() }
-    }
-    var hours by remember { mutableStateOf<List<JsonObject>?>(null) }
-    var day by remember { mutableStateOf<JsonObject?>(null) }
-    var hr by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
-    var workouts by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var steps by remember { mutableStateOf<Trend?>(null) }
-    var removing by remember { mutableStateOf<JsonObject?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var moving by remember { mutableStateOf<JsonObject?>(null) } // manual workout in the edit sheet
-    var open by remember { mutableStateOf<Double?>(null) } // start of the expanded workout row
-    var refreshing by remember { mutableStateOf(false) }
-    val scores = dayScores("activity", refreshing)
-    suspend fun loadDay() {
-        Api.activity(ctx, date).obj()?.let { a -> hours = (a["hours"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty() }
-        Api.today(ctx, date).obj()?.let { d ->
-            day = d
-            workouts = (d["workouts"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
-        }
-        Api.hr(ctx, date).obj()?.let { h ->
-            hr = (h["points"] as? JsonArray)
-                ?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { t to it } } } }
-                ?.sortedBy { it.first }.orEmpty()
+        if (linkDate != null) {
+            runCatching { LocalDate.parse(linkDate) }.getOrNull()?.let { linked = true; loaded = null; refresh++; onDate(it) }
+            onLinkHandled()
         }
     }
-    suspend fun load() { trend(Api.trends(ctx, "steps", 30))?.let { steps = it } }
-    LaunchedEffect(Unit) { load() }
-    LaunchedEffect(date) { open = null; hours = null; day = null; workouts = emptyList(); hr = emptyList(); loadDay() }
+    var removing by remember(date) { mutableStateOf<JsonObject?>(null) }
+    var adding by remember(date) { mutableStateOf(false) }
+    var moving by remember(date) { mutableStateOf<JsonObject?>(null) } // manual workout in the edit sheet
+    var open by remember(date) { mutableStateOf<Double?>(null) } // start of the expanded workout row
+    val scores = dayScores("activity", refreshing) // reads the strip again when [refreshing] ends
     // The notification names only the day, so its row opens when that day has a single guess.
-    LaunchedEffect(linked, workouts) {
-        if (linked && workouts.isNotEmpty()) { linked = false; open = workouts.singleOrNull { it["confirmed"].str() != "true" }?.get("start").num() }
-    }
-    // A day with a workout gets its journal entry once: POST /journal replaces the day's row (the backend's auto row would turn
-    // manual), so read the journal window holding the day first.
-    LaunchedEffect(workouts) {
-        if (workouts.isEmpty()) return@LaunchedEffect
-        val d = date.toString()
-        val entries = Api.journal(ctx, ChronoUnit.DAYS.between(date, LocalDate.now()).toInt() + 1).obj()?.get("entries") as? JsonArray ?: return@LaunchedEffect
-        if (entries.none { e -> e.obj()?.let { it["date"].str() == d && it["kind"].str() == "workout" } == true }) Api.addJournal(ctx, d, "workout")
+    LaunchedEffect(linked, page) {
+        if (linked && page != null && page.workouts.isNotEmpty()) { linked = false; open = page.workouts.singleOrNull { it["confirmed"].str() != "true" }?.get("start").num() }
     }
 
     val c = AppTheme.colors
@@ -144,17 +171,17 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
     fun relabel(w: JsonObject, kind: String) {
         val start = w["start"].num()?.toLong() ?: return
         scope.launch {
-            (Api.setWorkoutKind(ctx, date, start, kind)?.get("workouts") as? JsonArray)?.let { a -> workouts = a.mapNotNull { it.obj() } }
+            if (Api.setWorkoutKind(ctx, date, start, kind) != null) refresh++
+            else Toast.makeText(ctx, if (kind == "none") "Could not remove the workout" else "Could not save the workout", Toast.LENGTH_SHORT).show()
         }
     }
     val synced = ctx.lastSyncMs.takeIf { DateUtils.isToday(it) }?.let { " · synced ${clock(it / 1000.0)}" }.orEmpty()
-    LargeTitleScaffold("Activity", refreshing = refreshing, onRefresh = {
-        scope.launch { refreshing = true; try { load(); loadDay() } finally { refreshing = false } }
-    }, subtitle = date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) + synced) {
+    LargeTitleScaffold("Activity", refreshing = refreshing, onRefresh = { refresh++ }, subtitle = date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) + synced) {
         item { DayPicker(date, scores, "activity") { linked = false; onDate(it) } }
-        val hs = hours ?: return@LargeTitleScaffold loading()
-        val total = hs.sumOf { it["steps"].num() ?: 0.0 }
-        val rows = hs.mapNotNull { o -> o["h"].num()?.let { Hour(it.toInt(), o["steps"].num() ?: 0.0, o["worn"].str() == "true") } }
+        if (page == null) return@LargeTitleScaffold if (shown()) loading() else Unit
+        val rows = page.rows ?: return@LargeTitleScaffold loadFailed()
+        val total = page.total
+        val day = page.day
         if (total <= 0.0) item {
             InsetCard {
                 EmptyState(
@@ -171,12 +198,10 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
                 }
             }
             item {
-                val kcal = hs.sumOf { it["calories"].num() ?: 0.0 }
-                val km = hs.sumOf { it["distance_m"].num() ?: 0.0 } / 1000
                 val inactive = inactiveHours(rows, if (today) LocalTime.now().hour else 24)
                 Group {
-                    FigureRow("Distance", if (km > 0) circa("%.1f km".format(km)) else null)
-                    FigureRow("Calories", if (kcal > 0) circa("${whole(kcal)} kcal") else null)
+                    FigureRow("Distance", if (page.km > 0) circa("%.1f km".format(page.km)) else null)
+                    FigureRow("Calories", if (page.kcal > 0) circa("${whole(page.kcal)} kcal") else null)
                     FigureRow("Inactive hours", inactive?.let { AnnotatedString("$it") }, "Under 50 steps with the ring on, ${clock(LocalTime.of(8, 0))} to ${clock(LocalTime.of(22, 0))}")
                 }
             }
@@ -185,13 +210,14 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
             Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 SectionTitle("Workouts")
                 Group {
-                    if (day != null && workouts.isEmpty()) GroupRow(if (today) "No workouts yet today" else "No workouts on this day")
-                    workouts.forEach { w ->
+                    if (day == null) GroupRow("Could not load the workouts", "Pull down to try again.")
+                    else if (page.workouts.isEmpty()) GroupRow(if (today) "No workouts yet today" else "No workouts on this day")
+                    page.workouts.forEach { w ->
                         val start = w["start"].num()
                         val isOpen = start != null && start == open
                         Column {
                             WorkoutRow(w, isOpen) { open = if (isOpen) null else start }
-                            if (isOpen) WorkoutHr(w, hr, if (w["manual"].str() == "true") ({ moving = w }) else null, { removing = w }) { relabel(w, it) }
+                            if (isOpen) WorkoutHr(w, page.hr, if (w["manual"].str() == "true") ({ moving = w }) else null, { removing = w }) { relabel(w, it) }
                         }
                     }
                 }
@@ -204,7 +230,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
         item {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 SectionTitle("Your pattern", "last 30 days")
-                Group { StepsPattern(steps) { openTrend("steps") } }
+                Group { StepsPattern(page.steps) { openTrend("steps") } }
             }
         }
     }
@@ -221,22 +247,16 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
         )
     }
     if (adding) AddWorkout(date, { adding = false }) { on, start, end, kind ->
-        val a = Api.addWorkout(ctx, on, start, end, kind)?.get("workouts") as? JsonArray
-        // the reply lists the start day's workouts: not the shown day's when the start is the evening before
-        if (a != null) { if (on == date) workouts = a.mapNotNull { it.obj() }; adding = false }
-        a != null
+        (Api.addWorkout(ctx, on, start, end, kind) != null).also { if (it) { refresh++; adding = false } }
     }
     moving?.let { w ->
         val old = w["start"].num()?.toLong() ?: return@let
         // the sheet's day is the end's: a manual workout is listed on its start day, which the sheet derives
         val endDay = Instant.ofEpochSecond(w["end"].num()?.toLong() ?: old).atZone(ZoneId.systemDefault()).toLocalDate()
         AddWorkout(endDay, { moving = null }, w) { on, start, end, kind ->
-            val a = Api.moveWorkout(ctx, date, old, on, start, end, kind)?.get("workouts") as? JsonArray
-            if (a != null) {
-                if (on == date) { workouts = a.mapNotNull { it.obj() }; open = start.toDouble() } else loadDay() // it left the shown day
-                moving = null
+            (Api.moveWorkout(ctx, date, old, on, start, end, kind) != null).also {
+                if (it) { open = start.toDouble(); refresh++; moving = null }
             }
-            a != null
         }
     }
 }
@@ -352,19 +372,20 @@ private fun CardTitle(title: String, note: String? = null, modifier: Modifier = 
 
 /** Steps of the last 30 days as one row: average, usual range and a sparkline; a tap opens them in Trends. */
 @Composable
-private fun StepsPattern(t: Trend?, onOpen: () -> Unit) {
-    if (t == null || t.value.isEmpty()) return GroupRow("Steps", "Not enough data yet. This fills in after a few syncs.")
+private fun StepsPattern(t: List<Pair<Double, Double>>?, onOpen: () -> Unit) {
+    if (t == null) return GroupRow("Steps", "Could not load the last 30 days. Pull down to try again.")
+    if (t.isEmpty()) return GroupRow("Steps", "Not enough data yet. This fills in after a few syncs.")
     val c = AppTheme.colors
     // The range alone: today's steps are still being counted, so a word about them would mislead.
-    val usual = usualRange(t.value.map { it.second })
-    val byX = t.value.toMap()
+    val usual = usualRange(t.map { it.second })
+    val byX = t.toMap()
     GroupRow("Steps", usual?.let { "Usual ${rangeText(it)}" } ?: "Learning your usual", onClick = onOpen, trailing = {
         Column(horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                Text(whole(t.value.map { it.second }.average()), style = AppType.headline, modifier = Modifier.alignByBaseline())
+                Text(whole(t.map { it.second }.average()), style = AppType.headline, modifier = Modifier.alignByBaseline())
                 Text("average", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
             }
-            Sparkline((0..t.value.last().first.toInt()).map { byX[it.toDouble()] }, usual)
+            Sparkline((0..t.last().first.toInt()).map { byX[it.toDouble()] }, usual)
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
     })
@@ -397,7 +418,7 @@ private fun Movement(mo: JsonObject, today: Boolean) {
                 strip.forEachIndexed { i, ch ->
                     if (ch == 'm') bar(x(i), x(i + 1), 12.dp.toPx(), c.tint) else if (ch == 's') bar(x(i), x(i + 1), 4.dp.toPx(), c.zoneRelaxed)
                 }
-                if (today) Offset(x(strip.length).coerceIn(7.dp.toPx(), size.width - 7.dp.toPx()), size.height / 2).let {
+                if (today) Offset(x(strip.length).coerceAtMost(size.width - 7.dp.toPx()).coerceAtLeast(7.dp.toPx()), size.height / 2).let {
                     drawCircle(c.card, 7.dp.toPx(), it)
                     drawCircle(c.tint, 4.5.dp.toPx(), it)
                 }
