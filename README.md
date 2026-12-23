@@ -43,8 +43,8 @@ NAS, Raspberry Pi or homelab, and your data never leaves your network.
 
 <table>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/today.png" alt="Today screen"><br><b>Today</b><br>Say how you feel or what you just had in one tap, then see your Readiness for the day.</td>
-<td width="33%" valign="top"><img src="docs/screenshots/scores.png" alt="Scores and vitals"><br><b>Scores and vitals</b><br>Sleep, Readiness and Activity at a glance, plus heart rate, HRV, SpO₂ and ring battery.</td>
+<td width="33%" valign="top"><img src="docs/screenshots/today.png" alt="Today screen"><br><b>Today</b><br>Your Readiness, Sleep and Activity scores at a glance, then your day on one line with what you logged.</td>
+<td width="33%" valign="top"><img src="docs/screenshots/scores.png" alt="Vitals"><br><b>Vitals</b><br>Resting heart rate, HRV and skin temperature against your usual range, plus blood oxygen, heart rate and stress.</td>
 <td width="33%" valign="top"><img src="docs/screenshots/sleep.png" alt="Sleep screen"><br><b>Sleep</b><br>Time asleep, stages and heart rate through the night. Fix the bed and wake times if the ring got them wrong.</td>
 </tr>
 <tr>
