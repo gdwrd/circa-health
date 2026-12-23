@@ -3,6 +3,14 @@ package com.nsheremet.circa.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +27,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h1000dp")
@@ -27,14 +38,20 @@ class InsightsTest {
 
     private fun json(s: String) = Json.parseToJsonElement(s).jsonObject
 
-    @Test fun anEffectIsSaidInWordsAndStandsOnItsSideOfZero() {
-        assertEquals("Deep sleep c. 20 min less", effectWords("deep_min", -20.0, -25.0))
-        assertEquals("Bedtime c. 25 min later", effectWords("bed_start", 25.0, null))
-        assertEquals("HRV c. 6 % lower", effectWords("hrv", -3.2, -6.0))
+    @Test fun anEffectIsSaidInWordsAndItsDotsStandInOrder() {
+        assertEquals("Deep sleep 20 min shorter", effectWords("deep_min", -20.0, -25.0))
+        assertEquals("Bedtime 25 min later", effectWords("bed_start", 25.0, null))
+        assertEquals("HRV 6 % lower", effectWords("hrv", -3.2, -6.0))
         assertEquals("Deep sleep about the same", effectWords("deep_min", 0.2, 0.0))
-        assertEquals(listOf(0f, 0.25f, 0.5f, 1f), listOf(-9.0, -1.0, 0.0, 2.0).map(::effectSpot))
-        assertEquals(listOf("Strong", "Moderate"), listOf(-1.2, 0.6).map { effectStrength(true, it) })
-        assertNull(effectStrength(false, 1.4))
+        assertEquals(0.25f to 0.75f, effectSpots("rem_min", 80.0, 110.0))
+        assertEquals(0.9f to 0.1f, effectSpots("rem_min", 900.0, 100.0)) // an outlier stays on the line
+        assertEquals(0.5f to 0.5f, effectSpots("hrv", 50.0, 50.0))
+        assertEquals("1 h 23 min" to "1 h 50 min", effectValues("rem_min", 83.0, 110.0))
+        assertEquals("57.4 bpm" to "56.6 bpm", effectValues("rhr", 57.4, 56.6))
+        assertEquals("58 bpm" to "56 bpm", effectValues("rhr", 58.0, 56.0))
+        assertEquals(listOf("Large difference", "Moderate difference"), listOf(-1.2, 0.6).map { effectStrength(true, it, 5, 34) })
+        assertEquals(listOf("Early, few days", "Early, few days"), listOf(effectStrength(true, 3.0, 4, 37), effectStrength(true, 3.0, 37, 4)))
+        assertNull(effectStrength(false, 1.4, 3, 37))
     }
 
     @Test fun aFactorShowsItsEffectAndOpensOrOnlyItsCount() {
@@ -50,8 +67,9 @@ class InsightsTest {
             }
         }
         rule.onNodeWithText("2 of 3 days", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("6 with · 40 without", useUnmergedTree = true).assertIsDisplayed()
-        val sentence = "On nights after alcohol your deep sleep averaged 52 min vs 72 min."
+        rule.onNodeWithText("Large difference · 6 nights with, 40 without", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("After alcohol, deep sleep 52 min instead of 1 h 12 min.", useUnmergedTree = true).assertExists()
+        val sentence = "On nights after alcohol your deep sleep averaged 52 min vs 1 h 12 min."
         rule.onNodeWithText(sentence, useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithContentDescription("Expand", useUnmergedTree = true).performClick()
         rule.onNodeWithText(sentence, useUnmergedTree = true).assertIsDisplayed()
@@ -75,6 +93,55 @@ class InsightsTest {
         rule.setContent { AppTheme { ExperimentCard(json("""{"kind":"alcohol","metric":"hrv","status":"done","plan":"1010","kept":[0],"skipped":[1,2,3],"result":{"status":"learning","need":3}}"""), {}, {}) } }
         rule.onNodeWithText("Too few days counted to compare.").assertIsDisplayed()
         rule.onNodeWithText("No clear difference in this test.").assertDoesNotExist()
+    }
+
+    @Test fun aFactorWithoutAClearEffectSaysOnlyThat() {
+        val effect = """{"metric":"deep_min","delta":-2,"pct":-3,"z":-0.1,"strong":false,"with":70,"without":72}"""
+        rule.setContent { AppTheme { WhatAffectsYou(listOf("travel" to json("""{"status":"ok","n_with":6,"n_without":40,"top":[],"all":[$effect]}""")), null) } }
+        rule.onNodeWithText("No clear difference so far", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("6 nights with, 40 without", useUnmergedTree = true).assertIsDisplayed()
+        rule.onAllNodesWithContentDescription("instead of", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun anExperimentWithoutAPlanSaysSo() {
+        rule.setContent { AppTheme { ExperimentCard(json("""{"kind":"alcohol","metric":"hrv","status":"running","plan":""}"""), {}, {}) } }
+        rule.onNodeWithText("No days planned yet").assertIsDisplayed()
+    }
+
+    @Test fun aTouchedPlanDayIsNamedByItsDate() {
+        rule.setContent { AppTheme { ExperimentCard(json("""{"kind":"alcohol","metric":"hrv","status":"done","start":"2026-11-26","plan":"10","kept":[0],"skipped":[1]}"""), {}, {}) } }
+        val plan = rule.onNodeWithContentDescription("2-day plan. 1 of 2 days counted, 1 skipped.")
+        plan.performTouchInput { click(Offset(width * 0.8f, height * 0.6f)) }
+        plan.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Fri 27 Nov, without it, not counted"))
+    }
+
+    @Test fun marksAreSaidByPartOfTheDay() {
+        assertEquals("Once, at night", marksWhen(listOf(1, 0, 0, 0)))
+        assertEquals("Both in the evening", marksWhen(listOf(0, 0, 0, 2)))
+        assertEquals("All 5 in the afternoon", marksWhen(listOf(0, 0, 5, 0)))
+        assertEquals("3 of 5 in the morning", marksWhen(listOf(1, 3, 1, 0)))
+        assertEquals("15 of the last 20 in the afternoon", marksWhen(listOf(1, 2, 15, 2), last = true))
+        assertEquals("All of the last 20 in the morning", marksWhen(listOf(0, 20, 0, 0), last = true))
+        assertEquals("At different times of day", marksWhen(listOf(2, 2, 0, 0)))
+    }
+
+    /** Marks at these local times of 20 November, as the server sends them. */
+    private fun marks(n: Int, vararg times: String) = json("""{"name":"Headache","n":$n,"n_with":2,"status":"learning","marks":[${
+        times.joinToString { LocalDate.of(2026, 11, 20).atTime(LocalTime.parse(it)).atZone(ZoneId.systemDefault()).toEpochSecond().toString() }}]}""")
+
+    @Test fun marksStandInTheirPartOfTheDay() {
+        rule.setContent { AppTheme { MarkInsight(marks(2, "13:10", "17:59")) } }
+        rule.onNodeWithContentDescription("Both in the afternoon. The latest at ${clock("17:59")}.").assertExists()
+    }
+
+    @Test fun onlyTheMarksTheServerSentAreCounted() {
+        rule.setContent { AppTheme { MarkInsight(marks(24, "00:00", "06:00", "12:00")) } }
+        rule.onNodeWithContentDescription("At different times of day: night 1, morning 1, afternoon 1. The latest at ${clock("12:00")}.").assertExists()
+    }
+
+    @Test fun aThingWithoutMarksSaysSo() {
+        rule.setContent { AppTheme { MarkInsight(marks(0)) } }
+        rule.onNodeWithText("No marks yet").assertIsDisplayed()
     }
 
     private fun page(vararg answers: Pair<String, String>) = FakeServer { line -> answers.firstOrNull { it.first == line }?.second }

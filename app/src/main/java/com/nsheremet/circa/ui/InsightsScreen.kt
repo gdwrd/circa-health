@@ -3,29 +3,19 @@ package com.nsheremet.circa.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,7 +38,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,16 +48,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -80,7 +71,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -205,48 +195,76 @@ private fun sentence(kind: String, e: JsonObject): String? {
     val m = e["metric"].str() ?: return null
     val w = e["with"].num() ?: return null
     val wo = e["without"].num() ?: return null
-    if (kind == "sick") return "Around days you logged feeling unwell, your strain index averaged ${metricValue(m, w)} vs ${metricValue(m, wo)} on other nights."
+    val (a, b) = effectValues(m, w, wo)
+    if (kind == "sick") return "Around days you logged feeling unwell, your strain index averaged $a vs $b on other nights."
     val on = "On nights ${AFTER[kind]}"
-    return if (m == "bed_start") "$on you tended to fall asleep at ${bedClock(w)} vs ${bedClock(wo)}."
-    else if (m == "wind_down") "$on your body started to settle at ${bedClock(w)} vs ${bedClock(wo)}."
-    else if (m == "felt") "The morning ${AFTER[kind]} you felt ${metricValue(m, w)} vs ${metricValue(m, wo)} out of 100."
-    else "$on your ${METRIC[m]?.second ?: m} averaged ${metricValue(m, w)} vs ${metricValue(m, wo)}."
+    return if (m == "bed_start") "$on you tended to fall asleep at $a vs $b."
+    else if (m == "wind_down") "$on your body started to settle at $a vs $b."
+    else if (m == "felt") "The morning ${AFTER[kind]} you felt $a vs $b out of 100."
+    else "$on your ${METRIC[m]?.second ?: m} averaged $a vs $b."
 }
 
-/** One effect in words: "Deep sleep c. 20 min less", "Bedtime c. 25 min later", "HRV c. 6 % lower". */
+/** One effect in words: "Deep sleep 20 min shorter", "Bedtime 25 min later", "HRV 6 % lower". */
 internal fun effectWords(metric: String, d: Double, pct: Double?): String {
     val by = metricDelta(metric, d, pct)
     if (by[0] != '+' && by[0] != '−') return "${effectName(metric)} about the same"
     val (up, down) = when (metric) {
         "bed_start", "wind_down" -> "later" to "earlier"
-        "deep_min", "rem_min", "total_min", "awake_min" -> "more" to "less"
+        "deep_min", "rem_min", "total_min", "awake_min" -> "longer" to "shorter"
         else -> "higher" to "lower"
     }
-    return "${effectName(metric)} c. ${by.drop(1)} ${if (d > 0) up else down}"
+    return "${effectName(metric)} ${by.drop(1)} ${if (d > 0) up else down}"
 }
 
 private fun effectName(metric: String) = if (metric == "felt") "Felt" else (METRIC[metric]?.second ?: metric).replaceFirstChar { it.uppercase() }
 
-/** Where the dot stands on the line, 0 to 1 with no difference at 0.5; [z] counts the usual spread of the days without, two of them reach the end. */
-internal fun effectSpot(z: Double): Float = (0.5 + z.coerceIn(-2.0, 2.0) / 4).toFloat()
+/** The averages with and without a thing as they are written: "1 h 23 min", "57 bpm". */
+internal fun effectValues(metric: String, with: Double, without: Double): Pair<String, String> {
+    fun text(v: Double) = if (metric.endsWith("_min")) duration(v.roundToInt()) else metricValue(metric, v)
+    // A clear difference in resting heart rate can be under one beat, and would read as the same number twice.
+    return if (metric == "rhr" && text(with) == text(without)) "%.1f bpm".format(with) to "%.1f bpm".format(without) else text(with) to text(without)
+}
 
-/** How large the difference is beside the usual spread; null when the server calls it no clear effect. It is a size, not a certainty. */
-internal fun effectStrength(strong: Boolean, z: Double): String? = if (!strong) null else if (kotlin.math.abs(z) >= 1) "Strong" else "Moderate"
+// How much the whole line of a metric is, in its own unit: 12 times the smallest spread the server counts (insights.FLOORS),
+// so that the dots of the smallest clear difference still stand apart and an hour is equally long for every factor.
+private val LINE_SPAN = mapOf(
+    "sleep_score" to 36.0, "deep_min" to 60.0, "rem_min" to 60.0, "total_min" to 180.0, "awake_min" to 120.0, "hrv" to 60.0, "rhr" to 18.0,
+    "bed_start" to 180.0, "wind_down" to 180.0, "strain" to 60.0, "felt" to 60.0, "temp" to 6.6,
+)
 
-private val EFFECT_LINE = 112.dp
+/** Where the dots with and without a thing stand on their line, 0 to 1, their middle in the middle of it; a difference too large for the line widens it. */
+internal fun effectSpots(metric: String, with: Double, without: Double): Pair<Float, Float> {
+    val gap = with - without
+    val half = gap / maxOf(LINE_SPAN[metric] ?: 0.0, kotlin.math.abs(gap) * 1.25, 1e-6) / 2
+    return (0.5 + half).toFloat() to (0.5 - half).toFloat()
+}
+
+/**
+ * How large the difference is; null when the server calls it no clear effect ([strong] is more than half the usual spread of the days without).
+ * [z] is the difference in such spreads: from 1 on it is large, under it moderate. With under 5 nights on either side it is only early.
+ */
+internal fun effectStrength(strong: Boolean, z: Double, nWith: Int, nWithout: Int): String? = when {
+    !strong -> null
+    minOf(nWith, nWithout) < 5 -> "Early, few days"
+    kotlin.math.abs(z) >= 1 -> "Large difference"
+    else -> "Moderate difference"
+}
+
 private val FACTOR_INDENT = 56.dp // the notch, the icon and the gaps after them
 
-/** The average difference as a dot on a hairline that is crossed at zero. The server sends no range, so none is drawn. */
+/** Two dots on one line in the metric's own unit: hollow without the thing, filled with it. */
 @Composable
-private fun EffectLine(z: Double, faint: Boolean, describe: String) {
-    val s = MaterialTheme.colorScheme
-    Canvas(Modifier.size(EFFECT_LINE, 20.dp).semantics { contentDescription = describe }) {
-        val r = 3.dp.toPx()
-        val y = size.height / 2
-        drawLine(s.outlineVariant, Offset(r, y), Offset(size.width - r, y), 2.dp.toPx(), StrokeCap.Round)
-        drawLine(s.outline, Offset(size.width / 2, 2.dp.toPx()), Offset(size.width / 2, size.height - 2.dp.toPx()), 1.dp.toPx())
-        drawCircle(s.primary.copy(alpha = if (faint) 0.5f else 1f), r, Offset(r + (size.width - 2 * r) * effectSpot(z), y))
-    }
+private fun EffectRail(kind: String, metric: String, with: Double, without: Double) {
+    val (a, b) = effectValues(metric, with, without)
+    val (x, y) = effectSpots(metric, with, without)
+    fun short(v: String) = if (" h " in v) v.removeSuffix(" min") else v // "1 h 23"
+    // At a large font the two words may not fit in one row; the second then stands under the line.
+    val large = LocalDensity.current.fontScale > 1.1f
+    Plot(
+        "${(AFTER[kind] ?: "around days you felt unwell").replaceFirstChar { it.uppercase() }}, ${METRIC[metric]?.second ?: metric} $a instead of $b.",
+        listOf(Panel(20.dp, Scale(under = large)) { rail(listOf(Mark(x, "with ${short(a)}"), Mark(y, "without ${short(b)}", Tone.OUTLINE, hollow = true))) }),
+        emptyList(),
+    )
 }
 
 /** A row led by something the user said: the notch, its plain icon, [title] over [detail], then [end]. */
@@ -270,11 +288,6 @@ internal fun WhatAffectsYou(kinds: List<Pair<String, JsonObject>>, onTest: (() -
     val haptic = LocalHapticFeedback.current
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         SectionTitle("What affects you", "last 90 days")
-        if (kinds.any { (_, k) -> (k["all"] as? JsonArray)?.isNotEmpty() == true }) Box(Modifier.padding(start = AppSpace.l + FACTOR_INDENT).width(EFFECT_LINE).clearAndSetSemantics {}) {
-            Text("less", Modifier.align(Alignment.CenterStart), style = AppType.tab, color = c.secondaryLabel)
-            Text("0", Modifier.align(Alignment.Center), style = AppType.tab, color = c.secondaryLabel)
-            Text("more", Modifier.align(Alignment.CenterEnd), style = AppType.tab, color = c.secondaryLabel)
-        }
         Group { kinds.forEach { (kind, k) -> key(kind) { FactorRow(kind, k) } } }
         if (onTest != null) InsetCard {
             Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
@@ -285,7 +298,7 @@ internal fun WhatAffectsYou(kinds: List<Pair<String, JsonObject>>, onTest: (() -
     }
 }
 
-/** One factor: its clearest effect in words, on the line and with its day counts; below the minimum only the count. */
+/** One factor: its clearest effect in words, as two dots on a line and with its day counts; below the minimum only the count. */
 @Composable
 private fun FactorRow(kind: String, k: JsonObject) {
     val c = AppTheme.colors
@@ -296,10 +309,9 @@ private fun FactorRow(kind: String, k: JsonObject) {
     val nWithout = k["n_without"].num()?.roundToInt() ?: 0
     val all = (k["all"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
     val top = (k["top"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
-    val e = if (ok) top.firstOrNull() ?: all.maxByOrNull { kotlin.math.abs(it["z"].num() ?: 0.0) } else null
+    val e = if (ok) top.firstOrNull() else null
     fun words(x: JsonObject) = effectWords(x["metric"].str().orEmpty(), x["delta"].num() ?: 0.0, x["pct"].num())
-    val z = e?.get("z").num()
-    val strength = effectStrength(top.isNotEmpty(), z ?: 0.0)
+    val strength = effectStrength(e != null, e?.get("z").num() ?: 0.0, e?.get("n_with").num()?.roundToInt() ?: nWith, e?.get("n_without").num()?.roundToInt() ?: nWithout)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).clickable(enabled = ok, role = Role.Button) { haptic.tick(); open = !open }.padding(AppSpace.l),
         verticalArrangement = Arrangement.spacedBy(AppSpace.xs),
@@ -308,19 +320,20 @@ private fun FactorRow(kind: String, k: JsonObject) {
             KIND_ICON[kind] ?: Icons.Rounded.HorizontalRule, if (kind == "sick") "Feeling unwell" else KIND_LABEL[kind] ?: kind,
             when {
                 !ok -> if (nWith < 3) "$nWith of 3 days" else "$nWithout of 3 days without it"
-                top.isNotEmpty() -> words(top[0])
-                e != null -> "${effectName(e["metric"].str().orEmpty())} · no clear effect so far"
-                else -> "No clear effect so far"
+                e != null -> words(e)
+                else -> "No clear difference so far"
             },
         ) {
-            if (strength != null) Text(strength, style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold))
             if (ok) ExpandChevron(open)
         }
+        val with = e?.get("with").num()
+        val without = e?.get("without").num()
+        if (e != null && with != null && without != null) EffectRail(kind, e["metric"].str().orEmpty(), with, without)
         Column(Modifier.padding(start = FACTOR_INDENT), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-            if (ok) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                if (e != null && z != null) EffectLine(z, top.isEmpty(), "${words(e)}, ${strength?.lowercase() ?: "no clear effect"}")
-                Text("$nWith with · $nWithout without", style = AppType.footnote, color = c.secondaryLabel)
-            }
+            if (ok) Text(
+                listOfNotNull(strength, "$nWith ${if (kind == "sick") "days" else "nights"} with, $nWithout without").joinToString(" · "),
+                style = AppType.footnote, color = c.secondaryLabel,
+            )
             top.drop(1).forEach { Text("Also: ${words(it)}", style = AppType.subhead, color = c.secondaryLabel) }
             // Breathe only: the ring's stress in the hour after vs before a session.
             k["stress"].obj()?.let { s -> s["delta"].num()?.roundToInt()?.let { r ->
@@ -328,7 +341,6 @@ private fun FactorRow(kind: String, k: JsonObject) {
             } }
             // Sick only: days the strain index was already raised before the logged day (median over episodes).
             k["lead"].obj()?.get("days").num()?.roundToInt()?.takeIf { it > 0 }?.coerceAtMost(7)?.let { n ->
-                LeadStrip(n)
                 Text("Your body signals rose about $n ${if (n == 1) "day" else "days"} before you felt sick.", style = AppType.subhead)
             }
             // Kinds with 3 finished episodes of their own: the median raised nights after one.
@@ -378,7 +390,7 @@ private fun TestDialog(felt: Boolean, onDismiss: () -> Unit, onStart: (String, S
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 Text("Habit", style = AppType.footnote, color = c.secondaryLabel)
-                chips(TEST_ON.toList(), kind) { kind = it }
+                chips(TEST_ON.map { (k, label) -> k to clockText(label) }, kind) { kind = it }
                 Text("What to watch", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.s))
                 // "felt" needs morning guesses: offered only while Guess first is on.
                 chips((if (felt) TEST_METRICS + "felt" else TEST_METRICS).map { m -> m to METRIC.getValue(m).second.replaceFirstChar { it.uppercase() } }, metric) { metric = it }
@@ -391,14 +403,14 @@ private fun TestDialog(felt: Boolean, onDismiss: () -> Unit, onStart: (String, S
     )
 }
 
-/** `/experiments.active`: running = today's instruction over the plan strip; done = the delta, one sentence, "Run again" / "Done". */
+/** `/experiments.active`: running = today's instruction over the plan; done = the delta, one sentence, "Run again" / "Done". */
 @Composable
 internal fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val kind = x["kind"].str().orEmpty()
     val metric = x["metric"].str().orEmpty()
     val plan = x["plan"].str().orEmpty()
-    val on = TEST_ON[kind] ?: kind
+    val on = clockText(TEST_ON[kind] ?: kind)
     val name = METRIC[metric]?.second ?: metric
     val done = x["status"].str() == "done"
     fun days(k: String) = (x[k] as? JsonArray)?.mapNotNull { it.num()?.toInt() }.orEmpty().toSet()
@@ -433,8 +445,8 @@ internal fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Un
                 // Under three counted days a side the server sends no comparison.
                 if (!strong) Text(if (d == null) "Too few days counted to compare." else "No clear difference in this test.", style = AppType.subhead)
             }
-            PlanStrip(
-                plan, kept, crossed, today,
+            PlanCells(
+                plan, kept, crossed, today, start, on.replaceFirstChar { it.lowercase() },
                 (if (today != null) "Day ${today + 1} of ${plan.length}, today: $instruction" else "${plan.length}-day plan") +
                     if (kept.size + crossed.size > 0) ". $counted, ${crossed.size} skipped." else ".",
             )
@@ -449,47 +461,52 @@ internal fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Un
     }
 }
 
-/** The week before a "sick" day, a stroke a day: calm on the line, the last [days] thick and walking up to the notch of the day itself. */
+/**
+ * One cell per plan day: filled to do it, outlined to go without. Days to come are pale, a day that did not count is crossed, today stands
+ * in a ring. [habit] is the thing to do, "coffee after 14:00".
+ */
 @Composable
-private fun LeadStrip(days: Int) {
-    val s = MaterialTheme.colorScheme
-    val reduce = LocalReduceMotion.current
-    val rise = remember { Animatable(if (reduce) 1f else 0f) }
-    LaunchedEffect(rise) { rise.animateTo(1f, tween(600)) }
-    Row(Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = "Seven days before feeling sick: signals raised on the last $days." }) {
-        Canvas(Modifier.weight(1f).fillMaxHeight()) {
-            val slot = size.width / 7
-            val half = slot * 0.3f
-            val pad = 3.dp.toPx()
-            for (i in 0..6) {
-                val step = (i - 6 + days).coerceAtLeast(0) // 0 = calm, days + 1 = the sick day
-                val y = size.height - pad - (size.height - 2 * pad) * rise.value * step / (days + 1)
-                val x = slot * (i + 0.5f)
-                drawLine(if (step > 0) s.primary else s.outline, Offset(x - half, y), Offset(x + half, y), (if (step > 0) 6.dp else 2.dp).toPx(), StrokeCap.Round)
-            }
-        }
-        Notch(Modifier.size(2.dp, 36.dp))
+private fun PlanCells(plan: String, kept: Set<Int>, crossed: Set<Int>, today: Int?, start: LocalDate?, habit: String, describe: String) {
+    if (plan.isEmpty()) return EmptyPlot("No days planned yet")
+    val n = plan.length
+    fun date(i: Int, pattern: String) = start?.plusDays(i.toLong())?.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+    fun state(i: Int) = when {
+        i in crossed -> "not counted"
+        i in kept -> "counted"
+        i == today -> "today"
+        today != null && i > today -> "to come"
+        else -> "not counted yet"
     }
-}
-
-/** One stroke per plan day, on the upper lane to do it and on the lower to skip it: counted days thick, days to come thin, a day that did not count a gap, today the dot. */
-@Composable
-private fun PlanStrip(plan: String, kept: Set<Int>, crossed: Set<Int>, today: Int?, describe: String) {
-    val s = MaterialTheme.colorScheme
-    Row(Modifier.height(IntrinsicSize.Min).clearAndSetSemantics { contentDescription = describe }, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-        Column { listOf("Do it", "Skip it").forEach { Text(it, style = AppType.footnote) } }
-        Canvas(Modifier.weight(1f).fillMaxHeight()) {
-            val slot = size.width / plan.length.coerceAtLeast(1)
+    val ticks = listOfNotNull(0, today, n - 1).distinct().mapNotNull { i -> date(i, "d MMM")?.let { Tick(slot(i, n), it) } }
+    Plot(
+        describe,
+        listOf(Panel(26.dp, Scale(above = today != null, under = false)) {
+            val place = area.width / n
+            val side = minOf(place - 6.dp.toPx(), 18.dp.toPx())
             plan.forEachIndexed { i, p ->
-                if (i in crossed) return@forEachIndexed
-                val o = Offset(slot * (i + 0.5f), size.height * if (p == '1') 0.25f else 0.75f)
-                if (i == today) return@forEachIndexed drawCircle(s.primary, 6.dp.toPx(), o)
-                val half = Offset(slot * 0.28f, 0f)
-                val known = i in kept
-                drawLine(if (known) s.primary else s.outline, o - half, o + half, (if (known) 6.dp else 2.dp).toPx(), StrokeCap.Round)
+                val at = Offset(x(slot(i, n)), area.center.y)
+                val ink = if (i in kept || i == today) colors.primary else colors.pale
+                fun square(size: Float, color: Color, line: Float?) = drawRoundRect(
+                    color, at - Offset(size / 2, size / 2), Size(size, size), CornerRadius(size / 5), if (line == null) Fill else Stroke(line),
+                )
+                val line = 2.dp.toPx()
+                if (p == '1') square(side, ink, null) else square(side - line, ink, line)
+                if (i == today) square(minOf(side + 6.dp.toPx(), place), colors.onSurface, 1.5.dp.toPx())
+                if (i in crossed) {
+                    val r = side / 2
+                    drawLine(colors.onSurface, at - Offset(r, r), at + Offset(r, r), line, StrokeCap.Round)
+                    drawLine(colors.onSurface, at + Offset(-r, r), at + Offset(r, -r), line, StrokeCap.Round)
+                }
             }
-        }
-    }
+            if (today != null) label("today", x(slot(today, n)), area.top, 2.dp)
+        }),
+        ticks, rest = "Filled: $habit",
+        read = { at, _ ->
+            val i = (at * n).toInt().coerceIn(0, n - 1)
+            Reading(slot(i, n), listOfNotNull(date(i, "EEE d MMM") ?: "Day ${i + 1}", if (plan[i] == '1') "with it" else "without it", state(i)).joinToString(", "))
+        },
+    )
+    Text("Outlined: without it." + if (crossed.isEmpty()) "" else " Crossed: not counted.", style = AppType.footnote)
 }
 
 /** Short name (pills, tables) and sentence name per insight metric. */
@@ -551,7 +568,7 @@ private fun markSentence(e: JsonObject): String? {
     }
 }
 
-/** What comes before one thing the user named (`/marks.things[]`): its name, the clock line of its marks and the sentences. Read-only; marking is on Today. */
+/** What comes before one thing the user named (`/marks.things[]`): its name, its marks by part of the day and the sentences. Read-only; marking is on Today. */
 @Composable
 internal fun MarkInsight(t: JsonObject) {
     val c = AppTheme.colors
@@ -560,7 +577,7 @@ internal fun MarkInsight(t: JsonObject) {
         Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             val n = t["n"].num()?.roundToInt() ?: times.size
             SaidRow(Icons.Rounded.Flag, t["name"].str().orEmpty(), null) { Text("$n ${if (n == 1) "time" else "times"}", style = AppType.headline) }
-            if (times.isNotEmpty()) ClockLine(times)
+            MarkTimes(times, n)
             if (t["status"].str() != "ok") Text(
                 "Mark it on 3 days to see what comes before. ${t["n_with"].num()?.roundToInt() ?: 0} so far.", style = AppType.subhead, color = c.secondaryLabel,
             ) else {
@@ -582,27 +599,54 @@ internal fun MarkInsight(t: JsonObject) {
     }
 }
 
-/** The clock line: 24 hours left to right, a notch across it per mark at its time of day; marks close in time are counted upwards. */
-@Composable
-private fun ClockLine(times: List<Long>) {
-    val c = AppTheme.colors
-    // 32 slots of 45 minutes: marks in one slot stack, five at most.
-    val stacks = times.groupingBy { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime().toSecondOfDay() / 2700 }.eachCount()
-    val describe = "A 24-hour line with one notch per mark: ${times.size} ${if (times.size == 1) "mark" else "marks"}, the latest at ${clock(times.max() / 1000.0)}."
-    val tall = 12.dp
-    val step = 9.dp // a 6 dp stroke and its gap
-    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(tall + step * (stacks.values.max().coerceAtMost(5) - 1)).semantics { contentDescription = describe }) {
-            Box(Modifier.align(Alignment.BottomStart).padding(bottom = tall / 2 - 1.dp).fillMaxWidth().height(2.dp).background(c.separator, CircleShape))
-            stacks.forEach { (slot, n) ->
-                repeat(n.coerceAtMost(5)) { i ->
-                    Notch(Modifier.align(Alignment.BottomStart).offset(maxWidth * ((slot + 0.5f) / 32) - 1.dp, if (i == 0) 0.dp else -(tall + 3.dp + step * (i - 1))).size(2.dp, if (i == 0) tall else 6.dp))
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween) {
-            (if (android.text.format.DateFormat.is24HourFormat(LocalContext.current)) listOf("00", "06", "12", "18", "24") else listOf("12 AM", "6 AM", "12 PM", "6 PM", "12 AM"))
-                .forEach { Text(it, style = AppType.tab, color = c.secondaryLabel) }
-        }
+private val MARK_PARTS = listOf("Night", "Morning", "Afternoon", "Evening") // six hours each, from midnight
+private val IN_PART = listOf("at night", "in the morning", "in the afternoon", "in the evening")
+
+/** When it happens, from the marks in each of [MARK_PARTS]: "All 5 in the afternoon", "3 of 5 in the evening", "At different times of day"; with [last] there were more before these. */
+internal fun marksWhen(counts: List<Int>, last: Boolean = false): String {
+    val all = counts.sum()
+    val most = counts.max()
+    val part = IN_PART[counts.indexOf(most)]
+    return when {
+        most * 2 <= all -> "At different times of day"
+        last -> "${if (most == all) "All" else "$most"} of the last $all $part"
+        all == 1 -> "Once, $part"
+        most == all -> if (all == 2) "Both $part" else "All $all $part"
+        else -> "$most of $all $part"
     }
+}
+
+/** A dot per mark, stacked over the part of the day it was made in. The server sends the last 20 [times] of [n]. */
+@Composable
+private fun MarkTimes(times: List<Long>, n: Int) {
+    if (times.isEmpty()) return EmptyPlot("No marks yet")
+    val counts = remember(times) {
+        val parts = times.groupingBy { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).hour / 6 }.eachCount()
+        MARK_PARTS.indices.map { parts[it] ?: 0 }
+    }
+    val answer = marksWhen(counts, n > times.size)
+    val spread = if (counts.count { it > 0 } == 1) "" else MARK_PARTS.indices.filter { counts[it] > 0 }.joinToString(prefix = ": ") { "${MARK_PARTS[it].lowercase()} ${counts[it]}" }
+    val across = (counts.max() + 5) / 6 // dots side by side, so that no stack is higher than six
+    val rows = (counts.max() + across - 1) / across
+    Plot(
+        "$answer$spread. The latest at ${clock(times.max() / 1000.0)}.",
+        listOf(Panel((rows * 11).dp, Scale(under = false)) {
+            val step = 11.dp.toPx()
+            drawLine(colors.outlineVariant, Offset(area.left, area.bottom), Offset(area.right, area.bottom), 1.dp.toPx())
+            counts.forEachIndexed { part, count ->
+                val mid = x(slot(part, MARK_PARTS.size))
+                repeat(count) { i ->
+                    val row = i / across
+                    val inRow = minOf(across, count - row * across)
+                    drawCircle(colors.tertiary, 4.dp.toPx(), Offset(mid + (i % across - (inRow - 1) / 2f) * step, area.bottom - (row + 0.5f) * step))
+                }
+                if (count > 0) label("$count", mid, area.bottom - (count + across - 1) / across * step, 2.dp)
+            }
+        }),
+        MARK_PARTS.mapIndexed { i, name -> Tick(slot(i, MARK_PARTS.size), name) }, rest = answer,
+        read = { at, _ ->
+            val i = (at * MARK_PARTS.size).toInt().coerceIn(0, MARK_PARTS.lastIndex)
+            Reading(slot(i, MARK_PARTS.size), "${MARK_PARTS[i]}, ${clockHour(i * 6)}–${clockHour(i * 6 + 6)}: ${counts[i]} ${if (counts[i] == 1) "time" else "times"}")
+        },
+    )
 }
