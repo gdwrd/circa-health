@@ -47,7 +47,7 @@ D2. A card opens by a tap on its title row (the chevron sits there), and the ope
 
 D3. Closed is the default. The state survives a tab switch (`rememberSaveable`) and is not stored between launches. Opening takes at most 180 ms and is instant when `still(ctx)` is true.
 
-D4. The opened part holds, in this order: the range and status in words, the second finding, how to read the chart, the note on method. It is plain small text, not a second card. It holds only what the closed card does not show: the opened part never repeats the surface.
+D4. The opened part holds, in this order: the range and status in words, the second finding, how to read the chart, the note on method. It is plain small text, not a second card. It holds only what the closed card does not show: the opened part never repeats the surface. A short figure without a touch of its own (the rings of the month, the line of an effect card, the band of Cardio load, the bar of Movement) belongs to the title row: it stays under its title, a tap on it opens the card, and the words come under it. The first opened line must still be on the screen where the finger tapped; a taller figure goes below the words.
 
 ## Rules for marks on charts
 
