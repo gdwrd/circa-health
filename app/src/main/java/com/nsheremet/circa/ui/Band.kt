@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
@@ -145,20 +147,20 @@ internal fun BandRow(
             .heightIn(min = 48.dp).padding(horizontal = AppSpace.l, vertical = AppSpace.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val news = listOfNotNull(usualNews(value, usual), remark?.text?.ifEmpty { null }).joinToString(" · ")
+        // Two columns centred on each other: a name without words under it stands in the middle of the row.
         Column(Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                Text(title, style = AppType.body, modifier = Modifier.weight(1f).alignByBaseline())
-                Row(Modifier.alignByBaseline(), horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    if (estimate && !quiet) Text("c.", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-                    Text(text, style = AppType.headline, modifier = Modifier.alignByBaseline())
-                    if (unit.isNotEmpty()) Text(unit, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-                }
+            Text(title, style = AppType.body)
+            if (news.isNotEmpty()) Text(news, style = AppType.subhead, color = c.secondaryLabel)
+        }
+        Column(Modifier.padding(start = AppSpace.s), horizontalAlignment = Alignment.End) {
+            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+                if (estimate && !quiet) Text("c.", style = AppType.footnote, color = c.secondaryLabel, softWrap = false, modifier = Modifier.alignByBaseline())
+                Text(text, style = AppType.headline, softWrap = false, modifier = Modifier.alignByBaseline())
+                if (unit.isNotEmpty()) Text(unit, style = AppType.footnote, color = c.secondaryLabel, softWrap = false, modifier = Modifier.alignByBaseline())
             }
-            val news = listOfNotNull(usualNews(value, usual), remark?.text?.ifEmpty { null }).joinToString(" · ")
-            if (usual != null || news.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalAlignment = Alignment.CenterVertically) {
-                Text(news, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.weight(1f))
-                if (usual != null) UsualBand(value, usual)
-            }
+            // At the largest fonts the band gives room to the name, whose words would break on a narrow phone.
+            if (usual != null) UsualBand(value, usual, if (LocalDensity.current.fontScale > 1.5f) Modifier.width(80.dp) else Modifier)
         }
         if (onClick != null) Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.s).size(20.dp),
