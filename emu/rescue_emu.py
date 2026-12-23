@@ -16,6 +16,7 @@ class Emu(ringemu.Emu):
     def __init__(self, flash, image, **k):
         """flash: 512 KB to start from, app slot included.  image: any R09 update file; only its wrapper is looked at."""
         self.whole, self.ops, self.hci_sent = flash, [], []
+        self.holder, self.scl, self.charger_writes = None, True, []
         super().__init__(quiet_mem=True, trace=True, image=image, kernel="real", stack="real", flash=PRISTINE, **k)
         self.mtu = 247
 
@@ -48,6 +49,40 @@ class Emu(ringemu.Emu):
         p = bytes(self.uc.mem_read(self.arg(0), self.arg(1)))
         if p[0] == 1: self.hci_sent.append((self.now, struct.unpack_from("<H", p, 1)[0], p[4:]))
         return super().rom_hci_if_write()
+
+    # ---- a charger that a reset cut off, clock by clock (ringemu's sda_low lets go after a number of pulses and stores nothing)
+    def hold(self, chip):
+        """chip: cut_write() or cut_read(), SDA low and SCL high now.  Each falling edge by hand asks it for SDA's next level; a start ends it."""
+        self.holder, self.level = chip, next(chip)
+        self.sda_low = int(not self.level)
+
+    def cut_write(self, reg, stored_at=9):
+        """In an acknowledge; the next byte goes to reg, stored at its acknowledge (clock 9) or its last bit (8), and the address counts up."""
+        while True:
+            for clock in range(10):
+                if clock == stored_at: self.mp2662_write(self.i2c_regs(self.busstate("I2C0") | {"tar": ringemu.MP2662}), reg, 0xFF)
+                if clock < 9: yield int(clock > 0)  # nobody drives SDA: FF
+            reg += 1
+
+    def cut_read(self, byte, bit):
+        """At this bit of the byte (8: the acknowledge of the address before it).  Nobody acknowledges the byte: the chip is done."""
+        for i in range(bit, -1, -1): yield byte >> i & 1
+        while True: yield 1
+
+    def aon_write(self, reg, v, mask=0xFFFF):
+        super().aon_write(reg, v, mask)
+        if reg != ringemu.PAD_REG[ringemu.I2C_PADS[0][0]]: return
+        was, self.scl = self.scl, self.pad_high(self.aon[reg])
+        if self.holder and was and not self.scl: self.level = next(self.holder)
+        if self.holder: self.sda_low = int(not self.level)
+
+    def i2c_ready(self, name, st):
+        self.holder = None                          # a start condition: whatever the chip was in the middle of is over
+        super().i2c_ready(name, st)
+
+    def mp2662_write(self, regs, reg, b):
+        self.charger_writes.append((reg, b))
+        super().mp2662_write(regs, reg, b)
 
     # ---- running
     def go(self, ms, boot=False):

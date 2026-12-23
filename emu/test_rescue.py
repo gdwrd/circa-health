@@ -205,14 +205,34 @@ def test_rescue_sets_the_charger_up_first(fw):
 def test_rescue_frees_a_bus_that_a_reset_left_held(fw):
     """A reset in the middle of a read: the chip holds SDA until it is clocked on."""
     e = rescue_emu.Emu(ring(fw), build.OUT / "rescue.bin")
-    e.sda_low = 9
-    e.go(3000, boot=True)
+    e.sda_low = 9                                                         # seven clocks a try: free at the second, set up at the third
+    e.go(13_000, boot=True)
     regs = e.bus["I2C0"]["devs"][7]
     assert not e.sda_low and (regs[1], regs[2]) == (0xA4, 1) and e.i2c_polls < 1000      # of charger.c's 5000
     e.sda_low = 9                                                         # and later: at the second look
     e.charging = True
     e.go(21_000)
     assert ask(e, v1(3), "6e40fff0", ms=1000) == v1(3, 41, 1)
+
+
+CUT = {"write": lambda e: e.cut_write(6), "write, stored at the eighth bit": lambda e: e.cut_write(6, 8),
+       "read, address": lambda e: e.cut_read(0, 8), "read, first bit": lambda e: e.cut_read(0, 7),
+       "read, middle": lambda e: e.cut_read(0, 4), "read, last bit": lambda e: e.cut_read(0, 0), "read, ones": lambda e: e.cut_read(0b01000010, 5)}
+
+@pytest.mark.parametrize("cut", CUT)
+def test_rescue_frees_a_charger_that_was_cut_off_and_writes_nothing_by_accident(fw, cut):
+    """Clock by clock, at the start and again at a later look.  Eight clocks a try would shift a whole FF into a cut-off write, nine acknowledge it."""
+    want = {0: 0x9F, 1: 0xA4, 2: 0x01, 3: 0x90, 4: 0xAE, 5: 0x1A, 6: 0x40, 7: 0xB6}
+    e = rescue_emu.Emu(ring(fw), build.OUT / "rescue.bin")
+    e.hold(CUT[cut](e))
+    e.go(13_000, boot=True)
+    regs = e.bus["I2C0"]["devs"][7]
+    assert not e.holder and not e.sda_low and {r: regs[r] for r in want} == want
+    regs[1] = 0x0C
+    e.hold(CUT[cut](e))
+    e.go(31_000)
+    assert not e.holder and not e.sda_low and {r: regs[r] for r in want} == want
+    assert set(e.charger_writes) <= set(want.items()), e.charger_writes
 
 
 def test_rescue_lives_with_a_dead_charger_bus(fw, monkeypatch):

@@ -114,7 +114,7 @@ other header there the ROM takes an image id and stores its verdict at an addres
 **Main must set the charger itself, first thing in `main()`**, before Bluetooth and before anything that can fail: on a direct start nobody else has.
 After its own reset the chip's current limit is 128 mA, for a 14 mAh cell. Call `charger_setup()` of `fw/charger.c`, the rescue's own function: it writes `02` = `01` (16 mA), then
 `05` = `1A` (chip watchdog off), the rest, and `01` = `A4` (charging on) last and only after `02` was read back. Repeat it when power appears and now and
-then: it writes only what differs. When a transfer fails it gives nine clocks on SCL and gives up without an error; the next call finds the bus free. It blocks for some ms; one task only.
+then: it writes only what differs. When a read fails it gives seven clocks on SCL and gives up without an error; the next call finds the bus free, or the one after it (section 9). It blocks for some ms; one task only.
 
 Main links `fw/startlog.c` and calls:
 
@@ -221,7 +221,11 @@ while the ROM copies makes the ROM start over.
 
 ## 9. Not known about the real ring
 
-- A chip that holds SDA low, after a reset in the middle of a read: nine clocks on SCL free it, as stock gives them (NW13c, `bus_free` in `charger.c`; tested with the emulator's bus only).
+- A chip that holds SDA low, after a reset in the middle of a transfer: seven clocks on SCL a try free it (`bus_free` in `charger.c`; tested with a model of the chip only). Not the usual nine: in the
+  acknowledge of a written byte the first clock ends the acknowledge, the eight bits of `FF` follow, and the ninth clock is the next acknowledge: SDA held again, and `FF` in the charger's next register at every try
+  (`06` = `FF` cuts the battery off). Seven clocks never shift in a whole byte, and the next start drops the part: it does not matter whether the chip stores a byte at its eighth bit or at its acknowledge.
+  A write is free after one try; a read after two at most, and then the charger is set up at the third, up to 10 s after the start.
+  Stock does it differently: half-clocks of 1 ms, SDA toggled too, and only after ten failures.
   One that never lets go: the rescue still advertises and updates, but the charger stays as it is.
 - Charger, pad, clock and ADC registers in `charger.c` are what stock writes in the emulator; the emulator accepts more than the chip does.
 - One word stored to flash before the OS runs (NW4). If it does not take, main never starts, and the rescue's window opens again and again.
