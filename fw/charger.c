@@ -38,12 +38,12 @@ static bool wait(uint32_t reg, uint32_t bit)
 static void bus_idle(void) { for (int i = TRIES; i-- && (REG(I2C + 0x70) & 5) != 4;) {} }
 
 /* After a transfer that failed.  The controller goes off for it: a start that still waits for the bus would come when it gets free, and be cut
-   off by the next setup or by deep sleep.  A chip that a reset caught in the middle of a read holds SDA: nine clocks by hand let it go. */
+   off by the next setup or by deep sleep.  A chip that a reset caught in a 0 bit or an acknowledge holds SDA: clocks by hand let it go, for some reads at the second call. */
 static void bus_free(void)
 {
     bus_idle();                                         /* after a refusal: the stop */
     REG(I2C + 0x6C) = 0;
-    for (int i = 0; i < 9; i++)
+    for (int i = 0; i < 7; i++)                         /* never a whole byte: an eighth would shift FF into a cut-off write, a ninth acknowledge it */
     {
         btaon_fast_write_safe(0xC8, 0x116);             /* P2_4 by hand, low */
         ((void (*)(uint32_t))platform_delay_us)(5);
@@ -58,10 +58,10 @@ static int charger_read(uint8_t reg)
 {
     int v;
     (void)REG(I2C + 0x54);                              /* clear the last transfer's error */
-    for (int i = 32; REG(I2C + 0x78) & 0x1F; (void)REG(I2C + 0x10)) { if (!i--) { return -1; } }        /* a stuck controller */
+    for (int i = 32; REG(I2C + 0x78) & 0x1F; (void)REG(I2C + 0x10)) { if (!i--) { bus_free(); return -1; } }        /* a stuck controller */
     REG(I2C + 0x10) = reg;
     REG(I2C + 0x10) = 0x300;                            /* read one byte, stop */
-    if (!wait(I2C + 0x70, 8)) { return -1; }
+    if (!wait(I2C + 0x70, 8)) { bus_free(); return -1; }
     v = (int)(REG(I2C + 0x10) & 0xFF);
     bus_idle();
     return v;
@@ -82,7 +82,7 @@ void charger_setup(void)
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++)
     {
         int v = charger_read(want[i][0]);
-        if (v < 0) { bus_free(); return; }              /* the caller tries again */
+        if (v < 0) { return; }                          /* the caller tries again */
         if (v == want[i][1]) { continue; }
         if (want[i][0] == 1 && (charger_read(2) & 0x3F) != 0x01) { return; }   /* 01 enables charging: not before 02 says 16 mA (reset default: 128) */
         charger_write(want[i][0], want[i][1]);

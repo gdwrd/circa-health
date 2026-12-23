@@ -54,7 +54,7 @@ Event: 1 double tap (v2), 2 workout start (value: type), 3 workout stop (type), 
 | Byte | Codes, as `fw/ring.c` writes them (NW13) |
 |---|---|
 | BOOT, reset cause | 0 unknown · 1 power was gone · 2 watchdog: the firmware hung · 3 asked for by the firmware or the rescue · 4 fault or assert |
-| STATUS, reason | 0 every 10 minutes · 1 start · 2 on the charger · 3 off the charger · 4 taken off · 5 put on · 6 at rest long enough for SLEEP · 7 up again · 8 workout started · 9 workout stopped by the phone · 10 by the 4 h limit · 11 after 15 min still · 12 battery low · 13 economy mode on · 14 full detail again · 15 charger bits changed · 16 restart asked for |
+| STATUS, reason | 0 after 30 minutes without another · 1 start · 2 on the charger · 3 off the charger · 4 taken off · 5 put on · 6 at rest long enough for SLEEP · 7 up again · 8 workout started · 9 workout stopped by the phone · 10 by the 4 h limit · 11 after 15 min still · 12 battery low · 13 economy mode on · 14 full detail again · 15 charger bits changed · 16 restart asked for |
 | STATUS, charger bits | 1 power · 2 charging · 4 full · 8 the charger chip does not answer (then the others are 0) |
 | STATUS, dropped windows | light windows since the last STATUS that were due and gave no clean beat, or that the allowance did not cover; stops at 255 |
 | OPTIC, end reason | 1 its time was up · 2 no contact · 3 no clean beat in 20 s · 4 the state changed · 5 the chip stopped answering · 6 not the end: the summary of a minute of a long window |
@@ -69,7 +69,7 @@ bits 0..14, bit 15 = low quality. Then, for each interval:
 | `7F`, u16 | an interval in full: bits 0..14, bit 15 = low quality |
 | `FF`, u16 | a gap of that length, all 16 bits. The next code still counts from the last interval, not from the gap |
 
-A frame holds at most 60 s. The next frame of a window starts at the last beat of the one before, so no interval is lost.
+A frame holds at most 60 s, less where a page ends. The next frame of a window starts at the last beat of the one before, so no interval is lost.
 
 ## Rules
 
@@ -84,7 +84,7 @@ A frame holds at most 60 s. The next frame of a window starts at the last beat o
 - **Restart.** BOOT sets the boot number and base = 0 for the frames after it. What was saved from the old boot is appended
   **before** BOOT and still counts as the old boot. Boot number = the one after mount + 1.
 - **Full.** The next sector, the oldest, is erased; the tape does not ask whether it was sent. `tape_erase_ahead` does this early, at a
-  moment the firmware picks. 13 to 14 sectors are readable. Economy mode and acknowledgements belong to the firmware, not to the tape.
+  moment the firmware picks. 12 whole sectors and what is written of the current one are readable. Economy mode and acknowledgements belong to the firmware, not to the tape.
 - **Mount.** Highest valid sector number; go on after the last frame of its last used page, or at the next page if that page ends
   in a skip mark or damage. Nothing is written. The next sector is always erased again: a cut erase can look finished. No valid
   header = blank tape, positions start at 0, whatever else is in the flash.
@@ -117,8 +117,8 @@ A frame holds at most 60 s. The next frame of a window starts at the last beat o
 
 ## Size
 
-**Measured** in the emulator over a scripted day with main's default of 450 minutes of light: 55 to 62 KB a day, page ends included, so the tape holds about a day
-(`MAIN.md` section 7). BEATS are over half of it. The phone syncs hourly; without a sync main goes into economy mode after about 15 hours.
+**Measured** in the emulator over the reference day with main's default of 340 minutes of light: 47,927 bytes, page ends (5 %) included, so a day fits (`MAIN.md` section 7). BEATS are half of it.
+The phone syncs hourly; without a sync main goes into economy mode at 47,872 bytes, after a whole such day.
 
 The older estimate, for 120 windows of 300 s at night: by NF4 4.4's assumptions the frames of a day come to 40 to 42 KB before losses, in line with its figures. Page ends then cost **about
 11 to 12 %, not 4 %**, because BEATS frames of about 75 bytes leave large gaps: 46 to 47 KB a day.

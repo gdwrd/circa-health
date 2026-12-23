@@ -12,10 +12,10 @@ sys.path.insert(0, str(ringemu.HERE.parent / "fw"))
 import build, get_sdk
 
 HOUR = 3_600_000
-# What our main may draw on the reference day, uA: measured (62.0 and 51.7, docs/newfw/POWER.md) plus 7 %, with fw 2b9579c; at b379f82 the LED stayed too
+# What our main may draw on the reference day, uA: measured (50.9 and 44.6, docs/newfw/POWER.md) plus 7 %; 2b9579c drew 62.0 and 51.7; at b379f82 the LED stayed too
 # bright once the ring was off the finger: that one draws 76.7 and 60.7 and would fail here.  A firmware change that ends above the budget costs battery: read
 # the breakdown it prints.  A lower result is a reason to lower the budget, a deliberate rise one to raise it and docs/newfw/POWER.md.
-BUDGET_DAY, BUDGET_SLICE = 66.5, 55.5
+BUDGET_DAY, BUDGET_SLICE = 54.5, 47.7
 NF3_GATED = 62, 0.4                             # "rich, gated", and the model's own +-40 % (NF3 1)
 
 dumps = pytest.mark.skipif(not (ringemu.ROM_FILE and ringemu.ROM_FILE.exists() and ringemu.FLASH_R09.exists() and ringemu.PATCH_RAM.exists()),

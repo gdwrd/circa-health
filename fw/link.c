@@ -78,7 +78,7 @@ bool link_up(void) { return li.up; }
 void link_fast_adv(void) { adv.fast_until = now_ms() + 60 * SECOND; }
 
 /* ---- settings */
-static const struct { uint16_t low, high, normal; } settings[KEYS] = {{0, 1440, 450}, {5, 60, 10}, {1000, 5000, 2000}};
+static const struct { uint16_t low, high, normal; } settings[KEYS] = {{0, 1440, 340}, {5, 60, 10}, {1000, 5000, 5000}};
 static bool legal(uint32_t key, uint32_t v) { return (v >= settings[key].low && v <= settings[key].high) || (key == KEY_DAY_MINUTES && !v); }
 
 static void config_load(void)

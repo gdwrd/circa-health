@@ -92,6 +92,39 @@ class MainRingTest {
         assertArrayEquals(bytes(5000, 7000), held(0)[5000])
     }
 
+    /** The end of a sync: posts what [sync] read and acknowledges; [send] as in [postPieces]. */
+    private fun post(ring: Ring, send: (Long, ByteArray) -> Long?) = runBlocking {
+        MainRing(ring.rx, { lines += it }, ring.write).postThenAck({ state.acked }) { postPieces(dir, state, send).let { state = it.first; it.second } }
+    }
+
+    @Test fun aPostedSyncEndsWithItsAcknowledgement() {
+        state = TapeState("id", boot = 5, read = 100, acked = 100)
+        val ring = Ring(head = 5000)
+        sync(ring)
+        assertEquals(100L, ring.acked)
+        assertTrue(post(ring) { start, data -> start + data.size })
+        assertEquals(Command.LOG_ACK, ring.asked.last())
+        assertEquals(5000L, ring.acked)
+    }
+
+    @Test fun aFailedPostAcknowledgesNothing() {
+        val ring = Ring(head = 5000)
+        sync(ring)
+        assertFalse(post(ring) { _, _ -> null })
+        assertFalse(Command.LOG_ACK in ring.asked)
+    }
+
+    @Test fun aRingThatHungUpIsAcknowledgedByTheNextSync() {
+        val ring = Ring(head = 5000)
+        sync(ring)
+        val gone = Ring(head = 5000).apply { rx.close() }
+        val deaf = MainRing(gone.rx, { lines += it }) { false }
+        assertTrue(runBlocking { deaf.postThenAck({ state.acked }) { state = postPieces(dir, state) { start, data -> start + data.size }.first; true } })
+        val next = Ring(head = 5000)
+        sync(next)
+        assertEquals(5000L, next.acked)
+    }
+
     @Test fun aLostPacketIsReadAgain() {
         val ring = Ring(head = 5000).apply { lose += listOf(3, 400) } // in the first read and in the second
         sync(ring)

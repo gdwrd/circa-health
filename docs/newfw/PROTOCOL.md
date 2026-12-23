@@ -131,9 +131,9 @@ Battery millivolts over time are on the tape (STATUS frames).
 
 | Key | Setting | Range | Default |
 |---|---|---|---|
-| 1 | light allowance, minutes a day; the night duty adapts to it. 0 = no light | 0..1440 | 450 (0.6 mAh at the datasheet's 80 µA) |
+| 1 | light allowance, minutes a day; the night duty adapts to it. 0 = no light | 0..1440 | 340 (0.45 mAh at the datasheet's 80 µA) |
 | 2 | minutes between light windows by day; 0 = none by day | 0, 5..60 | 10 |
-| 3 | advertising interval with the phone around, ms | 1000..5000 | 2000 |
+| 3 | advertising interval with the phone around, ms | 1000..5000 | 5000 |
 
 Kept over a reset, in FTL at `0xE4` or above, **never below** (factory calibration). A value equal to the stored one is not written. Applies at once. These three
 are what the power tests of NF3 section 7 and the owner need; workouts ignore keys 1 and 2.
@@ -166,7 +166,7 @@ The third time without a new byte: disconnect. LOG_END status 4: read on from it
 until it is overwritten. Past the head: BAD_POSITION. After a reset the first LOG_ACK counts from `oldest` again.
 
 Unsent = head − max(acknowledged, oldest). From a reset to the first LOG_ACK the ring does not know what the phone has and counts from the head at its start: a reset with a
-long tape no longer means economy mode until the next sync. Over 36864 bytes the ring records in economy mode, under 28672 in full again. If the phone never
+long tape no longer means economy mode until the next sync. Over 47872 bytes the ring records in economy mode, under 28672 in full again. If the phone never
 acknowledges, it stays in economy mode and overwrites its oldest sector for ever; it never stops recording.
 
 ### WORKOUT `20`
@@ -207,8 +207,8 @@ Ends at the timer, when the link drops, in CHARGER or LOW. A forgotten stream th
 | Interval | When |
 |---|---|
 | 1 s | the first minute after a reset or after leaving the charger |
-| key 3, 2 s | normally |
-| 5 s | the last connection is over 2 h ago, or state LOW under 3300 mV |
+| key 3, 5 s | normally |
+| 5 s, whatever key 3 says | the last connection is over 2 h ago, or state LOW under 3300 mV |
 
 NF3 says 5 s after 30 min; with hourly syncs that would be half of every hour. Two hours means two syncs missed.
 
@@ -221,7 +221,7 @@ The UUID alone tells our main from stock and from the rescue without connecting.
 |---|---|---|
 | phone | `requestConnectionPriority(HIGH)`: 11.25 to 15 ms, latency 0 | right after connecting, before service discovery; again before a download that follows a stream |
 | ring | `le_update_conn_param`: 100 to 125 ms, latency 3, timeout 6 s | when a stream starts and no download runs. Refused: carry on |
-| phone | disconnects | right after the last reply of a sync; 10 s of idle fast link cost as much as many syncs |
+| phone | disconnects | right after the last reply of a sync, which waits only for the post; 10 s of idle fast link cost as much as many syncs |
 | ring | disconnects | 20 s after connecting without a command; later 10 s without a command received or a notification sent |
 
 The ring never holds a link for later use. The phone asks for fast, the ring only for slow: each asks for what it alone knows it needs.
@@ -232,10 +232,12 @@ A link that drops ends the read and the stream; workout, config and acknowledgem
 
 Per ring: `boot`, `P` (all below is on the phone's disk or uploaded), `A` (safe to acknowledge).
 
-- Write packets to disk as they come, move P, and post them to `/api/v1/import/ringlog` **after** disconnecting: the link never waits for HTTP.
+- Write packets to disk as they come, move P, and post them to `/api/v1/import/ringlog` after the last read, on the open link.
+  When A moved, send LOG_ACK(A), then disconnect. A post that takes longer than the ring waits (10 s, section 5) loses nothing but this LOG_ACK.
 - `A = min(end from the backend, P)`. If that `end` lies under the ring's oldest position, the hole there can never be filled: `A` = the end of what was
-  posted without error. Without a backend `A = P`. So an acknowledgement is one sync late, about 2.5 KB.
-- **HELLO's boot is lower than the stored one, or its head is under P: another tape.** Post what is left of the old one, then P = 0, no acknowledgement in this sync.
+  posted without error. Without a backend `A = P`. The LOG_ACK at the start of the next sync is the retry: only after a failed post or a lost link is an
+  acknowledgement one sync late.
+- **HELLO's boot is lower than the stored one, or its head is under P: another tape.** Post what is left of the old one, then P = 0, no acknowledgement before this tape is posted.
 
 ## 7. Syncs
 
@@ -246,24 +248,26 @@ phone                                         ring
 connect, HIGH, discovery, MTU 247, notify on
 HELLO                                    ->   head, oldest, boot, bits
 TIME_SET                                 ->   TIME frame on the tape
-LOG_ACK(A)                               ->
+LOG_ACK(A), the retry                    ->
 LOG_READ(P, FFFFFFFF)                    ->   reply S, E; LOG_DATA ...; LOG_END(E)
 STATUS                                   ->
 CONFIRM_HEALTHY, only if HELLO bit 0     ->
-disconnect; post P..E; keep end as A
+post P..E; keep end as A
+LOG_ACK(A), if A moved                   ->
+disconnect
 ```
 
 COUNTERS (three calls) once a day, and before REBOOT and GO_TO_RESCUE.
 
 | Case | Difference |
 |---|---|
-| First after an install | P = 0, no LOG_ACK. CONFIRM_HEALTHY follows. Must happen within 15 min of the start |
+| First after an install | P = 0, no LOG_ACK before the post. CONFIRM_HEALTHY follows the download. Must happen within 15 min of the start |
 | The tape wrapped past P | the reply has S > P: note the gap P..S, P = S, go on. Post from S. Nothing brings the gap back |
 | The ring restarted | boot is higher, head is not lower: the same sequence, P stays. LOG_ACK gives the ring its mark back. Counters start at 0, bit 0 is set again |
 | The tape was wiped | section 6: P = 0 |
 
-**Durations [estimate]**, connected time without finding the ring. Discovery, MTU and notify on: about 10 round trips; five commands; a round trip = 2 intervals. Tape: 55 to 62 KB a day, measured in the emulator with
-key 1 = 450 (`MAIN.md` section 7), so a day without a sync is a full tape.
+**Durations [estimate]**, connected time without finding the ring. Discovery, MTU and notify on: about 10 round trips; five commands; a round trip = 2 intervals. Tape: about 48 KB a day, measured in the emulator with
+key 1 = 340 (`MAIN.md` section 7), so a day without a sync just fits the 48 to 52 KB that can be read.
 One notification an event is the pessimistic case; phones usually take more.
 
 | | Hour, 2.5 KB | Full tape, 56 KB |
@@ -321,7 +325,7 @@ and add a way to lock ourselves out (lost bond, dead phone). Stock leaves the sa
 1. One notify characteristic, not two; no Device Information service.
 2. The phone sends no protocol version. HELLO adds board, reset cause, uptime, head and oldest, and drops "largest payload" (the MTU says it).
 3. COUNTERS is new. Status codes are renumbered: BUSY is an ATT error, BAD_LENGTH, BAD_POSITION and FAILED are new.
-4. LOG_END is a packet with a status, not an unasked event. LOG_ACK follows the backend's `end`, not the phone's disk, one sync late.
+4. LOG_END is a packet with a status, not an unasked event. LOG_ACK follows the backend's `end`, not the phone's disk, in the same sync.
 5. Streams: 10 minutes at most instead of an hour; raw i16 motion instead of 10 bits; time in ms.
 6. Opcodes renumbered from `11` on.
 

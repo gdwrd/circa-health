@@ -95,7 +95,7 @@ The only register the probe ever writes is the optical chip's `42` (LED code), w
 | Does a word stored to flash before the OS runs take | a write, and at the one moment where a mistake stops the ring from starting | the rescue's own first install, with the risk `NF5` names. Known already: the ROM's copy does the same store at every update |
 | Watchdog started at the app entry | changes stock's start | as above. Stock's own watchdog word is in `regs` |
 | **Period of the always-on watchdog**, whether it counts in deep sleep | only arming it shows it, and it ends in a reset. If that reset does not turn it off, the ring restarts every few minutes for good, too short for an update | a separate decision, on a second ring. Until then main must not arm it |
-| Nine clocks free a stuck I2C line | needs a stuck line | nothing on a sealed ring |
+| Clocks by hand free a stuck I2C line | needs a stuck line | nothing on a sealed ring |
 | Frames batched 6 or 7 to an interrupt (`50`), eight in the queue; wear and temperature without green | the driver would have to be set up differently. Partly: `69 03` runs with `50` = `01` | first run of main |
 | Our motion threshold (62.5 mg) | stock uses 31 mg. Partly: stock's pin count over a night | first night of main |
 | RAM kept in deep sleep **by our code** | stock keeps its RAM, so the chip can; our callbacks are other code | first run of main |

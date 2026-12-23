@@ -49,15 +49,18 @@ with the next epoch, so a workout's first 10 s epoch may come up to a minute lat
 **Accelerometer at rest.** After 10 s without movement the chip goes from streaming to its own motion interrupt (12.5 Hz, threshold 1 step of 62.5 mg over ±2 g).
 From then on epochs are filled from one posture sample every 25 s. When it fires, streaming starts again: the first 40 ms to 1 s of a movement are missed.
 
-**Economy.** Over 36,864 unsent bytes (28,672 to leave): no BEATS frames outside a workout, epochs of 300 s. Pulse, rMSSD and temperature go on in OPTIC.
+**Economy.** Over 47,872 unsent bytes (28,672 to leave): no BEATS frames outside a workout, epochs of 300 s. Pulse, rMSSD and temperature go on in OPTIC.
 After a reset nobody knows what the phone has: unsent counts from the start of the boot until its first LOG_ACK.
 
-**STATUS** goes on the tape every 10 minutes (up to a minute late, not to measure the battery under light) and at every change. Still runs are written every 5 minutes.
+**STATUS** goes on the tape at every change and after 30 minutes without one. The battery is still read every 10 minutes (up to a minute late, not to measure it under light), so LOW comes no later.
+
+**Frames.** Still runs are written every 5 minutes, 60 s epochs five to a frame, others a minute's together. A BEATS or MOTION frame is also closed when the tape's page has no room for
+more: the page is full instead of ending empty, and nothing in the format changes. A dying accelerometer closes the frame too, as epochs in one follow each other.
 
 ## 3. Light scheduler
 
 - **Allowance** (key 1, minutes a day): credit runs in evenly, is at most one day's worth, starts at a quarter. A window costs its real length. No credit: no window, counted as dropped.
-- **By day** a window is 60 s. With key 1 = 450 and key 2 = 10 the day takes about 96 of the 450 minutes.
+- **By day** a window is 60 s. With key 1 = 340 (the default) and key 2 = 10 the day takes about 80 of the 340 minutes at a desk.
 - **At night** a window lasts `credit / 96 + 300 s × key 1 / 1440`, 75 to 300 s: what was saved by day is spread over 96 windows, 8 hours.
 - **A window ends early** after 5 s without contact, or after 20 s without a clean beat.
 - **Contact** is the chip's proximity byte against this ring's own factory limits: off under 30 %, on from 40 % of the way from "air" to "finger". Without a calibration
@@ -88,6 +91,10 @@ After a reset nobody knows what the phone has: unsent counts from the start of t
 As `PROTOCOL.md`. Download: the app task hands packets to the stack while more than one send credit is left. A lost link clears the read, the stream and the
 command waiting. Settings: 12 bytes in FTL at logical `0x100`; `0..0xE3` is the factory's, stock's own are at `0x200` and `0x400`.
 The stack's state is asked for at every turn of the loop, not learnt from its events: a lost event costs at most 2 s.
+**Advertising** is every 5 s (key 3's default; 1 s in the first minute after a start or the charger). Nothing needs it faster: no test, and the ring already did the same 2 h after the last sync.
+The price is the time a phone takes to find the ring: 2.5 s on average and 5 s at most if it listens all the time, not 1 and 2 s. One that listens half the time, as Android is assumed to while it
+connects, misses every second event: 7.5 s on average [estimate]. The app gives up after 30 s, six events: about one connection in 64 would fail then (one in 16 with its
+former 20 s), and waits for the next sync. To measure on a phone; `CONFIG_SET` key 3 = 2000 brings the old rate back.
 **A dead stack:** neither advertising nor a link in use for 5 minutes (a link that does not end when asked is not in use): main writes what is pending to the
 tape and resets, as after REBOOT. For the start log see `RESCUE.md` section 3. The same flush now comes before the reset of the 72 h limit.
 **Link parameters** (100 to 125 ms, latency 3, 6 s) are asked for once a link, with the first stream, whatever the phone answers. A download goes on over a change by the
@@ -97,7 +104,7 @@ phone, over 27-byte packets and after a supervision timeout; any notification of
 ## 5. What each driver writes
 
 Bus: I2C0 at 300 kHz, 7-bit addresses. A transfer is over when the queue is empty and the bus is idle, reads too: whoever turned the controller off earlier could cut off
-the last byte. A transfer that fails: the controller is turned off and on, so that nothing of it waits for the bus; nine clocks by hand; controller set up again at the next one.
+the last byte. A transfer that fails: the controller is turned off and on, so that nothing of it waits for the bus; seven clocks by hand (why not nine: `RESCUE.md` section 9); controller set up again at the next one.
 The longest wait seen is 551 polls (457 in the rescue), the limit 5,000.
 
 - **Three failures, at least a second apart**, and the chip counts as dead: its HELLO bit goes to 0 and main carries on. It is looked for after 1 and 2 minutes, then once an hour.
@@ -137,7 +144,7 @@ agree with the emulator's clock. By NF3's 30 µA for each 1 % awake that is 12 t
 
 | | Bytes | Limit |
 |---|---|---|
-| Flash | 28,640 | 102,400 |
+| Flash | 28,764 | 102,400 |
 | `.data` + `.bss` | 2,396 | 8,192 |
 | App task's stack | 912 used of 3,072, with download, streams and a workout | |
 | Free data heap, connected | 25,960 | |
@@ -145,15 +152,36 @@ agree with the emulator's clock. By NF3's 30 µA for each 1 % awake that is 12 t
 
 The heaps as STATUS reports them in the emulator, which gives the lower stack its share. GCC 12.3.1 from `ufbt`; the pinned 14.2 was not at hand.
 
-**Tape.** A scripted day (13.5 h at a desk, two walks, 8 h night) with the default allowance makes 55 to 62 KB, page ends included: 450 minutes of light
-are more than NF4's 120 of 300 s at night, and BEATS are over half of it. So 56 KB hold about a day, and economy mode starts after some 15 hours without a sync. That is accepted: the phone syncs hourly.
+**Tape.** The reference day (`emu/day.py`, a sync every hour) makes **47,927 bytes**, page ends included; 49,152 (12 sectors) can always be read, up to 53,248
+right before a new sector is opened. So a day fits, with 1,225 bytes to spare. Before: 62,936.
+
+| Bytes of the day | Before | Now | By |
+|---|---|---|---|
+| BEATS | 31,511 | 24,859 | default of key 1 from 450 to 340 minutes: the night's windows are shorter (226 minutes, not 315), not fewer |
+| MOTION | 18,355 | 15,013 | five 60 s epochs a frame |
+| page ends | 5,856 | 2,212 | frames cut at the page's end |
+| OPTIC | 3,534 | 3,534 | |
+| STATUS | 1,885 | 650 | every 30 minutes, not 10 |
+| STILL, TIME, EVENT, BOOT, sector headers | 1,795 | 1,659 | |
+
+The backend finds the same number of rMSSD windows in it (185), the same steps and the same sleep. The first three changes alone gave an estimated 55.5 KB; the allowance came last. A denser beat code was tried on
+paper: 4 KB less for the emulator's clean pulse, 1 to 2 KB for a noisy one, not worth a new format.
+
+**Economy mode starts when the day is full.** It comes at 47,872 unsent bytes. The reference day has 47,927 with the TIME frames of its 24 syncs, about 450 bytes that a day without a phone does not
+write: such a day stays in full detail. Economy records take 403 bytes an hour asleep, 425 at a desk, 273 walking (measured). So the 1,280 bytes up to 49,152 hold **3 h** before unsent data is overwritten,
+and up to 5,376 bytes, 12 h, depending on where in a sector the unsent data begins. Starting at 49,152 would leave 0 to 9 h.
+Full detail comes back under 28,672: 19 KB, 8 h of a night in full detail, are free again then, so the ring does not go to and fro.
+
+**A phone that syncs once a day** gets full detail too: the app acknowledges in the same sync, once the backend holds the bytes (`PROTOCOL.md` section 6), so unsent starts again near 0 (from reading
+the code, not run on a ring). Before, the acknowledgement came one sync late and about every second day had no beats. What remains: after a sync whose post fails or takes over 10 s, so that the ring hangs up,
+that day counts as unsent until the next sync, and economy mode begins soon after. Nothing is lost that was not sent.
 
 ## 8. Assumed about the ring; the probe build (NW4) must measure it
 
 | Assumed | If wrong |
 |---|---|
 | Deep sleep keeps RAM and both pins wake it, with the ROM's clock right after | no recording, or a battery empty in a day or two |
-| The I2C bus runs with the pads as stock sets them, and 9 clocks free it | sensors "not there" until the next reset |
+| The I2C bus runs with the pads as stock sets them, and 7 clocks, at most twice, free it | sensors "not there" until the next reset |
 | Raw light between 12,000 and 52,000 is a good level; code `40` a good start; gain fixed | few beats |
 | **Less light means more blood.** `ringemu.py`'s light rises at a beat; `main_emu.py` turns it round | in the emulator **no pulse at all at 55 bpm**, rMSSD 40 % too low at 75. Then one minus sign before `beats_push`. Look at this first in a raw stream |
 | 5 samples a frame at 25 Hz, 8 frames in its queue, a read every 1.2 s is early enough | holes, beats lost |
@@ -180,5 +208,6 @@ gone" looks at `1C4`/`1C6`). Then `start_feed()` reloads it next to its kick, an
 ## 9. Not in v1
 
 - Workouts found by the ring, double tap, SpO2, a clock carried over a reset (the flag and UTC in BOOT are 0).
-- A crash loses the epochs not yet written: up to a minute of motion, 5 minutes of a still run, the beats of the running window.
+- A crash loses the epochs not yet written: up to 5 minutes of motion or of a still run, and the beats of the last minute.
+- The CPU does not sleep during an I2C transfer (`POWER.md`): a wait that ends by interrupt cannot be tested yet.
 - The optical chip's gain steps. Fast bus (400 kHz).

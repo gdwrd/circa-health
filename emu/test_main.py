@@ -84,7 +84,7 @@ def test_advertises_as_the_protocol_says(start):
     e = start()
     assert e.advertised == "Circa"
     assert adv(e) == (1000, bytes.fromhex("020106 1107 46486E5D23D35E8B2C4C982F01000FE1 0609") + b"Circa")
-    assert adv(e.go(MINUTE + 3000))[0] == 2000
+    assert adv(e.go(MINUTE + 3000))[0] == 5000                    # not only when no phone came for 2 h
     assert e.ask("CONFIG_SET", key=3, value=3000)["value"] == 3000
     e.ble_disconnect()
     assert adv(e.go(3000))[0] == 3000
@@ -111,7 +111,7 @@ def test_every_vector_gets_an_answer_of_its_kind(start):
         assert (len(got), got[:3]) == (len(want), want[:3]), v["name"]
         proto.decode(got)
         e.go(200)
-    assert e.ask("CONFIG_GET", key=1)["value"] == 450 and quiet(e)
+    assert e.ask("CONFIG_GET", key=1)["value"] == 340 and quiet(e)
 
 
 def test_hello_status_time_counters(start):
@@ -141,7 +141,7 @@ def test_config_survives_a_reset_and_the_calibration_stays(start):
     assert e.ask("CONFIG_SET", key=2, value=0)["value"] == 0 and not [o for o in e.ops[ops:] if main_emu.FTL <= o[1] < 0x84E000]    # equal: not written
     assert e.ask("REBOOT", guard=proto.REBOOT_GUARD)["status"] == "OK"
     e.go(4000)
-    assert e.resets == 1 and e.ask("CONFIG_GET", key=2)["value"] == 0 and e.ask("CONFIG_GET", key=1)["value"] == 450
+    assert e.resets == 1 and e.ask("CONFIG_GET", key=2)["value"] == 0 and e.ask("CONFIG_GET", key=1)["value"] == 340
     e.ask("CONFIG_SET", key=2, value=10)
     e.go(MINUTE)
     assert e.ask("STATUS")["worn"] == 1                           # it knows the finger: the calibration is readable
@@ -315,6 +315,46 @@ def test_the_tape_wraps(start):
     end = next(m for m in map(proto.decode, e.notified[n:]) if m and m.get("packet") == "LOG_END")
     now = e.ask("HELLO")
     assert end["status"] == "BAD_POSITION" and oldest <= end["position"] < (now["head"] // 4096 - now["sectors"]) * 4096 and quiet(e)
+
+
+def test_frames_fill_the_pages(start):
+    """Beats and epochs are cut where the page ends; before, 11 % of the tape stayed empty."""
+    e = start(MINUTE)
+    e.go(80 * MINUTE)                                             # asleep: a long window every 5 minutes
+    e.still, e.walk_hz = False, 2
+    e.go(20 * MINUTE)
+    e.still = True
+    e.go(6 * MINUTE)
+    ends = [end for end in range(256, e.records[-1].pos, 256) if end % 4096]
+    data = e.tape_bytes
+    last = {r.pos // 256: r.pos + 5 + data[r.pos + 1] for r in e.records}
+    empty = sum(end - last[end // 256 - 1] for end in ends)
+    print(f"{empty} of {256 * len(ends)} bytes empty")
+    assert len(ends) >= 12 and empty < 0.05 * 256 * len(ends)
+    beats = [r for r in e.records if r.type == "BEATS"]
+    begins = [r.uptime + r.fields["start"] / 256 for r in beats]
+    stops = [t + sum(v for v, _ in r.fields["beats"]) / 256 for t, r in zip(begins, beats)]
+    holes = [b - a for a, b in zip(stops, begins[1:])]
+    assert all(h < 0.02 or h > 5 for h in holes) and sum(h < 0.02 for h in holes) >= 15         # a window's frames follow each other without a hole
+    assert all(len(r.fields["beats"]) >= 10 for r, h in zip(beats, holes) if h < 0.02)     # only what is left at a window's end may be short
+    walked = [r for r in e.records if r.type == "MOTION" and [x for x in r.fields["epochs"] if x["len"] == 2]]
+    assert 5 in [len(r.fields["epochs"]) for r in walked] and sum(len(r.fields["epochs"]) for r in walked) >= 14 and quiet(e)
+
+
+def test_status_every_half_hour(start):
+    e = start(95 * MINUTE)
+    assert [round(t / 60) for t, _, why in e.states() if why == 0] == pytest.approx([50, 80], abs=2) and quiet(e)     # SLEEP's own came at 20
+
+
+def test_epochs_waiting_are_written_when_the_accelerometer_dies(start):
+    """A frame's epochs follow each other: none may wait for those after the gap."""
+    e = start(MINUTE, still=False)
+    e.walk_hz = 2
+    e.go(3 * MINUTE)
+    e.absent.add(ACCEL)
+    e.go(MINUTE)
+    (r,) = [r for r in e.records if r.type == "MOTION"]
+    assert len(r.fields["epochs"]) == 3 and abs(r.uptime - 182) <= 3 and quiet(e)             # the fourth was not complete
 
 
 # ---- restarts, the rescue
@@ -597,7 +637,7 @@ def test_low_battery(start):
 
 
 def test_economy(start):
-    """Nobody acknowledges: over 36 KB unsent the ring records less, and full detail comes back after the acknowledgement."""
+    """Nobody acknowledges: over 47,872 bytes unsent the ring records less, and full detail comes back after the acknowledgement."""
     e = start(tape_data=full_tape())
     assert 13 not in [r for *_, r in e.states()] and e.records[-1].fields["unsent_kb"] == 0     # after a reset it is not known what was sent
     h = e.ask("HELLO")
@@ -611,6 +651,18 @@ def test_economy(start):
     e.sync(0)
     e.ask("LOG_ACK", position=e.ask("HELLO")["head"]); e.go(2500)
     assert [r for *_, r in e.states()][-1] == 14
+
+
+def test_economy_waits_for_a_whole_day(start):
+    """Full detail up to 47,872 bytes unsent; a day is 47,927 with 24 syncs' TIME frames in it (MAIN.md 7)."""
+    e = start(tape_data=full_tape())
+    acked = e.ask("HELLO")["head"] - 47_500
+    assert e.ask("LOG_ACK", position=acked)["acked"] == acked
+    e.ble_disconnect(); e.go(2500)
+    assert 13 not in [r for *_, r in e.states()]
+    assert e.until(lambda: 13 in [r for *_, r in e.states()], HOUR, MINUTE)
+    (r,) = [r for r in e.records if r.type == "STATUS" and r.fields["reason"] == 13]
+    assert 47_872 < r.pos - acked < 47_872 + 512 and [r for r in e.records if r.boot == 6 and r.type == "BEATS"] and quiet(e)
 
 
 @pytest.mark.parametrize("dead", [(ACCEL,), (OPTIC,), (MP2662,), (ACCEL, OPTIC, MP2662)])
@@ -663,8 +715,8 @@ def test_an_accelerometer_that_reset_itself_is_set_up_again(start, walking):
     e.lis.reset(); e.lis.arm()                                    # powered down, no sample, no interrupt
     e.go(30_000)
     e.still = False
-    e.go(5 * MINUTE)
-    steps = [x["regular"] for r in e.records if r.type == "MOTION" and r.uptime > 185 for x in r.fields["epochs"]]
+    e.go(10 * MINUTE)                                             # up to five epochs still wait for their frame
+    steps = [x["regular"] for r in e.records if r.type == "MOTION" for i, x in enumerate(reversed(r.fields["epochs"])) if r.uptime - 60 * i > 185]
     assert len(steps) >= 4 and min(steps) >= 115
     assert e.ask("HELLO")["bits"] & 8 and quiet(e)
 
@@ -756,13 +808,13 @@ def test_a_chip_that_holds_sda_is_clocked_free_before_the_chip_sleeps(start):
     e.walk_hz = 2
     e.ask("WORKOUT", on=1, type=0); e.ble_disconnect(); e.go(20_000)     # both sensors at work
     for i in range(8):
-        e.sda_low = 9
+        e.sda_low = 9                                             # seven clocks a try: two tries
         e.go(5000 + 170 * i)
         assert not e.sda_low
     cuts = [t["text"] for t in e.trace if t["kind"] == "cut"]
-    assert len(cuts) == 8 and all("controller turned off" in c and "nothing on the wire" in c for c in cuts), cuts
+    assert len(cuts) == 16 and all("controller turned off" in c and "nothing on the wire" in c for c in cuts), cuts
     e.go(MINUTE)
-    assert e.ask("HELLO")["bits"] >> 2 == 3 and e.ask("STATUS")["state"] == WORKOUT and len(e.i2c_cuts) == 8
+    assert e.ask("HELLO")["bits"] >> 2 == 3 and e.ask("STATUS")["state"] == WORKOUT and len(e.i2c_cuts) == 16
     ends = [r.fields["end"] for r in e.records if r.type == "OPTIC" and r.uptime > 10]
     assert ends and set(ends) == {6} and e.resets == 0
 
@@ -838,6 +890,7 @@ def test_off_the_finger_there_is_no_pulse_and_the_led_stays(start, ambient):
 
 def test_nearly_flat(start):
     e = start(MINUTE)
+    e.ask("CONFIG_SET", key=3, value=2000); e.ble_disconnect()
     e.battery_mv = 3400
     e.go(13 * MINUTE)
     assert e.ask("STATUS")["state"] == LOW
@@ -859,7 +912,7 @@ def test_a_lost_event_does_not_stop_the_advertising(start):
         at = symbols()["link_event"] & ~1
         e.uc.hook_add(ringemu.UC_HOOK_CODE, lose, begin=at, end=at)
     e = start(MINUTE + 5000, prepare=prepare)
-    assert e.advertised == "Circa" and adv(e)[0] == 2000 and quiet(e)
+    assert e.advertised == "Circa" and adv(e)[0] == 5000 and quiet(e)
 
 
 def words(e): return [w for w in struct.unpack("<1024I", e.flash[LOG - 0x800000:][:0x1000]) if w != 0xFFFFFFFF]
@@ -970,7 +1023,7 @@ def test_a_day(start, monkeypatch):
     at = lambda name, a, b: [v for t, v in m[name] if clock(a) <= t * 1000 < clock(b)]
     print(f"\n{len(raw)} bytes, with the page ends:", size, {k: (len(v), min(x for _, x in v), max(x for _, x in v)) for k, v in m.items()})
     print([(round(8 + x.uptime / 3600, 2), x.fields["state"], x.fields["reason"]) for x in records if x.type == "STATUS" and x.fields["reason"]], e.time_account())
-    assert len(raw) < 66_000                                      # more than the 56 KB tape: a day without a sync ends in economy mode (MAIN.md 7)
+    assert len(raw) < 49_152                                      # 12 sectors can always be read: a day has to fit (MAIN.md 7)
     day, night = at("biometric_hr_bpm", 8, 22.9), at("biometric_hr_bpm", 23.2, 30.9)
     # The ring finds a pulse in every window by day; the backend drops those near a step gap of this made-up fidgeting, although its rhythm is weak.
     found = [v for t, v in tape_metrics.pulse(records, []) if clock(8) <= (t - UTC0) * 1000 < clock(22.9)]

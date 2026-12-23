@@ -7,6 +7,7 @@ import com.nsheremet.circa.Prefs.setTapeState
 import com.nsheremet.circa.Prefs.tapeState
 import com.nsheremet.circa.Prefs.vmUrl
 import com.nsheremet.circa.RingProtocol.Command
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -147,7 +148,7 @@ class MainRing(private val rx: ReceiveChannel<ByteArray>, private val log: (Stri
         }
     }
 
-    /** PROTOCOL.md section 7, hourly: the tape from P on goes to files in [dir], the new state to [save]; the caller disconnects, then posts. */
+    /** PROTOCOL.md section 7, hourly: the tape from P on goes to files in [dir], the new state to [save]; [postThenAck] comes next. */
     suspend fun sync(dir: File, before: TapeState, save: (TapeState) -> Unit): Synced {
         val h = hello()
         val unhealthy = h.getValue("bits") and 1L != 0L
@@ -178,6 +179,20 @@ class MainRing(private val rx: ReceiveChannel<ByteArray>, private val log: (Stri
         val status = ask(Command.STATUS)?.takeIf { it.status == 0 }?.fields
         if (confirm()) save(s.copy(unconfirmed = false)) else log("Ring: the build could not be confirmed")
         return Synced(h, status ?: emptyMap(), bytes)
+    }
+
+    /** Runs [post] on the open link, then acknowledges the A it moved ([acked] reads it). A link that is gone costs nothing: the next [sync] acknowledges. */
+    suspend fun postThenAck(acked: () -> Long?, post: suspend () -> Boolean): Boolean {
+        val before = acked()
+        val done = post()
+        val now = acked()
+        if (now != null && now != before) try {
+            if (ask(Command.LOG_ACK, "position" to now)?.status != 0) log("Ring: its log was not acknowledged, the next sync does it")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            log("Ring: gone before its log was acknowledged, the next sync does it")
+        }
+        return done
     }
 }
 
