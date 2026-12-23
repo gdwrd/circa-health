@@ -43,7 +43,7 @@ NAS, Raspberry Pi or homelab, and your data never leaves your network.
 
 <table>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/today.png" alt="Today screen"><br><b>Today</b><br>Your Readiness, Sleep and Activity scores at a glance, then your day on one line with what you logged.</td>
+<td width="33%" valign="top"><img src="docs/screenshots/today.png" alt="Today screen"><br><b>Today</b><br>Your Readiness, Sleep and Activity scores at a glance, then your day in three rows: heart rate, what you did and what you logged.</td>
 <td width="33%" valign="top"><img src="docs/screenshots/scores.png" alt="Vitals"><br><b>Vitals</b><br>Resting heart rate, HRV and skin temperature against your usual range, plus blood oxygen, heart rate and stress.</td>
 <td width="33%" valign="top"><img src="docs/screenshots/sleep.png" alt="Sleep screen"><br><b>Sleep</b><br>Time asleep, stages and heart rate through the night. Fix the bed and wake times if the ring got them wrong.</td>
 </tr>
@@ -54,7 +54,7 @@ NAS, Raspberry Pi or homelab, and your data never leaves your network.
 </tr>
 <tr>
 <td valign="top"><img src="docs/screenshots/stress.png" alt="Stress screen"><br><b>Stress</b><br>Time restored, relaxed, engaged or stressed through the day, plus load, recovery and resilience.</td>
-<td valign="top"><img src="docs/screenshots/trends.png" alt="Trends screen"><br><b>Trends</b><br>This week against last week, monthly summaries, and 30- or 90-day charts for every score.</td>
+<td valign="top"><img src="docs/screenshots/trends.png" alt="Trends screen"><br><b>Trends</b><br>This week against last week, monthly summaries, and charts over 30 days, 90 days or a year for every score.</td>
 <td valign="top"><img src="docs/screenshots/breathe.png" alt="Breathe screen"><br><b>Breathe</b><br>A guided 4-7-8 breathing session that tracks your heart rate while you do it.</td>
 </tr>
 </table>
