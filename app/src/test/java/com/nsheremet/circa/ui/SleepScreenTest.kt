@@ -186,7 +186,7 @@ class SleepScreenTest {
             if (path == "/sleep?date=$today") { asked.countDown(); hold.await() }
             answer(method, path)
         }
-        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performTouchInput { swipeDown() }
+        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performTouchInput { swipeDown(startY = centerY) }
         rule.waitUntil(20_000) { asked.count == 0L }
         date = yesterday
         wait("Time asleep, about 7 h 5 min")

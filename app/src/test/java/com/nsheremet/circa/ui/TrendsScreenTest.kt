@@ -229,7 +229,7 @@ class TrendsLoadingTest {
         show { line -> if ("cardio_load" in line) { if (asked.count { "cardio_load" in it } > 1) gate.await(); trend(33) } else null }
         pick("Load")
         appears("Cardio load, average 33")
-        rule.onAllNodes(hasScrollToNodeAction())[0].performTouchInput { swipeDown(startY = 10f, endY = 1500f) }
+        rule.onAllNodes(hasScrollToNodeAction())[0].performTouchInput { swipeDown(startY = 600f, endY = 1500f) }
         asked("cardio_load", 2)
         pick("Mindful minutes")
         appears("Mindful minutes, average 50")

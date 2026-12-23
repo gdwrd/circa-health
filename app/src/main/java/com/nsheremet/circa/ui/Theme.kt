@@ -1,5 +1,27 @@
 package com.nsheremet.circa.ui
 
+import android.os.Build
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import android.content.Context
 import android.provider.Settings
 import android.text.format.DateFormat
@@ -385,8 +407,32 @@ fun InsetCard(modifier: Modifier = Modifier, color: Color = AppTheme.colors.card
     }
 }
 
-/** Every screen: a large title with an optional [subtitle] that collapses on scroll, a back arrow or the Settings gear; pull to refresh when [onRefresh] is set. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * What a bar over scrolling content stands on: a tone above the cards', over a real blur of the content of [haze]. Without the blur (battery saver,
+ * animations off, before API 32) the tone alone, and solid on the background None.
+ */
+@Composable
+internal fun Modifier.barGlass(haze: HazeState, key: Any? = null): Modifier {
+    val scheme = MaterialTheme.colorScheme
+    val tone = scheme.surfaceContainerHighest
+    val ctx = LocalContext.current
+    // shortcut: battery saver is asked for when [key] changes only, listen to its broadcast if the blur then costs too much.
+    val calm = remember(key) { still(ctx) }
+    val style = remember(scheme) {
+        HazeBlurStyle {
+            blurRadius(20.dp)
+            noiseFactor(0f)
+            backgroundColor(scheme.surface) // or the sharp content shows through where the page is bare
+            colorEffects(listOf(HazeColorEffect.tint(tone.copy(alpha = 0.75f))))
+        }
+    }
+    return if (!AppTheme.colors.glass) background(tone)
+    else if (calm || Build.VERSION.SDK_INT < 32) background(tone.copy(alpha = 0.95f))
+    else hazeBlur(HazeInput.Sources(haze), style)
+}
+
+/** Every screen: a large title with an optional [subtitle] that collapses on scroll, a back arrow or the Settings gear; pull to refresh when [onRefresh] is set. The list runs under the collapsed title, which is then glass. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun LargeTitleScaffold(
     title: String,
@@ -402,7 +448,32 @@ fun LargeTitleScaffold(
     val haptic = LocalHapticFeedback.current
     val open = LocalOpenSettings.current.takeIf { back == null }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val list = @Composable {
+    val haze = rememberHazeState()
+    // Written and read while the page is laid out, so collapsing the title composes nothing.
+    val under = remember { mutableIntStateOf(0) } // the part of the list that lies under the collapsed title and the server line
+    val lower = remember { mutableIntStateOf(0) } // how much lower the list stands while the title is large; that much of it is below the screen
+    val density = LocalDensity.current
+    val padding = LocalBottomBar.current.let { bar ->
+        remember(density, bar) {
+            object : PaddingValues {
+                override fun calculateLeftPadding(layoutDirection: LayoutDirection) = AppSpace.l
+                override fun calculateRightPadding(layoutDirection: LayoutDirection) = AppSpace.l
+                override fun calculateTopPadding() = with(density) { under.intValue.toDp() } + AppSpace.s
+                override fun calculateBottomPadding() = with(density) { lower.intValue.toDp() } + AppSpace.xl + bar
+            }
+        }
+    }
+    val stock = LocalBringIntoViewSpec.current
+    val intoView = remember(stock, listState) {
+        object : BringIntoViewSpec {
+            // A field that got the focus has to come out from under the title. The rows inside the list ask here too and keep the stock answer.
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                if (containerSize.roundToInt() != listState.layoutInfo.viewportSize.height) return stock.calculateScrollDistance(offset, size, containerSize)
+                return stock.calculateScrollDistance(offset - under.intValue, size, containerSize - under.intValue - lower.intValue)
+            }
+        }
+    }
+    val line = @Composable {
         // Above the list and not in it: the client writes these from its own threads, and an item that goes in the middle of a measure is a crash;
         // one that comes would also move the items under it, so that a text field loses what was typed.
         val stale = Api.stale.value?.let { ms ->
@@ -410,17 +481,21 @@ fun LargeTitleScaffold(
             val ago = if (now - ms < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS)
             "Showing data from $ago · ${Api.trouble.replaceFirstChar { it.lowercase() }}"
         } ?: Api.trouble.takeIf { Api.unreachable.value }
-        Column {
+        Box {
             stale?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l + AppSpace.xs, vertical = AppSpace.s)) }
+        }
+    }
+    val list = @Composable {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides intoView) {
             LazyColumn(
                 // Inside the pull box, so a pull first opens the title and only then refreshes.
-                Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection), listState,
-                contentPadding = PaddingValues(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.xl + LocalBottomBar.current),
-                verticalArrangement = Arrangement.spacedBy(AppSpace.xl), content = content,
+                Modifier.fillMaxSize().hazeSource(haze).nestedScroll(scroll.nestedScrollConnection), listState,
+                contentPadding = padding, verticalArrangement = Arrangement.spacedBy(AppSpace.xl), content = content,
             )
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    val inset = TopAppBarDefaults.windowInsets
+    Layout({
         LargeFlexibleTopAppBar(
             title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             subtitle = subtitle?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
@@ -431,18 +506,41 @@ fun LargeTitleScaffold(
                     FilledTonalIconButton({ haptic.tick(); o() }, IconButtonDefaults.shapes(), Modifier.padding(end = AppSpace.s)) { Icon(Icons.Rounded.SettingsIcon, "Settings") }
                 }
             },
-            // The page is the backdrop; the list ends under the bar, so nothing scrolls behind the title.
+            modifier = Modifier.semantics { isTraversalGroup = true; traversalIndex = -1f }, // read before what lies under it
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
             scrollBehavior = scroll,
         )
+        line()
+        // Clear until something lies under it; a tap on it does not reach the card below.
+        TitleGlass(listState, haze)
         if (onRefresh == null) list() else {
             val pull = rememberPullToRefreshState()
             PullToRefreshBox(
                 refreshing, onRefresh, Modifier.fillMaxSize(), state = pull,
-                indicator = { PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter), containerColor = c.card, color = c.tint) },
+                indicator = { PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, under.intValue) }, containerColor = c.card, color = c.tint) },
             ) { list() }
         }
+    }, Modifier.fillMaxSize()) { (barM, lineM, glassM, listM), c ->
+        val bar = barM.measure(c.copy(minHeight = 0))
+        val server = lineM.measure(c.copy(minHeight = 0))
+        val glass = glassM.measure(Constraints.fixed(c.maxWidth, bar.height + server.height))
+        val small = TopAppBarDefaults.LargeAppBarCollapsedHeight.roundToPx() + inset.getTop(this)
+        under.intValue = small + server.height
+        lower.intValue = bar.height - small
+        val page = listM.measure(c)
+        layout(c.maxWidth, c.maxHeight) {
+            page.place(0, bar.height - small)
+            glass.place(0, 0)
+            bar.place(0, 0)
+            server.place(0, bar.height)
+        }
     }
+}
+
+/** Behind the title: clear until the list has scrolled under it. A tap on it does not reach the card below. */
+@Composable
+private fun TitleGlass(list: LazyListState, haze: HazeState) = Box(Modifier.pointerInput(Unit) {}) {
+    if (list.canScrollBackward) Box(Modifier.fillMaxSize().barGlass(haze))
 }
 
 /** No-data content for a card: an icon in a 56 dp circle, a title and one line, centred. */

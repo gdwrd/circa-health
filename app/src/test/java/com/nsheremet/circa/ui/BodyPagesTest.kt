@@ -163,7 +163,7 @@ class BodyPagesTest {
         val answered = CountDownLatch(1)
         before = { if (it == "GET /hr?date=$a") { held.await(15, TimeUnit.SECONDS); answered.countDown() }; true }
         asked.clear()
-        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeDown() }
+        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeDown(startY = centerY) }
         rule.waitUntil(15_000) { "GET /hr?date=$a" in asked }
         date = b
         await("82–82 bpm")

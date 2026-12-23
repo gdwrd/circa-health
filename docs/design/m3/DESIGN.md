@@ -135,9 +135,12 @@ loops", "no stroke on cards" and "cards are solid container tones". Where fast a
 
 - **The background** (`ui/Backdrop.kt`) is one of Horizon, Drift, Tide, Contours, Aurora or None, chosen in Appearance. It
   stands still 30 s after the last touch, in battery saver, with the system's animations off and behind other apps.
-- **Real blur is in one place in the app's own window**: the floating toolbar blurs the page's content under it (20 dp) and
-  lays `surfaceContainerHighest` at 75 % over it. It never blurs the background, so a still page costs it nothing. In
-  battery saver, with animations off or before Android 12L (API 32) it is the same tone at 95 % without blur.
+- **Real blur is in two places in the app's own window**: the floating toolbar blurs the page under it, and the title bar
+  blurs the page's list once that has scrolled under it. Both are one material (`barGlass` in `ui/Theme.kt`): a 20 dp blur
+  under `surfaceContainerHighest` at 75 %. They never blur the background, so a still page costs them nothing. In battery
+  saver, with animations off or before Android 12L (API 32) it is the same tone at 95 % without blur.
+- **The title bar is clear** while nothing lies under it: at the top of the list, with the large title. The list runs under
+  the bar up to the top of the screen, so no card is cut by a straight line. "Showing data from ..." belongs to the bar.
 - **Cards and grouped rows** have the look of glass without blur: `surfaceContainer` at 70 % with a 1 dp `outlineVariant`
   edge inside it, both plain draws without a layer. Text on them keeps at least 4.5:1 at the strongest spot of every
   background (`BackdropTest` computes it); if a new background breaks that, the fill gets denser, the text keeps its colour.
