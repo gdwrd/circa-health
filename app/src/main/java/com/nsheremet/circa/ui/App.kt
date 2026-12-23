@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,7 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -82,6 +84,12 @@ internal enum class TabItem(val route: String, val label: String, val icon: Imag
     Trends("trends", "Trends", Icons.AutoMirrored.Outlined.ShowChart),
 }
 
+/** The graph's empty first destination: only the tabs are on the screen. */
+private const val TABS = "tabs"
+
+/** The chosen day when the app comes back: a [date] that was today when the app was [left] is today again, any other stays. */
+internal fun dayOnReturn(date: LocalDate, left: LocalDate, now: LocalDate): LocalDate = if (date == left) now else date
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pair<String, String?>?, onLinkHandled: () -> Unit) {
@@ -89,9 +97,11 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
         val ctx = LocalContext.current
         val nav = rememberNavController()
         val route = nav.currentBackStackEntryAsState().value?.destination?.route
+        val home = route == null || route == TABS // no page of the graph is over the tabs
+        var tab by rememberSaveable { mutableStateOf(TabItem.Today) }
         var backend by remember { mutableStateOf(Api.cached(ctx)) }
         // Re-detect on every tab change so a URL/token edited in Settings takes effect.
-        LaunchedEffect(route) { backend = Api.cached(ctx) ?: Api.hasBackend(ctx) }
+        LaunchedEffect(route, tab) { backend = Api.cached(ctx) ?: Api.hasBackend(ctx) }
         // Same steps as Settings › You, once at start, so Activity shows the server's goal without opening Settings.
         LaunchedEffect(Unit) {
             if (ctx.vmUrl.isBlank()) return@LaunchedEffect
@@ -107,14 +117,14 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             }
         }
         fun go(t: TabItem) {
-            // Settings and Breathe sit above a tab; pop them first or saveState/restoreState brings them back on that tab.
-            if (nav.currentDestination?.route in setOf("settings", "breathe", "reports")) nav.popBackStack()
-            nav.navigate(t.route) {
-                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
+            nav.popBackStack(TABS, inclusive = false) // whatever stands over the tabs, Settings on top of Reports too
+            tab = t
         }
+        // One day for Sleep, Activity and Body; a cold start begins at today. Reports and Trends keep their own.
+        var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
+        var left by rememberSaveable { mutableStateOf(LocalDate.now()) } // the day it was when the app was left
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { left = LocalDate.now() }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { date = dayOnReturn(date, left, LocalDate.now()) }
         var phq by remember { mutableStateOf(false) } // the questionnaire, opened by the `phq` notification
         if (phq) PhqSheet { phq = false }
         var reportsWeek by remember { mutableStateOf(false) } // Reports opens on the last week
@@ -122,7 +132,7 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
         LaunchedEffect(link) {
             when (link?.first) {
                 "trends" -> { go(TabItem.Trends); onLinkHandled() }
-                "sleep" -> { go(TabItem.Sleep); onLinkHandled() }
+                "sleep" -> { date = LocalDate.now(); go(TabItem.Sleep); onLinkHandled() } // last night, not the day chosen before
                 "body" -> go(TabItem.Body) // Body consumes it once its segment is chosen
                 "month" -> go(TabItem.Trends) // Trends consumes it once the month card is open
                 "insights" -> go(TabItem.Trends) // Trends consumes it once Insights is selected
@@ -136,10 +146,9 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             }
         }
         val journalDate = link?.takeIf { it.first == "journal" }?.second
-        // One day for Sleep, Activity and Body; a cold start begins at today. Reports and Trends keep their own.
-        var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
         var settingsPage by remember { mutableStateOf<String?>(null) } // the page Settings opens on: Today's setup rows and Reports set it, the gear clears it
-        fun settings(page: String?) { settingsPage = page; nav.navigate("settings") { launchSingleTop = true } }
+        var settingsSeen by remember { mutableIntStateOf(0) }
+        fun settings(page: String?) { settingsPage = page; settingsSeen++; nav.navigate("settings") { launchSingleTop = true } }
 
         var trend by remember { mutableStateOf<String?>(null) } // the metric Trends opens on; Trends clears it
 
@@ -148,36 +157,42 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
                 // Only the five tabs draw the bar; Reports, Breathe and Settings keep just the system bar's inset.
-                if (TabItem.entries.any { it.route == route }) TabBar(route) { go(it) }
+                if (home) TabBar(tab.route) { go(it) }
                 else Spacer(Modifier.navigationBarsPadding())
             },
         ) { inner ->
-            // Content scrolls under the floating toolbar; LargeTitleScaffold pads its list end by this.
+            val bottom = inner.calculateBottomPadding()
+            // The tabs keep the toolbar's room while a page is over them, or a list scrolled to its end would move.
+            val room = remember { mutableStateOf(bottom) }
+            if (home) room.value = bottom
             CompositionLocalProvider(
-                LocalBottomBar provides inner.calculateBottomPadding(),
+                LocalBottomBar provides bottom,
                 LocalOpenSettings provides { settings(null) },
                 LocalOpenTrend provides { trend = it; go(TabItem.Trends) },
                 LocalOpenReports provides { reportsWeek = it; nav.navigate("reports") { launchSingleTop = true } },
                 LocalOpenBreathe provides (if (backend == true) ({ nav.navigate("breathe") { launchSingleTop = true } }) else null),
             ) {
             SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) {
-            // One screen after the other: the default draws both for 700 ms.
-            NavHost(nav, startDestination = TabItem.Today.route, enterTransition = { fadeIn(tween(120, delayMillis = 60)) }, exitTransition = { fadeOut(tween(60)) }) {
-                composable(TabItem.Today.route) {
-                    CompositionLocalProvider(LocalNavScope provides this) {
-                        TodayScreen(backend, { nav.navigate("breathe") }, journalDate, onLinkHandled, { settings(it) }) {
-                            reportsWeek = false; nav.navigate("reports") { launchSingleTop = true }
+                TabHost(tab.takeIf { home }, settingsSeen, { tab = TabItem.Today }) {
+                    CompositionLocalProvider(LocalBottomBar provides room.value) {
+                        when (it) {
+                            TabItem.Today -> TodayScreen(backend, { nav.navigate("breathe") }, journalDate, onLinkHandled, { p -> settings(p) }) {
+                                reportsWeek = false; nav.navigate("reports") { launchSingleTop = true }
+                            }
+                            TabItem.Sleep -> SleepScreen(backend, date, { d -> date = d })
+                            TabItem.Activity -> ActivityScreen(backend, date, { d -> date = d }, link?.takeIf { l -> l.first == "workout" }?.second, onLinkHandled)
+                            TabItem.Body -> BodyScreen(backend, date, { d -> date = d }, link?.takeIf { l -> l.first == "body" }?.let { l -> l.second ?: "heart" }, onLinkHandled)
+                            TabItem.Trends -> TrendsScreen(backend, link?.first == "month", link?.first == "insights", trend, { trend = null }, onLinkHandled)
                         }
                     }
                 }
-                composable("reports") { CompositionLocalProvider(LocalNavScope provides this) { ReportScreen(backend, reportsWeek, { settings("Reports") }) { nav.popBackStack() } } }
-                composable(TabItem.Sleep.route) { SleepScreen(backend, date, { date = it }) }
-                composable(TabItem.Activity.route) { ActivityScreen(backend, date, { date = it }, link?.takeIf { it.first == "workout" }?.second, onLinkHandled) }
-                composable(TabItem.Body.route) { BodyScreen(backend, date, { date = it }, link?.takeIf { it.first == "body" }?.let { it.second ?: "heart" }, onLinkHandled) }
-                composable(TabItem.Trends.route) { TrendsScreen(backend, link?.first == "month", link?.first == "insights", trend, { trend = null }, onLinkHandled) }
-                composable("breathe") { BreatheScreen { nav.popBackStack() } }
-                composable("settings") { SettingsScreen(hasPermissions, requestPermissions, settingsPage) { nav.popBackStack() } }
-            }
+                // The pages over the tabs. One after the other: the default draws both for 700 ms.
+                NavHost(nav, startDestination = TABS, enterTransition = { fadeIn(tween(120, delayMillis = 60)) }, exitTransition = { fadeOut(tween(60)) }) {
+                    composable(TABS) {}
+                    composable("reports") { CompositionLocalProvider(LocalNavScope provides this) { ReportScreen(backend, reportsWeek, { settings("Reports") }) { nav.popBackStack() } } }
+                    composable("breathe") { BreatheScreen { nav.popBackStack() } }
+                    composable("settings") { SettingsScreen(hasPermissions, requestPermissions, settingsPage) { nav.popBackStack() } }
+                }
             } }
             }
         }
