@@ -212,6 +212,14 @@ class TrendsChartsTest {
         assertNull(direction(listOf(80.0, 90.0), null, 1))
     }
 
+    @Test fun marksThatWouldTouchAreLeftOut() {
+        fun every(n: Int) = (0L..60 step n.toLong()).map { today.minusDays(60 - it) }
+        assertEquals(listOf(false, true, true), listOf(30, 90, 365).map { crowded(every(1), it) })
+        assertEquals(listOf(false, false, true), listOf(30, 90, 365).map { crowded(every(3), it) })
+        assertFalse(crowded(every(11) + today.plusDays(1), 365)) // one pair does not make a smear
+        assertFalse(crowded(listOf(today), 365))
+    }
+
     @Test fun daysWithAndWithoutAreSplitAsTheServerDoes() {
         val d = LocalDate.of(2026, 12, 23)
         val values = (0L..9).map { d.minusDays(it) }.toSet()

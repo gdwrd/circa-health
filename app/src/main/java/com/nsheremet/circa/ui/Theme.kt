@@ -369,21 +369,21 @@ fun LargeTitleScaffold(
     val open = LocalOpenSettings.current.takeIf { back == null }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val list = @Composable {
-        LazyColumn(
-            // Inside the pull box, so a pull first opens the title and only then refreshes.
-            Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection), listState,
-            contentPadding = PaddingValues(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.xl + LocalBottomBar.current),
-            verticalArrangement = Arrangement.spacedBy(AppSpace.xl),
-        ) {
-            val stale = Api.stale.value?.let { ms ->
-                val now = System.currentTimeMillis()
-                val ago = if (now - ms < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS)
-                "Showing data from $ago · ${Api.trouble.replaceFirstChar { it.lowercase() }}"
-            } ?: Api.trouble.takeIf { Api.unreachable.value }
-            stale?.let {
-                item { Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.xs)) }
-            }
-            content()
+        // Above the list and not in it: the client writes these from its own threads, and an item that goes in the middle of a measure is a crash;
+        // one that comes would also move the items under it, so that a text field loses what was typed.
+        val stale = Api.stale.value?.let { ms ->
+            val now = System.currentTimeMillis()
+            val ago = if (now - ms < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS)
+            "Showing data from $ago · ${Api.trouble.replaceFirstChar { it.lowercase() }}"
+        } ?: Api.trouble.takeIf { Api.unreachable.value }
+        Column {
+            stale?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l + AppSpace.xs, vertical = AppSpace.s)) }
+            LazyColumn(
+                // Inside the pull box, so a pull first opens the title and only then refreshes.
+                Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection), listState,
+                contentPadding = PaddingValues(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.xl + LocalBottomBar.current),
+                verticalArrangement = Arrangement.spacedBy(AppSpace.xl), content = content,
+            )
         }
     }
     Column(Modifier.fillMaxSize()) {
@@ -431,15 +431,15 @@ internal fun Loading() = Box(Modifier.fillMaxWidth().padding(vertical = AppSpace
     ScoreRing(0f, Modifier.size(56.dp), RingState.LOADING, label = "Loading")
 }
 
-/** [Loading] as a page's item; nothing once the server is known to be unreachable, as the scaffold's line says that. */
-internal fun LazyListScope.loading() { if (!Api.unreachable.value) item { Loading() } }
+/** [Loading] as a page's item; empty once the server is known to be unreachable, as the scaffold's line says that. Only an item's own content may read [Api]'s states: the number of items must not depend on them. */
+internal fun LazyListScope.loading() = item { if (!Api.unreachable.value) Loading() }
 
 /** Tab without a backend: large title and the "Scores need the backend" empty state ([loading] while the probe runs). */
 @Composable
 fun NoBackendTab(title: String, backend: Boolean?, action: (@Composable () -> Unit)? = null) = LargeTitleScaffold(title, action = action) {
     // A configured server that is down is not "set the URL": the scaffold's "Server unreachable" line says it.
     if (backend == null) loading()
-    else if (!backend && !Api.unreachable.value) item { InsetCard { EmptyState(Icons.Rounded.CloudOff, "Scores need the backend", "Set the server URL and token in Settings.") } }
+    else if (!backend) item { if (!Api.unreachable.value) InsetCard { EmptyState(Icons.Rounded.CloudOff, "Scores need the backend", "Set the server URL and token in Settings.") } }
 }
 
 fun dayLabel(date: LocalDate): String = LocalDate.now().let { today ->

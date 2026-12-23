@@ -1,8 +1,19 @@
 package com.nsheremet.circa.ui
 
 import android.content.Context
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assert
@@ -13,14 +24,18 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import com.nsheremet.circa.Prefs.vmUrl
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
@@ -41,6 +56,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /** Trends, Charts on invented answers of the backend, read from the client's own cache; no network. */
@@ -241,6 +257,69 @@ class TrendsLoadingTest {
         says("Could not load this metric. Pull down to try again.")
         pick("Mindful minutes")
         says("Not enough data yet")
+    }
+
+    /** The client writes what it knows of the server from its own threads, so also in the middle of a measure of the list. */
+    @Test fun theServerLineMayComeAndGoWhileTheListIsMeasured() {
+        val list = LazyListState()
+        rule.setContent { AppTheme(dark = false) { LargeTitleScaffold("Trends", listState = list) { loading(); repeat(3) { item { Text("Card") } } } } }
+        rule.waitForIdle()
+        val client = thread { var i = 0; while (!Thread.interrupted()) { i++; Api.stale.value = if (i % 2 == 0) null else 1L; Api.unreachable.value = i % 3 == 0 } }
+        try {
+            rule.runOnUiThread { repeat(3000) { runBlocking { list.scrollToItem(it % 5) } } }
+        } finally {
+            client.interrupt(); client.join()
+            Api.stale.value = null; Api.unreachable.value = false
+        }
+    }
+
+    @Test fun theServerLineLeavesATextFieldItsFocusAndText() {
+        rule.setContent {
+            AppTheme(dark = false) { LargeTitleScaffold("Settings") { item { Text("Card") }; item { var typed by remember { mutableStateOf("") }; TextField(typed, { typed = it }, Modifier.testTag("field")) } } }
+        }
+        val field = rule.onNodeWithTag("field")
+        field.performClick().performTextInput("http://ring")
+        try {
+            listOf(true, false).forEach { down ->
+                rule.runOnIdle { Api.unreachable.value = down }
+                rule.onNodeWithText("Server", substring = true).run { if (down) assertIsDisplayed() else assertDoesNotExist() }
+                field.assertIsFocused().assertTextContains("http://ring")
+            }
+        } finally { Api.unreachable.value = false }
+    }
+
+    /** Everything that changes the page at once: the server fails and comes back, the week and the temperature come and go, the metric and range change and the door opens during loads. */
+    @Test fun thePageMayChangeWhileItIsShownAndScrolled() {
+        val round = AtomicInteger()
+        var metric by mutableStateOf<String?>(null)
+        server = FakeServer { line ->
+            val n = round.get()
+            Thread.sleep((asked.size % 5) * 7L)
+            asked += line
+            when {
+                n % 3 == 1 -> null
+                "metric=temp" in line && n % 2 == 0 -> """{"points":[]}"""
+                "/trends" in line -> trend(50)
+                "/week" in line -> if (n % 4 == 2) "{}" else """{"start":"${today.minusDays(6)}","scored_days":7,"means":{},"previous":{}}"""
+                "/month" in line -> """{"scored_days":22,"means":{"sleep":78,"readiness":74,"activity":69}}"""
+                else -> """{"entries":[]}"""
+            }
+        }
+        rule.setContent { AppTheme(dark = false) { TrendsScreen(true, false, openMetric = metric, onMetricOpened = { metric = null }) {} } }
+        val page = rule.onAllNodes(hasScrollToNodeAction())[0]
+        repeat(12) { n ->
+            round.set(n)
+            page.performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) } // to the top, or a refresh
+            rule.onAllNodesWithText(listOf("90 D", "1 Y", "30 D")[n % 3]).run { if (fetchSemanticsNodes().isNotEmpty()) get(0).performClick() }
+            metric = listOf("hrv", "steps", "temp", "activity")[n % 4]
+            page.performTouchInput { swipeUp() }
+            Thread.sleep(n * 5L)
+        }
+        round.set(3)
+        metric = "steps"
+        rule.waitUntil(20_000) { metric == null }
+        page.performTouchInput { swipeDown(startY = 10f, endY = height * 0.9f) }
+        appears("Steps, average 50")
     }
 
     @Test fun aThingLoggedInTheDayStandsOnTheNightAfterIt() {

@@ -357,7 +357,7 @@ private fun Explorer(
         v.latest?.let { (on, value) -> BandRow("Latest · ${dayLabel(on)}", value, m.format(value), m.unit, v.usual, estimate = m.estimate, limits = true, format = m::format) }
         Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
             val chosen = v.tags.firstOrNull { it.kind == compare }
-            TrendPlot(m, days, v, chosen)
+            TrendPlot(m, days, v, chosen?.takeUnless { crowded(it.on, days) })
             if (v.tags.isNotEmpty()) Column {
                 Text("Compare with", style = AppType.subhead)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
@@ -406,6 +406,12 @@ private fun Metric.sentence(t: Compared, days: Int): String {
     return "$label in the last ${if (days == 365) "12 months" else "$days days"}: ${figure(t.with)} ${tagWords(t.kind)} (${count(t.on.size, "day")}), ${figure(t.without)} otherwise (${count(t.others, "day")})."
 }
 
+/** Whether most dots of [on] would touch the next one: a dot is as wide as a day of 90, and as three days of a year on a phone. The sentence says it all then. */
+internal fun crowded(on: List<LocalDate>, days: Int): Boolean {
+    val gaps = on.zipWithNext { a, b -> b.toEpochDay() - a.toEpochDay() }.sorted()
+    return gaps.isNotEmpty() && gaps[gaps.size / 2] <= if (days == 30) 0 else if (days == 90) 1 else 3
+}
+
 /** 30 days as dots with their 7-day average, or as columns; 90 days and a year as weekly and monthly averages. [tag] puts a dot under each day it could affect. */
 @Composable
 private fun TrendPlot(m: Metric, days: Int, v: View, tag: Compared?) {
@@ -415,7 +421,8 @@ private fun TrendPlot(m: Metric, days: Int, v: View, tag: Compared?) {
     if (m.columns && v.places.all { (it.value ?: 0.0) == 0.0 }) return EmptyPlot("0 ${m.unit}".trim() + " on every day shown.")
     val finished = v.places.filterIndexed { i, p -> p.value != null && !(v.running && i == v.today) }
     val outside = if (daily && v.usual != null) finished.filter { m.shown(it.value!!) !in v.usual }.toSet() else emptySet()
-    val points = remember(v) { slots(v.places.map { it.value }) }
+    // A today that is still being counted would stretch the axis of a line far down, so only the words above the plot give it.
+    val points = remember(v) { slots(v.places.mapIndexed { i, p -> p.value.takeUnless { !m.columns && v.running && i == v.today } }) }
     val words = tag?.let { m.tagWords(it.kind).replaceFirstChar { x -> x.uppercase() } }
     val panels = remember(m, v, tag) {
         val scale = valueScale(points.map { it.y }, zero = m.columns, minutes = m.unit == "min", format = { if (m.key == "sleep_min") "${whole(it)} h" else whole(it) })
@@ -429,8 +436,7 @@ private fun TrendPlot(m: Metric, days: Int, v: View, tag: Compared?) {
                         if (i == top) m.format(points[i].y!!) else null
                     }
                 } else if (daily) {
-                    // An unfinished today gets its ring, and no verdict.
-                    if (v.running) { days(points.dropLast(1), v.usual); days(points.takeLast(1), today = 0) } else days(points, v.usual, v.today)
+                    days(points, v.usual, v.today)
                     line(slots(v.line))
                     highLow(points, v.today) { m.format(it.y!!) }
                 } else {
@@ -446,8 +452,9 @@ private fun TrendPlot(m: Metric, days: Int, v: View, tag: Compared?) {
         )
     }
     val key = listOfNotNull(
-        "Line: 7-day average.".takeIf { daily && !m.columns && v.line.any { it != null } },
-        if (daily && m.columns && v.running) "Today so far: ${m.format(v.places.last().value!!)} ${m.unit}".trim() + "." else null,
+        // Shorter beside today's figure, as the line above the plot is one line.
+        (if (v.running) "Line: 7 days." else "Line: 7-day average.").takeIf { daily && !m.columns && v.line.any { it != null } },
+        if (daily && v.running) "Today so far: ${m.format(v.places.last().value!!)} ${m.unit}".trim() + "." else null,
         "● outside your usual".takeIf { outside.isNotEmpty() },
         if (daily) null else "Each ${if (m.columns) "column" else "point"}: the average of ${if (days == 90) "7 days" else "a month"}",
     ).joinToString(" ").ifEmpty { "Tap or drag to read a day" }
