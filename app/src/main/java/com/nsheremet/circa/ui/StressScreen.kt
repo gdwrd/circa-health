@@ -244,7 +244,7 @@ internal fun DayZones(date: LocalDate, day: StressDay?, zones: List<Int>) {
 }
 
 @Composable
-private fun StressLanes(day: StressDay, height: Dp, modifier: Modifier = Modifier) = Plot(
+internal fun StressLanes(day: StressDay, height: Dp, modifier: Modifier = Modifier) = Plot(
     day.spoken, remember(day, height) { listOf(Panel(height, day.scale) { blocks(day.blocks) }) }, day.ticks, modifier, day.lines, day.answer, { x, _ -> day.at(x) },
 )
 

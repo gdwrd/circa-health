@@ -9,7 +9,6 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,24 +64,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -116,7 +105,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import java.io.File
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -282,11 +271,11 @@ private fun CardBody(card: ReportCard, waiting: Boolean, hero: Boolean, week: Js
                 "See a doctor if you feel unwell.", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.m),
             )
             val ctx = LocalContext.current
-            var graph by remember { mutableStateOf<(@Composable (Color) -> Unit)?>(null) }
+            var graph by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
             LaunchedEffect(card.kind, card.verdict, card.date) { graph = runCatching { graphFor(ctx, card, week) }.getOrNull() }
             graph?.let { g ->
-                Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.s))
-                g(c.tint)
+                Hairline(Modifier.padding(top = AppSpace.l, bottom = AppSpace.m))
+                g()
             }
     }
 }
@@ -415,246 +404,317 @@ private val GRAPH = 120.dp
 
 private fun JsonElement?.obj() = this as? JsonObject
 private fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
+private fun JsonElement?.list() = (this as? JsonArray).orEmpty().mapNotNull { it.obj() }
 
-/** Per-day [k] (divided by [div]) from a `/week` `days` or `/trends` `points` array. */
-private fun daily(a: JsonElement?, k: String, div: Double = 1.0) = (a as? JsonArray).orEmpty().mapNotNull { it.obj() }
-    .mapNotNull { o -> (o["date"] as? JsonPrimitive)?.content?.let { LocalDate.parse(it) to o[k].num()?.div(div) } }
-
-private fun enough(p: List<Pair<LocalDate, Double?>>) = p.count { it.second != null } >= 2
-
-/** The 7 `/sleep` replies the Sleep tab loads: today's reply and (night, session) for the week. */
-private suspend fun nights(ctx: Context): Pair<JsonObject?, List<Pair<LocalDate, JsonObject?>>> = coroutineScope {
-    val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
-    val all = days.map { d -> async { Api.sleep(ctx, d.toString()).obj() } }.awaitAll()
-    all.last() to days.zip(all.map { it?.get("session").obj() })
+/** The `/sleep` answers of the seven nights up to [end]; one that did not come is left out. */
+private suspend fun nights(ctx: Context, end: LocalDate): List<Pair<LocalDate, JsonObject>> = coroutineScope {
+    (6L downTo 0).map { end.minusDays(it) }.map { d -> async { Api.sleep(ctx, d.toString()).obj()?.let { d to it } } }.awaitAll().filterNotNull()
 }
 
-/** PLAN12 Cards table: the card's graph from the endpoint its own screen uses, drawn in the accent it is given; null when there is too little to draw. */
-private suspend fun graphFor(ctx: Context, card: ReportCard, week: JsonObject?): (@Composable (Color) -> Unit)? {
+private fun sessions(nights: List<Pair<LocalDate, JsonObject>>) = nights.map { (d, n) -> d to n["session"].obj() }
+
+/** `/trends` of [metric] by day up to [end], in whole numbers as the tabs write them, far enough back for the usual range; null when it did not come. */
+private suspend fun series(ctx: Context, metric: String, end: LocalDate): Map<LocalDate, Double>? =
+    Api.trends(ctx, metric, ChronoUnit.DAYS.between(end, LocalDate.now()).toInt() + 30)?.let { j ->
+        trend(j)?.let { t -> t.value.map { (x, v) -> t.first.plusDays(x.toLong()) to v.roundToInt().toDouble() }.filter { it.first <= end }.toMap() }.orEmpty()
+    }
+
+/** PLAN12 Cards table: the card's graph from the endpoint its own screen uses; null when there is nothing to draw it from. */
+private suspend fun graphFor(ctx: Context, card: ReportCard, week: JsonObject?): (@Composable () -> Unit)? = withContext(Dispatchers.Default) {
     val today = card.date
     // LW5/LW6: week sections draw from the week page's own reply (one `/report/week` request per page open).
     if (card.kind.startsWith("week_")) {
-        val days = (week?.get("days") as? JsonArray).orEmpty().mapNotNull { it.obj() }
-        if (days.size != 7) return null
-        fun has(vararg k: String) = days.any { d -> k.any { d[it].num() != null } }
-        if (card.kind == "week_body" && !has("rhr", "hrv", "stressed_min") || card.kind == "week_mind" && !has("energy", "valence")) return null
-        return when (card.kind) {
-            "week_sleep" -> { a -> WeekGraph(days, a, "sleep_min") }
-            "week_activity" -> { a -> WeekGraph(days, a, "steps") }
-            "week_body" -> { _ -> WeekBody(days, week?.get("baseline").obj()) }
-            "week_mind" -> { _ ->
-                WeekLines(days, listOf(Triple("energy", "Energy", AppTheme.colors.energy), Triple("valence", "Mood", AppTheme.colors.mood)), "1 low to 5 high", null, 1.0 to 5.0)
+        val days = week?.get("days").list()
+        if (days.size != 7) return@withContext null
+        val first = LocalDate.parse((days[0]["date"] as JsonPrimitive).content)
+        return@withContext when (card.kind) {
+            "week_sleep" -> { -> WeekSleep(first, days) }
+            "week_activity" -> { -> WeekSteps(first, days, card.facts.firstOrNull { "workout" in it.lowercase() && it !in card.note }) }
+            "week_body" -> {
+                val (rhr, hrv) = coroutineScope { listOf("rhr", "hrv").map { async { series(ctx, it, first.plusDays(6)) } }.awaitAll() }
+                val body: @Composable () -> Unit = { WeekBody(first, days, rhr, hrv) }
+                body
             }
+            "week_mind" -> { -> WeekMind(first, days) }
             else -> null
         }
     }
-    // /week, /trends and the bedtime plan have no date: an earlier day shows only its night and yesterday graphs.
-    if (today != LocalDate.now() && card.kind != "night" && card.kind != "yesterday") return null
-    suspend fun weekDays() = Api.week(ctx).obj()?.get("days")
-    return when {
-        card.kind == "today" -> daily(weekDays(), "readiness").takeIf(::enough)?.let { p -> { a -> MiniChart(null, p, a, false, GRAPH, name = "Readiness") } }
-        card.kind == "night" -> {
+    // /trends and the bedtime plan are of today: an earlier day shows only its night and yesterday graphs.
+    if (today != LocalDate.now() && card.kind != "night" && card.kind != "yesterday") return@withContext null
+    when (card.kind) {
+        "today" -> series(ctx, "readiness", today)?.let { r -> { -> ReadinessWeek(r, today) } }
+        "night" -> {
             val d = Api.sleep(ctx, today.toString()).obj()
-            val s = d?.get("session").obj() ?: return null
-            val start = s["start"].num() ?: return null
-            val end = s["end"].num() ?: return null
-            val segs = segments(d?.get("stages") as? JsonArray, end).ifEmpty { return null }
-            return { _ -> Hypnogram(segs, start, end, emptyList(), null, lane = 19.dp) }
+            val s = d?.get("session").obj()
+            val start = s?.get("start").num()
+            val end = s?.get("end").num()
+            if (start == null || end == null) return@withContext null
+            val segs = segments(d?.get("stages") as? JsonArray, end);
+            { -> NightStages(segs, start, end) }
         }
-        card.kind == "yesterday" -> {
+        "yesterday" -> {
             val day = today.minusDays(1)
-            val midnight = day.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
-            // As the Stress tab: 30-min slot since midnight and the stress value.
-            val st = (Api.stress(ctx, day).obj()?.get("points") as? JsonArray).orEmpty().mapNotNull { o ->
-                o.obj()?.let { p -> p["t"].num()?.let { t -> p["v"].num()?.let { ((t - midnight) / 1800).roundToInt() to it } } }
+            val stress = coroutineScope {
+                val points = async { Api.stress(ctx, day) }
+                val asleep = listOf(day, today).map { async { Api.sleep(ctx, it.toString()).obj() } }.awaitAll()
+                stressDay(day, points.await(), asleep)
             }
-            if (st.size >= 2) return { a -> ThroughTheDay(st, emptyList(), a, GRAPH) }
-            val rows = (Api.activity(ctx, day).obj()?.get("hours") as? JsonArray).orEmpty().mapNotNull { it.obj() }
-                .mapNotNull { o -> o["h"].num()?.let { Hour(it.toInt(), o["steps"].num() ?: 0.0, (o["worn"] as? JsonPrimitive)?.content == "true") } }
-            if (rows.sumOf { it.steps } <= 0) return null
-            return { _ -> HourlySteps(rows, GRAPH) }
+            if (stress.minutes.sum() > 0) return@withContext { -> YesterdayStress(stress) }
+            val hours = Api.activity(ctx, day).obj()?.get("hours") ?: return@withContext null
+            val rows = hours.list().mapNotNull { o -> o["h"].num()?.let { Hour(it.toInt(), o["steps"].num() ?: 0.0, (o["worn"] as? JsonPrimitive)?.content == "true") } };
+            { -> YesterdaySteps(rows) }
         }
-        card.kind == "tonight" -> {
-            val (d, week) = nights(ctx)
-            val b = d?.get("bedtime").obj() ?: return null
-            if ((b["status"] as? JsonPrimitive)?.content != "ok" || b["start_min"].num() == null || b["end_min"].num() == null) return null
-            return { a -> Bedtime(b, week, d?.get("plan").obj(), a, framed = false) }
+        "tonight" -> {
+            val week = nights(ctx, today)
+            val d = week.lastOrNull()?.takeIf { it.first == today }?.second
+            val b = d?.get("bedtime").obj()
+            if (b == null || (b["status"] as? JsonPrimitive)?.content != "ok" || b["start_min"].num() == null || b["end_min"].num() == null) return@withContext null
+            { -> Bedtime(b, sessions(week), d?.get("plan").obj(), framed = false) }
         }
-        card.kind == "body" ->
-            daily(Api.trends(ctx, "strain", 14).obj()?.get("points"), "value").takeIf(::enough)?.let { p -> { a -> MiniChart(null, p, a, false, GRAPH, name = "Body signals") } }
+        "body" -> series(ctx, "strain", today)?.let { r -> { -> BodySignals14(r, today) } }
         else -> null
     }
 }
 
-/**
- * LW5: seven bars Mon to Sun from a `/report/week` reply's `days`, the value over each, weekday letters under; a null day
- * is a dash, never a zero bar. [sleep]: hours asleep, a dashed line at the need and a lane of fell-asleep dots above
- * (`bed_min` = minutes after noon); steps: a dot under each workout day; `stressed_min` (LW6): shorter bars, minutes.
- */
+/** The stress of [day] from its `/stress` answer. [nights]: the `/sleep` answers of the day and the day after; without both, sleep is not known and nothing is totalled. */
+internal fun stressDay(day: LocalDate, stress: JsonElement?, nights: List<JsonObject?>) = StressDay(
+    day,
+    stress.obj()?.get("points").list().mapNotNull { p -> p["t"].num()?.let { t -> p["v"].num()?.let { t to it } } },
+    if (null in nights) null else nights.flatMap { listOfNotNull(it!!["session"].obj()) + it["naps"].list() }.mapNotNull { s -> s["start"].num()?.let { a -> s["end"].num()?.let { a to it } } },
+    emptyList(), System.currentTimeMillis() / 1000.0,
+)
+
+/** The charts of the other screens bring the padding of their card with them: here they reach back over the one of this card. */
+private fun Modifier.bleed() = layout { child, limits ->
+    val side = AppSpace.l.roundToPx()
+    val p = child.measure(limits.copy(minWidth = 0, maxWidth = limits.maxWidth + 2 * side))
+    layout(p.width - 2 * side, p.height) { p.place(-side, 0) }
+}
+
+/** What a chart shows and its [answer] in words; TalkBack hears the answer from the plot. */
 @Composable
-private fun WeekGraph(days: List<JsonObject>, a: Color, key: String) {
-    val sleep = key == "sleep_min"
-    val c = AppTheme.colors
-    val tm = rememberTextMeasurer()
-    val small = AppType.footnote.copy(color = c.secondaryLabel, fontFeatureSettings = "tnum")
-    val lineH = with(LocalDensity.current) { small.lineHeight.toDp() }
-    val v = days.map { it[key].num() }
-    val need = if (sleep) days.firstNotNullOfOrNull { it["need_min"].num() } else null
-    val beds = days.map { if (sleep) it["bed_min"].num() else null }
-    val work = days.map { key == "steps" && (it["workout_min"].num() ?: 0.0) > 0 }
-    val letters = letters(days)
-    val gh = if (key == "stressed_min") LINES else GRAPH
-    val spoken = spokenDays(if (sleep) "Time asleep, about" else if (key == "steps") "Steps" else "Stressed minutes, about", days, v.map { x -> x?.let { if (sleep) hoursMinutes(it) else whole(it) } })
-    val noon = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond().toDouble()
-    val lo = beds.filterNotNull().minOrNull()
-    val hi = beds.filterNotNull().maxOrNull()
-    val lane = if (lo != null) 52.dp else 0.dp
-    val gap = if (lo != null) AppSpace.m else 0.dp
-    val marks = if (work.any { it }) 14.dp else AppSpace.xs
+private fun ChartHead(title: String, answer: String? = null) = Column(Modifier.padding(bottom = AppSpace.s)) {
+    Text(title, style = AppType.headline)
+    // No-break spaces keep "7 h 30 min" on one line.
+    if (!answer.isNullOrEmpty()) Text(answer.replace(Regex("(?<=\\d) (?=h |min)|(?<=\\d h) (?=\\d)"), "\u00A0"), style = AppType.subhead, color = AppTheme.colors.secondaryLabel, modifier = Modifier.clearAndSetSemantics {})
+}
+
+/** Readiness of the last seven days as one figure on its usual band: from three days on, as in Trends. */
+@Composable
+internal fun ReadinessWeek(past: Map<LocalDate, Double>, today: LocalDate) {
+    val week = past.filterKeys { it > today.minusDays(7) }.values
+    if (week.size < 3) return EmptyPlot("The average readiness of a week needs 3 days with a score.")
+    val mean = week.average().roundToInt().toDouble()
+    BandRow("Readiness, last 7 days", mean, whole(mean), "", usualRange(past.values.toList()), Modifier.bleed(), estimate = true, limits = true)
+}
+
+@Composable
+internal fun NightStages(segs: List<Seg>, start: Double, end: Double) {
+    if (segs.isEmpty()) return EmptyPlot("No stages were measured for this night.")
     Column {
-        Text(when (key) { "sleep_min" -> "Asleep, c. hours · dashed: your need · dots: fell asleep"; "steps" -> "Steps · dot: workout day"; else -> "Stressed, c. minutes" },
-            style = AppType.footnote, color = c.secondaryLabel)
-        Canvas(Modifier.fillMaxWidth().padding(top = AppSpace.s).height(lane + gap + lineH + gh + marks + lineH), contentDescription = spoken) {
-            fun label(s: String) = tm.measure(s, small)
-            val loL = lo?.let { label(clock(noon + it * 60)) }
-            val hiL = hi?.takeIf { it != lo }?.let { label(clock(noon + it * 60)) }
-            val needL = need?.let { label(hoursMinutes(it)) }
-            val gutter = listOfNotNull(loL, hiL, needL).maxOfOrNull { it.size.width }?.let { it + AppSpace.s.toPx() } ?: 0f
-            val slot = (size.width - gutter) / 7
-            fun cx(i: Int) = gutter + slot * (i + 0.5f)
-            // Fell-asleep lane: earlier on top, at least an hour tall so a steady week does not look jumpy.
-            if (lo != null && hi != null) {
-                val r = 4.dp.toPx()
-                val span = maxOf(hi - lo, 60.0)
-                val mid = (lo + hi) / 2
-                val laneH = lane.toPx()
-                loL?.let { drawText(it, topLeft = Offset(0f, 0f)) }
-                hiL?.let { drawText(it, topLeft = Offset(0f, laneH - it.size.height)) }
-                beds.forEachIndexed { i, b ->
-                    if (b != null) drawCircle(a, r, Offset(cx(i), r + ((b - mid) / span + 0.5).toFloat() * (laneH - 2 * r)))
-                }
-            }
-            val base = (lane + gap + lineH + gh).toPx()
-            val h = gh.toPx()
-            val top = maxOf(v.filterNotNull().maxOrNull() ?: 0.0, need ?: 0.0).takeIf { it > 0 } ?: 1.0
-            val w = minOf(slot * 0.55f, 22.dp.toPx())
-            // The need line goes under the bars and the value labels, so it never crosses a number.
-            if (need != null && needL != null) {
-                val y = base - (need / top).toFloat() * h
-                drawLine(c.secondaryLabel, Offset(gutter, y), Offset(size.width, y), 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
-                drawText(needL, topLeft = Offset(0f, y - needL.size.height / 2))
-            }
-            v.forEachIndexed { i, x ->
-                if (x == null) {
-                    val t = label("–")
-                    drawText(t, topLeft = Offset(cx(i) - t.size.width / 2, base - t.size.height))
-                    return@forEachIndexed
-                }
-                val bh = maxOf((x / top).toFloat() * h, 2.dp.toPx())
-                drawRoundRect(a, Offset(cx(i) - w / 2, base - bh), Size(w, bh), CornerRadius(minOf(4.dp.toPx(), w / 2)))
-                val t = label(if (sleep) hoursMinutes(x) else if (key == "steps") "${(x / 1000).roundToInt()}k" else "${x.roundToInt()}")
-                val tl = Offset(cx(i) - t.size.width / 2, base - bh - t.size.height)
-                val pad = 4.dp.toPx() // keeps the dashes clear of the digits, or "6:55" reads "-6:55"
-                drawRect(c.card, tl - Offset(pad, 0f), Size(t.size.width + 2 * pad, t.size.height.toFloat()))
-                drawText(t, topLeft = tl)
-                if (work[i]) drawCircle(a, 3.dp.toPx(), Offset(cx(i), base + 7.dp.toPx()))
-            }
-            letters.forEachIndexed { i, s ->
-                val t = label(s)
-                drawText(t, topLeft = Offset(cx(i) - t.size.width / 2, base + marks.toPx()))
-            }
-        }
+        ChartHead("Sleep stages", remember(segs) { nightSentence(segs, start, end) })
+        Box(Modifier.bleed()) { Hypnogram(segs, start, end, emptyList(), null, lane = 19.dp) }
     }
 }
 
-private val LINES = 72.dp
+@Composable
+internal fun YesterdayStress(day: StressDay) = Column {
+    ChartHead("Stress through the day")
+    StressLanes(day, 112.dp)
+}
+
+@Composable
+internal fun YesterdaySteps(rows: List<Hour>) {
+    if (rows.sumOf { it.steps } <= 0) return EmptyPlot(if (rows.any { it.worn }) "No steps on this day." else "The ring was off on this day.")
+    Column {
+        ChartHead("Steps by hour")
+        Box(Modifier.bleed()) { HourlySteps(rows, GRAPH) }
+    }
+}
+
+/** The body signals of the 14 days to [today]: how far the night's readings were from the usual, 0 to 100; the server calls them raised from 25. */
+@Composable
+internal fun BodySignals14(past: Map<LocalDate, Double>, today: LocalDate) {
+    val first = today.minusDays(13)
+    DayDots("Body signals", "of 100", first, List(14) { past[first.plusDays(it.toLong())] }, past, YLabel(25.0, "raised\nfrom 25"), today)
+}
+
+/**
+ * A dot per day from [first] under the average on its usual band; only the highest and the lowest are named and a day outside the usual is marked.
+ * [past] gives the usual range (the last 14 values), null when it did not come. A week's dots are joined by a pale line; with [today]
+ * the days run up to it and the line is the 7-day average.
+ */
+@Composable
+internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<Double?>, past: Map<LocalDate, Double>?, ref: YLabel? = null, today: LocalDate? = null) {
+    val known = values.filterNotNull()
+    if (known.isEmpty()) return EmptyPlot("$name: no readings in these days.")
+    val mean = known.average().roundToInt().toDouble()
+    val usual = remember(past) { past?.let { usualRange(it.values.toList()) } }
+    val out = values.indices.filter { i -> usual != null && values[i]?.let { it !in usual } == true }
+    val average = remember(values) { if (today == null) emptyList() else average7(values) }
+    val last = values.lastIndex.takeIf { today != null }
+    val panels = remember(values, usual) {
+        val points = slots(values)
+        listOf(Panel(96.dp, valueScale(values, refs = listOfNotNull(ref))) {
+            if (today == null) line(points, Tone.PALE)
+            days(points, usual, last)
+            if (today != null) line(slots(average))
+            highLow(points, last) { whole(it.y!!) }
+        })
+    }
+    fun date(i: Int) = dayName(first.plusDays(i.toLong()))
+    Column {
+        if (past != null) BandRow(name, mean, whole(mean), unit, usual, Modifier.bleed(), limits = true, remark = "Average of ${count(known.size, "day")}")
+        else ChartHead(name, "Average ${whole(mean)} $unit")
+        Plot(
+            "$name, ${known.size} of ${values.size} days measured, average ${whole(mean)} $unit, " + when {
+                past == null -> "highest ${whole(known.max())}, lowest ${whole(known.min())}"
+                usual == null -> "learning your usual"
+                out.isEmpty() -> "no day outside your usual"
+                else -> "outside your usual: " + out.joinToString { "${date(it)} ${whole(values[it]!!)}" }
+            },
+            panels, if (today == null) weekTicks(first) else dateTicks(first, values.size).dropLast(1) + Tick(slot(values.lastIndex, values.size), "today"),
+            rest = listOfNotNull(
+                "Line: 7-day average".takeIf { average.any { it != null } }, "● outside your usual".takeIf { out.isNotEmpty() },
+            ).joinToString(". ").ifEmpty { if (usual != null) "No day outside your usual" else "Tap or drag to read a day" },
+            read = { x, _ ->
+                val i = (x * values.size).toInt().coerceAtMost(values.lastIndex)
+                val v = values[i]
+                Reading(slot(i, values.size), "${date(i)}, " + if (v == null) "no reading" else "${whole(v)} $unit" + usual?.let { ", ${usualWord(v, it)}" }.orEmpty())
+            },
+        )
+    }
+}
+
+private fun weekTicks(first: LocalDate) = List(7) { Tick(slot(it, 7), shortDay(first.plusDays(it.toLong()))) }
+
+private fun weekday(day: LocalDate) = day.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
+
+/** Seven columns Mon to Sun with their values, [best] in full colour; the [answer] over them. [said] is a day's value in full. */
+@Composable
+private fun WeekColumns(
+    title: String, answer: String, first: LocalDate, values: List<Double?>, best: Int?, rest: String, ref: YLabel? = null, word: (Double) -> String, said: (Int) -> String,
+) = Column {
+    val panels = remember(values, ref?.y) {
+        listOf(Panel(GRAPH, Scale(0.0, maxOf(values.filterNotNull().max(), ref?.y ?: 0.0, 1.0), refs = listOfNotNull(ref), under = false)) {
+            columns(values, best)
+            // Written here and not by the kit, whose wider space between words pushes them off their columns at a large font.
+            values.forEachIndexed { i, v -> if (v != null) label(word(v), x(slot(i, 7)), y(v) - 3.dp.toPx(), 1.dp) }
+        })
+    }
+    fun day(i: Int) = dayName(first.plusDays(i.toLong()))
+    ChartHead(title, answer)
+    Plot(
+        "$title. $answer " + values.indices.joinToString { "${day(it)} ${said(it)}" }, panels, weekTicks(first), rest = rest,
+        read = { x, _ -> (x * 7).toInt().coerceAtMost(6).let { Reading(slot(it, 7), "${day(it)}, ${said(it)}") } },
+    )
+}
+
+/** Hours asleep against the need, as Last 7 nights on the Sleep tab. */
+@Composable
+internal fun WeekSleep(first: LocalDate, days: List<JsonObject>) {
+    val mins = days.map { d -> d["sleep_min"].num()?.let { rough(it).toDouble() } }
+    val known = mins.filterNotNull()
+    if (known.isEmpty()) return EmptyPlot("No sleep recorded in this week.")
+    val need = days.firstNotNullOfOrNull { it["need_min"].num() }
+    val longest = mins.indexOf(known.max())
+    WeekColumns(
+        "Time asleep",
+        if (need == null) "Longest on ${weekday(first.plusDays(longest.toLong()))}, ${duration(known.max().roundToInt())}."
+        else "${known.count { it >= need }} of ${known.size} ${if (known.size == 1) "night" else "nights"} reached your need of ${duration(need.roundToInt())}.",
+        first, mins, null, "Hours asleep", need?.let { YLabel(it, "need\n${hoursMinutes(it)}") }, ::hoursMinutes,
+    ) { i -> mins[i]?.let { duration(it.roundToInt()) } ?: "no sleep recorded" }
+}
+
+/** "7.7k", or the number itself under a thousand. */
+internal fun thousands(v: Double) = if (v < 1000) whole(v) else "%.1fk".format(v / 1000)
+
+/** Steps by day; [workouts] is the server's line on them, when the note does not already say it. */
+@Composable
+internal fun WeekSteps(first: LocalDate, days: List<JsonObject>, workouts: String?) = Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+    val steps = days.map { it["steps"].num() }
+    val most = steps.filterNotNull().maxOrNull() ?: 0.0
+    if (most <= 0) EmptyPlot("No steps recorded in this week.")
+    else WeekColumns(
+        "Steps", "Most on ${weekday(first.plusDays(steps.indexOf(most).toLong()))}, ${whole(most)}.", first, steps, steps.indexOf(most), "Steps a day", word = ::thousands,
+    ) { i ->
+        (steps[i]?.let(::whole) ?: "no reading") + (days[i]["workout_min"].num() ?: 0.0).roundToInt().let { if (it > 0) ", workouts ${duration(it)}" else "" }
+    }
+    if (workouts != null) Text(workouts, style = AppType.subhead)
+}
 
 /** Minutes to the nearest five, as the ring only estimates them: 431 is "7:10". */
 internal fun hoursMinutes(min: Double): String = ((min / 5).roundToInt() * 5).let { "%d:%02d".format(it / 60, it % 60) }
 
-/** A week graph for TalkBack: "Steps: Mon 6,340, Tue no data, …". */
-private fun spokenDays(name: String, days: List<JsonObject>, values: List<String?>) = "$name: " + days.zip(values).joinToString { (d, v) ->
-    (d["date"] as? JsonPrimitive)?.content?.let(LocalDate::parse)?.dayOfWeek?.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()).orEmpty() + " " + (v ?: "no data")
-}
-
-private fun letters(days: List<JsonObject>) =
-    days.map { (it["date"] as? JsonPrimitive)?.content?.let(LocalDate::parse)?.dayOfWeek?.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault()).orEmpty() }
-
-/** LW6: resting heart rate and HRV over their usual band (`baseline.rhr` / `.hrv` = [low, high]), then stressed minutes as bars. */
+/** LW6: resting heart rate and HRV on their usual range ([rhr], [hrv]: their values up to the end of the week), then the stressed time. */
 @Composable
-private fun WeekBody(days: List<JsonObject>, base: JsonObject?) {
-    val c = AppTheme.colors
-    fun band(k: String) = (base?.get(k) as? JsonArray)?.mapNotNull { it.num() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
-    fun has(k: String) = days.any { it[k].num() != null }
+internal fun WeekBody(first: LocalDate, days: List<JsonObject>, rhr: Map<LocalDate, Double>?, hrv: Map<LocalDate, Double>?) {
+    fun of(k: String) = days.map { it[k].num()?.roundToInt()?.toDouble() }
+    if (listOf("rhr", "hrv", "stressed_min").all { k -> of(k).all { it == null } }) return EmptyPlot("No readings in this week.")
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.l)) {
-        band("rhr").let { b -> if (has("rhr")) WeekLines(days, listOf(Triple("rhr", "Resting heart rate", c.tint)), "bpm", b) }
-        band("hrv").let { b -> if (has("hrv")) WeekLines(days, listOf(Triple("hrv", "HRV", c.tint)), "ms", b) }
-        if (has("stressed_min")) WeekGraph(days, c.zoneStressed, "stressed_min")
+        DayDots("Resting heart rate", "bpm", first, of("rhr"), rhr)
+        DayDots("HRV", "ms", first, of("hrv"), hrv)
+        WeekStress(first, of("stressed_min"))
     }
 }
 
-/**
- * LW6: one line per (day key, name, colour) over Mon to Sun, a dot per day, no line across a null day; a legend with coloured dots and [note].
- * [band]: the usual range, on which the week's average stands beside the legend. [scale] set (the mind graph): that fixed range labelled in a gutter, dotted lines;
- * else the range fits the values and the band, each dot labelled with its value.
- */
+/** Stressed minutes by day: with two different values or fewer, a sentence says it better than columns. */
 @Composable
-private fun WeekLines(days: List<JsonObject>, series: List<Triple<String, String, Color>>, note: String, band: Pair<Double, Double>?, scale: Pair<Double, Double>? = null) {
-    val c = AppTheme.colors
-    val tm = rememberTextMeasurer()
-    val small = AppType.footnote.copy(color = c.secondaryLabel, fontFeatureSettings = "tnum")
-    val lineH = with(LocalDensity.current) { small.lineHeight.toDp() }
-    val vals = series.map { (k, _, _) -> days.map { it[k].num() } }
-    val letters = letters(days)
-    val usual = band?.let { (a, b) -> a.roundToInt().toDouble()..b.roundToInt().toDouble() }
-    val spoken = series.zip(vals).joinToString(". ") { (s, v) -> spokenDays(s.second, days, v.map { x -> x?.let(::whole) }) }
+internal fun WeekStress(first: LocalDate, values: List<Double?>) {
+    val known = values.filterNotNull()
+    if (known.distinct().size <= 2) return Column { ChartHead("Time stressed"); Text(stressSentence(first, values), style = AppType.subhead) }
+    val most = values.indexOf(known.max())
+    WeekColumns(
+        "Time stressed", "Most on ${weekday(first.plusDays(most.toLong()))}, about ${duration(known.max().roundToInt())}.", first, values, most, "Minutes stressed a day", word = ::whole,
+    ) { i -> values[i]?.let { duration(it.roundToInt()) } ?: "no reading" }
+}
+
+/** "About 30 min on Monday, Friday and Sunday, none on the other days." */
+internal fun stressSentence(first: LocalDate, values: List<Double?>): String {
+    val gaps = if (null in values) " with readings" else ""
+    val on = values.indices.filter { (values[it] ?: 0.0) > 0 }.groupBy { values[it]!! }.toSortedMap(reverseOrder()).map { (v, at) ->
+        val names = at.map { weekday(first.plusDays(it.toLong())) }
+        "${duration(v.roundToInt())} on " + if (names.size == 1) names[0] else names.dropLast(1).joinToString() + " and " + names.last()
+    }
+    return when {
+        values.all { it == null } -> "No readings in this week."
+        on.isEmpty() -> "None on any day$gaps."
+        else -> "About " + on.joinToString("; ") + if (0.0 in values) ", none on the other days$gaps." else "."
+    }
+}
+
+/** Mood and energy (1 to 5) in a panel each, as on Mind: a dot per logged day and a stroke at the week's average, from three days on. */
+@Composable
+internal fun WeekMind(first: LocalDate, days: List<JsonObject>) {
+    val rows = remember(days) {
+        listOf(Triple("Mood", "valence", Tone.TERTIARY) to ("low" to "good"), Triple("Energy", "energy", Tone.PRIMARY) to ("flat" to "wired"))
+            .map { (row, ends) -> Triple(row, ends, days.map { it[row.second].num() }) }
+    }
+    val (logged, missing) = rows.partition { (_, _, v) -> v.any { it != null } }
+    if (logged.isEmpty()) return EmptyPlot("No mood or energy logged in this week.")
+    val answer = logged.joinToString { (row, _, v) -> "${row.first.lowercase()} %.1f".format(weekMean(days, row.second)) + " over ${count(v.count { it != null }, "day")}" }
+        .replaceFirstChar { it.uppercase() } + "."
+    val panels = remember(days) {
+        logged.map { (row, ends, values) ->
+            Panel(72.dp, Scale(1.0, 5.0, listOf(YLabel(5.0, "5 ${ends.second}"), YLabel(3.0, "3"), YLabel(1.0, "1 ${ends.first}")), grid = true)) {
+                label(row.first, area.left, area.top)
+                weekMeans(values).forEach { (_, _, mean) -> drawLine(colors.of(row.third), Offset(area.left, y(mean)), Offset(area.right, y(mean)), 2.dp.toPx()) }
+                days(slots(values), tone = row.third)
+            }
+        }
+    }
     Column {
-        Text(buildAnnotatedString {
-            series.forEachIndexed { i, (_, name, col) -> if (i > 0) append("   "); withStyle(SpanStyle(color = col)) { append("● ") }; append(name) }
-            append(" · $note")
-        }, style = AppType.footnote, color = c.secondaryLabel)
-        if (scale == null) Row(verticalAlignment = Alignment.CenterVertically) {
-            // Rounded as shown, so that the word never disagrees with the figures beside it. Only here: with [scale] the first series may be empty.
-            val mean = vals[0].filterNotNull().average().roundToInt().toDouble()
-            Text("Average ${whole(mean)} · " + usualText(mean, usual).replaceFirstChar { it.lowercase() }, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.weight(1f))
-            usual?.let { UsualBand(mean, it) }
-        }
-        Canvas(Modifier.fillMaxWidth().padding(top = AppSpace.s).height(lineH + 4.dp + LINES + AppSpace.xs + lineH), contentDescription = spoken) {
-            fun label(s: String) = tm.measure(s, small)
-            val all = vals.flatten().filterNotNull()
-            var lo = scale?.first ?: all.min()
-            var hi = scale?.second ?: all.max()
-            if (scale == null) { val pad = maxOf((hi - lo) * 0.15, 2.0); lo -= pad; hi += pad }
-            val ends = if (scale != null) listOf(label("%.0f".format(hi)), label("%.0f".format(lo))) else emptyList()
-            val gutter = ends.maxOfOrNull { it.size.width + AppSpace.s.toPx() } ?: 0f
-            val slot = (size.width - gutter) / 7
-            val top = (lineH + 4.dp).toPx()
-            val gh = LINES.toPx()
-            fun y(v: Double) = top + ((hi - v) / (hi - lo)).toFloat() * gh
-            if (ends.isNotEmpty()) {
-                drawText(ends[0], topLeft = Offset(0f, y(hi) - ends[0].size.height / 2))
-                drawText(ends[1], topLeft = Offset(0f, y(lo) - ends[1].size.height / 2))
-            }
-            val r = 3.5.dp.toPx()
-            vals.forEachIndexed { k, v ->
-                val col = series[k].third
-                val dx = (k - (vals.size - 1) / 2f) * 5.dp.toPx() // two lines on the same value stay apart
-                fun p(i: Int) = Offset(gutter + slot * (i + 0.5f) + dx, y(v[i]!!))
-                for (i in 0 until v.lastIndex) if (v[i] != null && v[i + 1] != null) drawLine(
-                    col, p(i), p(i + 1), 2.5.dp.toPx(), StrokeCap.Round,
-                    if (scale != null) PathEffect.dashPathEffect(floatArrayOf(0.1f, 6.dp.toPx())) else null,
-                )
-                v.forEachIndexed { i, x ->
-                    if (x == null) return@forEachIndexed
-                    drawCircle(col, r, p(i))
-                    if (scale == null) label("${x.roundToInt()}").let { t -> drawText(t, topLeft = Offset(p(i).x - t.size.width / 2, p(i).y - r - t.size.height)) }
-                }
-            }
-            letters.forEachIndexed { i, s ->
-                val t = label(s)
-                drawText(t, topLeft = Offset(gutter + slot * (i + 0.5f) - t.size.width / 2, top + gh + AppSpace.xs.toPx()))
-            }
-        }
+        ChartHead("Mood and energy", answer)
+        Plot(
+            "Mood and energy from 1 to 5. $answer", panels, weekTicks(first),
+            rest = if (logged.any { weekMeans(it.third).isNotEmpty() }) "Dot: a day. Line: the week's average" else "Dot: a day",
+            read = { x, _ ->
+                val i = (x * 7).toInt().coerceAtMost(6)
+                val said = logged.mapNotNull { (row, _, v) -> v[i]?.let { "${row.first.lowercase()} ${if (it % 1 == 0.0) whole(it) else "%.1f".format(it)}" } }
+                Reading(slot(i, 7), (listOf(dayName(first.plusDays(i.toLong()))) + said.ifEmpty { listOf("nothing logged") }).joinToString())
+            },
+        )
+        missing.forEach { (row) -> EmptyPlot("No ${row.first.lowercase()} logged in this week.", Modifier.padding(top = AppSpace.s)) }
     }
 }
 
@@ -691,6 +751,9 @@ private fun WeekPage(start: String, writing: Boolean, past: Boolean = false, onB
     val ctx = LocalContext.current
     var reply by remember { mutableStateOf<JsonObject?>(null) }
     var cards by remember { mutableStateOf<List<ReportCard>?>(null) }
+    // The bed and wake times of the week, which its own answer does not have.
+    var nights by remember { mutableStateOf<List<Pair<LocalDate, JsonObject>>>(emptyList()) }
+    LaunchedEffect(start) { nights = nights(ctx, LocalDate.parse(start).plusDays(6)) }
     LaunchedEffect(start, writing) {
         reply = Api.reportWeek(ctx, start)
         // While a write runs, re-read weeks.json as the notes land; the effect restarts once it ends.
@@ -702,8 +765,18 @@ private fun WeekPage(start: String, writing: Boolean, past: Boolean = false, onB
     }
     LargeTitleScaffold(if (past) weekRange(start) else "Last week", back = onBack, subtitle = weekRange(start).takeIf { !past }) {
         if (cards == null) item { Loading() }
-        cards?.forEach { card -> item(key = card.kind) { ReportCardView(card, writing = writing, week = reply) } }
+        cards?.forEach { card ->
+            item(key = card.kind) { ReportCardView(card, writing = writing, week = reply) }
+            if (card.kind == "week_sleep" && nights.any { it.second["session"].obj() != null }) item(key = "regularity") { WeekRegularity(nights) }
+        }
     }
+}
+
+/** Regularity as the Sleep tab shows it on the last of these [nights]. */
+@Composable
+internal fun WeekRegularity(nights: List<Pair<LocalDate, JsonObject>>) {
+    val last = nights.last().second
+    Regularity(last["contributors"].obj()?.get("regularity").num(), remember(nights) { sessions(nights) }, last["sleep_extra"].obj()?.get("regularity").obj())
 }
 
 /** PW1: one row per stored past week, its range and, under it, its focus line. */

@@ -1,7 +1,8 @@
 package com.nsheremet.circa.ui
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import com.nsheremet.circa.noteCards
 import com.nsheremet.circa.updateEntry
 import kotlinx.coroutines.runBlocking
@@ -65,6 +66,7 @@ class ReportWeekTest {
         val days = (0L..6L).joinToString { """{"date":"${monday.plusDays(it)}","energy":null,"valence":${if (it == 2L) 4 else null}}""" }
         val card = ReportCard("week_mind", null, emptyList(), "You logged your mood once.", null, false, monday.plusDays(7))
         rule.setContent { AppTheme(dark = false) { ReportCardView(card, week = Json.parseToJsonElement("""{"days":[$days]}""").jsonObject) } }
-        rule.onNodeWithText("1 low to 5 high", substring = true).assertExists()
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("No energy logged in this week.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Mood and energy from 1 to 5. Mood 4.0 over 1 day.").assertExists()
     }
 }

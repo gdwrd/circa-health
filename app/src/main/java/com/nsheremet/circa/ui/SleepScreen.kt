@@ -37,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -159,7 +158,7 @@ internal fun nightSentence(segs: List<Seg>, startS: Double, endS: Double): Strin
 }
 
 /** "Fri 27 Nov". */
-private fun dayName(day: LocalDate) = day.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()))
+internal fun dayName(day: LocalDate) = day.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()))
 
 /** Points at their place between [startS] and [endS]; more than [gapS] without a reading (ring off) breaks the line. */
 private fun points(data: List<Pair<Double, Double>>, startS: Double, endS: Double, gapS: Int): List<At> = data.flatMapIndexed { i, (t, v) ->
@@ -501,7 +500,7 @@ internal fun LastNights(nights: List<Pair<LocalDate, JsonObject?>>, need: Float,
 
 /** Minutes as "7:12", for the narrow places on a chart. */
 private fun clockless(min: Int) = "%d:%02d".format(min / 60, min % 60)
-private fun shortDay(day: LocalDate): String = day.dayOfWeek.getDisplayName(DayStyle.SHORT, Locale.getDefault())
+internal fun shortDay(day: LocalDate): String = day.dayOfWeek.getDisplayName(DayStyle.SHORT, Locale.getDefault())
 
 /** Bed / Wake rows; wake is on [date], bed the day before when its time is later than wake. [save] returns false to keep the dialog open. */
 @Composable
@@ -638,11 +637,11 @@ internal fun Regularity(score: Double?, week: List<Pair<LocalDate, JsonObject?>>
 
 /**
  * Tonight: the time to be in bed as a dot on an evening line, this week's bedtimes as a bracket under it; the best-bedtime window opens as a sentence.
- * [framed] false (a report's card, until PLAN19 C9): the line alone, which then names the window.
+ * [framed] false (a report's card): the line alone, which then names the window.
  */
 @Composable
 internal fun Bedtime(
-    b: JsonObject, week: List<Pair<LocalDate, JsonObject?>>, plan: JsonObject?, @Suppress("UNUSED_PARAMETER") accent: Color = Color.Unspecified, framed: Boolean = true,
+    b: JsonObject, week: List<Pair<LocalDate, JsonObject?>>, plan: JsonObject?, framed: Boolean = true,
 ) {
     val c = AppTheme.colors
     val nights = b["nights"].num()?.roundToInt() ?: 0
