@@ -73,6 +73,7 @@ import kotlinx.serialization.json.doubleOrNull
 
 /** Shared Vico pieces: scrub marker, axes, 2.5 dp lines with nothing filled behind them, and the host every chart uses. */
 
+// Goes when the last screen has left it (PLAN19).
 /**
  * Press-and-drag marker: hairline guideline, a card label floating over the plot by the point, a dot on each line.
  * [format] gets the chart x under the finger and returns e.g. "72 bpm · 3:15 PM". Ticks the haptics when x changes.
@@ -125,6 +126,7 @@ fun rememberScrubMarker(color: Color, format: (Double) -> CharSequence): Cartesi
     }
 }
 
+// Goes when the last screen has left it (PLAN19).
 /** Text on a chart: `labelSmall` in `onSurfaceVariant`. */
 @Composable
 internal fun chartText(): TextComponent {
@@ -132,6 +134,7 @@ internal fun chartText(): TextComponent {
     return rememberAxisLabelComponent(color = AppTheme.colors.secondaryLabel, typeface = face, textSize = AppType.tab.fontSize)
 }
 
+// Goes when the last screen has left it (PLAN19).
 @Composable
 fun startAxis(step: Double, formatter: CartesianValueFormatter = CartesianValueFormatter.decimal()) = VerticalAxis.rememberStart(
     itemPlacer = VerticalAxis.ItemPlacer.step({ step }),
@@ -141,10 +144,12 @@ fun startAxis(step: Double, formatter: CartesianValueFormatter = CartesianValueF
     line = null, tick = null,
 )
 
+// Goes when the last screen has left it (PLAN19).
 /** Nothing drawn: it keeps [width] free to the right of the plot for the standing band's figures. */
 @Composable
 internal fun bandAxis(width: Dp) = VerticalAxis.rememberEnd(line = null, label = null, tick = null, guideline = null, size = BaseAxis.Size.Fixed(width.value))
 
+// Goes when the last screen has left it (PLAN19).
 @Composable
 fun bottomAxis(formatter: CartesianValueFormatter, spacing: Int = 1, offset: Int = 0) = HorizontalAxis.rememberBottom(
     label = chartText(),
@@ -153,6 +158,7 @@ fun bottomAxis(formatter: CartesianValueFormatter, spacing: Int = 1, offset: Int
     itemPlacer = HorizontalAxis.ItemPlacer.aligned({ spacing }, { offset }),
 )
 
+// Goes when the last screen has left it (PLAN19).
 /** 2.5 dp cubic line in [color]. */
 @Composable
 fun chartLine(color: Color) = LineCartesianLayer.rememberLine(
@@ -161,6 +167,7 @@ fun chartLine(color: Color) = LineCartesianLayer.rememberLine(
     pointConnector = LineCartesianLayer.PointConnector.cubic(),
 )
 
+// Goes when the last screen has left it (PLAN19).
 /** Dashed reference line (period average, sleep goal) at [y]. */
 @Composable
 fun dashedLine(y: Double, color: Color) = HorizontalLine(
@@ -168,6 +175,7 @@ fun dashedLine(y: Double, color: Color) = HorizontalLine(
     line = rememberLineComponent(fill(color.copy(alpha = 0.7f)), 1.dp, dashedShape(dashLength = 4.dp, gapLength = 3.dp)),
 )
 
+// Goes when the last screen has left it (PLAN19).
 /** Fits all content, no scroll (so a drag scrubs), no diff animation under reduce-motion. */
 @Composable
 fun ScrubChartHost(chart: CartesianChart, producer: CartesianChartModelProducer, height: Dp) {
@@ -208,12 +216,15 @@ internal fun roundTicks(ys: List<Double>, zero: Boolean, minutes: Boolean = fals
     return Triple(lo, hi, s)
 }
 
+// Goes when the last screen has left it (PLAN19).
 /** Days between the first and the last point from which a chart also carries the band's limits back across the plot (28 days). */
 internal const val MONTH = 27.0
 
+// Goes when the last screen has left it (PLAN19).
 /** Day-axis label spacing for [span] days: about four whole dates ("3 Nov") across the card. */
 internal fun daySpacing(span: Double) = maxOf(1, ceil(span / 4).toInt())
 
+// Goes when the last screen has left it (PLAN19).
 /** 2.5 dp line drawn point to point (never dips past its values). */
 @Composable
 internal fun pointLine(color: Color) = LineCartesianLayer.rememberLine(
@@ -222,6 +233,7 @@ internal fun pointLine(color: Color) = LineCartesianLayer.rememberLine(
     pointConnector = LineCartesianLayer.PointConnector.Sharp,
 )
 
+// Goes when the last screen has left it (PLAN19).
 /** One column per day in [color]; the chart's fit-to-width zoom scales it, so a year still fits the card. */
 @Composable
 internal fun dayColumns(color: Color) = rememberLineComponent(
@@ -229,6 +241,7 @@ internal fun dayColumns(color: Color) = rememberLineComponent(
     shape = CorneredShape.rounded(topLeftPercent = 30, topRightPercent = 30),
 )
 
+// Goes when the last screen has left it (PLAN19).
 /**
  * [series] 0 is the main line, or columns from 0 with [bars]; series 1 (optional) is a second line in [second].
  * With [usual] the band stands at the last point (beside the columns with [bars]), its limits written by [format].
@@ -272,10 +285,12 @@ internal fun Chart(
     )
 }
 
+// Goes when the last screen has left it (PLAN19).
 /** Chart [x] in px. */
 internal fun CartesianDrawingContext.px(x: Double) =
     layerBounds.left + layerDimensions.startPadding + ((x - ranges.minX) / ranges.xStep).toFloat() * layerDimensions.xSpacing - scroll
 
+// Goes when the last screen has left it (PLAN19).
 /** Spans shaded in [color] at [alpha] (8 % doses, 12 % workouts), a line at each start when [line]; [windows] are (start, end) in chart x. */
 internal class DoseWindows(private val windows: List<Pair<Double, Double>>, private val color: Int, private val alpha: Int = 20, private val line: Boolean = true) : Decoration {
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)

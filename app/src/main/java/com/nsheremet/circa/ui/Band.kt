@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,7 +86,7 @@ internal fun usualSpoken(title: String, figure: String, value: Double?, usual: C
  * The swell of docs/design/m3/kit.js: a 2 dp hairline that thickens to [thick] dp between [a] and [b], along y = [c],
  * or standing at x = [c] when [up]. [dp] is one dp in px.
  */
-private fun swell(a: Float, b: Float, c: Float, thick: Float, dp: Float, up: Boolean = false): Path {
+internal fun swell(a: Float, b: Float, c: Float, thick: Float, dp: Float, up: Boolean = false): Path {
     val taper = maxOf(6f, thick * 1.3f) * dp
     fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
     val from = a - taper / 2
@@ -111,28 +112,49 @@ private fun DrawScope.dot(at: Offset, r: Dp, ring: Dp, color: Color, card: Color
     drawCircle(color, r.toPx(), at)
 }
 
-/** The band alone, without a spoken text: whoever draws it says [usualSpoken], as [BandRow] does. */
+/**
+ * The band alone, without a spoken text: whoever draws it says [usualSpoken], as [BandRow] does. With [limits] the two ends of the
+ * thick part are written under it.
+ */
 @Composable
-internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, modifier: Modifier = Modifier) {
+internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, modifier: Modifier = Modifier, limits: ((Double) -> String)? = null) {
     val s = MaterialTheme.colorScheme
-    Canvas(modifier.size(104.dp, 20.dp)) {
+    val measurer = rememberTextMeasurer()
+    val style = AppType.tab.copy(color = s.onSurfaceVariant)
+    val ends = limits?.let { f -> listOf(usual.start, usual.endInclusive).map(f).distinct().map { measurer.measure(it, style) } }.orEmpty()
+    val under = with(LocalDensity.current) { (ends.maxOfOrNull { it.size.height } ?: 0).toDp() }
+    Canvas(modifier.size(104.dp, 20.dp + under)) {
         val pad = 7.5.dp.toPx() // the dot and its ring stay inside at both ends
-        val y = size.height / 2
+        val y = 10.dp.toPx()
         fun x(f: Float) = pad + f * (size.width - 2 * pad)
         drawLine(s.outline, Offset(x(0f), y), Offset(x(1f), y), 2.dp.toPx(), StrokeCap.Round)
         drawPath(swell(x(1 / 3f), x(2 / 3f), y, 9f, density), s.outline)
         if (value != null) dot(Offset(x(bandPosition(value, usual)), y), 4.5.dp, 2.5.dp, s.primary, s.surfaceContainer)
+        ends.forEachIndexed { i, t ->
+            val w = t.size.width
+            val half = 3.dp.toPx()
+            // Each centred under its end of the thick part, but never over the middle, where the other begins.
+            val left = when {
+                ends.size == 1 -> x(0.5f) - w / 2f
+                i == 0 -> minOf(x(1 / 3f) - w / 2f, x(0.5f) - half - w)
+                else -> maxOf(x(2 / 3f) - w / 2f, x(0.5f) + half)
+            }
+            drawText(t, topLeft = Offset(left, 20.dp.toPx()))
+        }
     }
 }
 
-/** A row of a vitals list: title and figure, then the word with the range and the band. [estimate] puts "c." before the figure. */
+/**
+ * A row of a vitals list: title and figure, then the word with the range and the band. [estimate] puts "c." before the figure,
+ * [limits] writes the two limits under the band (the first row of a list, as its key), [remark] is a last line such as "up 2 on last week".
+ */
 @Composable
 internal fun BandRow(
     title: String, value: Double?, text: String, unit: String, usual: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier,
-    estimate: Boolean = false, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
+    estimate: Boolean = false, limits: Boolean = false, remark: String? = null, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
 ) {
     val c = AppTheme.colors
-    val spoken = usualSpoken(title, "${if (estimate) "about " else ""}$text $unit".trim(), value, usual, format)
+    val spoken = usualSpoken(title, "${if (estimate) "about " else ""}$text $unit".trim(), value, usual, format) + remark?.let { ", $it" }.orEmpty()
     Row(
         modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .clearAndSetSemantics { contentDescription = spoken }
@@ -149,8 +171,11 @@ internal fun BandRow(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalAlignment = Alignment.CenterVertically) {
-                Text(usualText(value, usual, format), style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.weight(1f))
-                if (usual != null) UsualBand(value, usual)
+                Column(Modifier.weight(1f)) {
+                    Text(usualText(value, usual, format), style = AppType.subhead, color = c.secondaryLabel)
+                    if (remark != null) Text(remark, style = AppType.subhead, color = c.secondaryLabel)
+                }
+                if (usual != null) UsualBand(value, usual, limits = format.takeIf { limits })
             }
         }
         if (onClick != null) Icon(
@@ -159,6 +184,7 @@ internal fun BandRow(
     }
 }
 
+// Goes when the last screen has left it (PLAN19).
 /** 64 dp line with a small standing band at its last value; a null is a gap. Its row says the word, so it is silent itself. */
 @Composable
 internal fun Sparkline(values: List<Double?>, usual: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier) {
@@ -186,11 +212,14 @@ internal fun Sparkline(values: List<Double?>, usual: ClosedFloatingPointRange<Do
     }
 }
 
+// Goes when the last screen has left it (PLAN19).
 /** From the standing band's axis to its figures. */
 private val FIGURE_GAP = 11.dp
+// Goes when the last screen has left it (PLAN19).
 /** From the plot's edge to a band that stands outside it, beside columns. */
 private val OUTSIDE = 12.dp
 
+// Goes when the last screen has left it (PLAN19).
 /** The room a [StandingBand] needs to the right of the plot; [outside] when it stands beside columns. */
 @Composable
 internal fun bandRoom(usual: ClosedFloatingPointRange<Double>, format: (Double) -> String, outside: Boolean): Dp {
@@ -199,6 +228,7 @@ internal fun bandRoom(usual: ClosedFloatingPointRange<Double>, format: (Double) 
     return with(LocalDensity.current) { px.toDp() } + FIGURE_GAP + 2.dp + if (outside) OUTSIDE else 0.dp
 }
 
+// Goes when the last screen has left it (PLAN19).
 /** [x] is the last point's place on the chart, or null to stand just outside the plot; [hairlines] run back from the limits (a month or longer). */
 @Composable
 internal fun rememberStandingBand(
@@ -214,6 +244,7 @@ internal fun rememberStandingBand(
     }
 }
 
+// Goes when the last screen has left it (PLAN19).
 private class StandingBand(
     private val x: Double?, private val value: Double, private val usual: ClosedFloatingPointRange<Double>,
     private val low: String, private val high: String, private val hairlines: Boolean, private val text: TextComponent,

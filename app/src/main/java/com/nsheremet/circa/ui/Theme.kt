@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font
@@ -455,7 +456,7 @@ internal fun dayScores(metric: String, refreshing: Boolean = false): Map<LocalDa
 
 private const val DAYS_BACK = 90
 
-/** The day strip: seven days up to [today] as open rings of their [scores], older ones by scrolling back; [score] names the score for TalkBack. */
+/** The day strip: seven days up to [today] as open rings with their [scores] inside, older ones by scrolling back; [score] names the score for TalkBack. */
 @Composable
 internal fun DayPicker(date: LocalDate, scores: Map<LocalDate, Int>, score: String, today: LocalDate = LocalDate.now(), onChange: (LocalDate) -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -491,7 +492,13 @@ internal fun DayPicker(date: LocalDate, scores: Map<LocalDate, Int>, score: Stri
                 ) {
                     // Only today carries the dot; the stroke of a finished day runs up to its value.
                     val state = if (value == null) RingState.EMPTY else if (i == 0) RingState.SOLID else RingState.PROGRESS
-                    ScoreRing((value ?: 0) / 100f, Modifier.size(28.dp), state, animate = false)
+                    ScoreRing((value ?: 0) / 100f, Modifier.size(32.dp), state, animate = false) {
+                        Text(
+                            value?.toString() ?: "–", Modifier.clearAndSetSemantics {}, style = AppType.tab, maxLines = 1,
+                            fontSize = with(LocalDensity.current) { minOf(AppType.tab.fontSize.toPx(), 12.dp.toPx()).toSp() }, // the ring does not grow with the font
+                            color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                        )
+                    }
                     Text(
                         day.format(DateTimeFormatter.ofPattern(if (i < 7) "EEE" else "d MMM", Locale.getDefault())),
                         Modifier.clearAndSetSemantics {}, style = AppType.tab, maxLines = 1,

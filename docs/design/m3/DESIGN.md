@@ -11,16 +11,15 @@ Every colour comes from the wallpaper, so the app cannot be known by a colour. I
 taken from its own logo (an open ring with a dot at the gap) and from its name (circa: about, approximately; and
 circadian: the day):
 
-> A stroke shows what is known. A gap shows what is not known yet. A dot shows today, or now. A notch across
-> the stroke is something you said.
+> A stroke shows what is known. A gap shows what is not known yet. A dot shows a value; on a chart it marks a day,
+> and the dot in a ring is today. A notch across the stroke is something you said.
 
 Five rules follow from it.
 
 1. **Colour is yours, form is ours.** Colour roles only; meaning lives in shape, position and words. No red or
    green verdicts. `error` is for faults (sync failed, ring not found), never for a low score.
 2. **Approximately, honestly.** An estimate says it is one. A measured value does not need to.
-3. **One day, one line.** The day is a stroke from midnight to now that ends in a dot. The score ring is the same
-   stroke bent round.
+3. **One day, one axis.** Everything that happened in a day stands on one axis from 00 to 24, with now marked on it.
 4. **A word before a number.** "Steady", "in your usual", "a little above" come first; the figure is second.
 5. **Calm.** Things move once, when new data arrives. Nothing loops, bounces, celebrates or scolds.
 
@@ -44,12 +43,11 @@ One stroke with four parts, in every size:
   score of 100 still looks like the logo. The stroke ends short of the dot. The distance between the end of the
   stroke and the dot is how sure the app is (the existing confidence: solid, fair, rough = narrow, medium, wide).
   No closed circle appears anywhere in the app.
-- **Laid flat** (the day line): the 24 hours from left to right. Night asleep is the thick stroke, the waking day
-  a thinner one, time with the ring off is a gap, now is the dot, the hours ahead are an open hairline. A workout
-  is a short thick stroke with crisp ends, because its start and end are known.
+- **Laid flat**: only the tall day line of the Fill in sheet, 24 hours whose notches carry their word and time. On
+  Today the day is a chart of three named rows (see "Charts").
 - **States**: loading and syncing are the gap travelling once round the ring; empty is a hairline with no dot;
   "learning your normal" is a wide gap that narrows as nights arrive ("9 of 14 nights").
-- **Where**: the three scores, the day line on Today and in the Fill in sheet, the day strip, the 7-day rows, the
+- **Where**: the three scores, the day line in the Fill in sheet, the day strip, the
   ring battery in Settings, the Today icon in the toolbar, the home-screen widgets. Never as decoration: if the
   ring carries no state, it is not drawn.
 
@@ -59,20 +57,13 @@ Every value that has a personal baseline is drawn the same way: a hairline track
 last 14 days usually fall (the stroke thickening: "thick is your usual"), and a dot for today. A word reads the
 position: "below your usual", "in your usual", "a little above". The figure and unit stand beside it.
 
-It appears under every score, in every vitals row, in the contributors of a score ("why this score") and as the
-week view in Trends (one row per metric, seven dots on that metric's band).
+It appears under every score, in every vitals row, in the contributors of a score ("why this score"), as the week
+view in Trends (one row per metric, the dot being the week's average) and in place of every small sparkline. The first
+row of a list prints the two limits under the thick part, as the key for the rest.
 
-**On a chart the band stands upright.** Nothing is filled behind a chart line. The same band is turned on its end
-and placed at the right edge of the plot: a vertical hairline, the swell where the usual range is, the two limits
-as small figures beside it. The line arrives at it and its last point, the today dot, sits on it, so today reads
-exactly as it does in a row. Details:
-
-- A month or longer also asks about past days, so two faint hairlines run back from the limits across the plot.
-- Where the usual differs by hour (heart rate through the day) there are two bands: the usual for the night at the
-  left edge and the usual for this hour at the dot.
-- Where the scale is hours (regularity: seven nights as bars) the band lies under the bars, as in a row.
-- A 64 dp sparkline keeps a small band at its end; below that size the word says it.
-- The pale "usual for this hour" columns behind the hourly steps are a different drawing and stay.
+**The band always lies, and never stands on a chart.** Above a chart over time stand a sentence and the lying band; in
+the plot only the days outside the range carry a mark, a larger dot in `tertiary`. The words are "outside your usual",
+never an alarm: by its definition the range leaves out up to 4 of the last 14 days. Nothing is filled behind a line.
 
 ### 3. The notch is what you told it
 
@@ -81,14 +72,16 @@ a dose, a nap, a feeling, your own mark) is a notch: a short vertical stroke, 2 
 its time. That separates the diary from the sensor without colour and without a set of pictures.
 
 - **On the day line** there are no icons. Two entries close together are two notches side by side (the smallest
-  step is 4 dp, so nothing can overlap). Something that lasts (the active hours of a dose, a nap) is a thin
-  bracket from its notch; the bracket ends in dots when its end is an estimate ("active until c. 15:00").
+  step is 4 dp, so nothing can overlap). On Today they are the row "You logged", with the count at its right end and
+  nothing else in it; a drag names the entries near a time. How long a dose is active is said in its list row
+  ("active until c. 15:00").
 - **What it was** is said by a word and a plain Material Symbols icon, with no container, in the list under the
   line, in time order. On the tall line of the Fill in sheet the notches carry their word and time.
 - **In a list** (an entry, a My day tile in Settings, a factor in "What affects you") the row is led by the same
   notch and the plain icon.
-- **On a chart** each logged thing gets its own hairline under the plot, named by a word, with a notch on every
-  day it happened. A dose step on the mood chart is a tall notch with its strength ("10 mg").
+- **On a chart over days** one logged thing at a time is compared: a row of `tertiary` dots under the plot, on the day
+  it could affect, and a sentence with and without it. The doses under the mood chart are a strip of blocks with
+  words ("no dose", "10 mg").
 - **Entering**: "I had" is a set of filter chips with a leading icon (a chip logged today is selected and shows its
   time); energy and mood are sliders with five stops, whose handle is the notch; feelings are filter chips.
 
@@ -107,13 +100,38 @@ buttons and sheets keep the ordinary corner scale.
   marks. Never "great", "poor", "bad", "fail", "streak", "goal reached". Admit not knowing: "The ring was off
   16:05–16:40. That part of the day is blank, not zero."
 
+## Charts
+
+Set by the user's order of 2026-12-23: many charts were too complex to understand. The plan and the reason for each rule
+are in `docs/PLAN19.md`, section 3; the shared pieces are in `ui/Plot.kt`.
+
+1. A chart answers one question. More detail waits for a tap.
+2. The answer stands above the chart in words.
+3. Values are compared by position or length, never by tone, area or angle.
+4. Marks are named where they stand. There is no colour key; a key, where one is needed, is a sentence.
+5. Three or four gridlines at round numbers, each with its label.
+6. Columns start at zero. A line may use a cropped axis.
+7. Colour never carries a meaning alone; a word, a position or a shape says it too.
+8. `primary` goes to the one thing to look at. The rest is pale: `primary` mixed half with `surfaceContainer`.
+9. Missing time is shown and named ("ring off", "–", a dashed edge), never drawn as zero. A line breaks there.
+10. A plot that is read for values is at least 80 dp high.
+11. The whole plot is the touch target. A tap or a sideways drag shows a guide and the reading in a fixed line above.
+12. No line is smoothed through values that were not measured.
+
+- **`tertiary` on a chart** means "outside your usual" or "your own entry", which includes walks, workouts and mood.
+  REM keeps its tone.
+- **The dot** marks a day; the dot in a ring is today.
+- **Lanes** are one form for sleep stages, stress and the day: blocks on named rows, with their word in or under them.
+- **Text** is `labelSmall` in `onSurfaceVariant` on the axes and `labelMedium` in `onSurface` by the data, never smaller.
+- **"c."** stays on headline figures and is left out of axes, captions and readings.
+- A chart is drawn at once and does not move. For TalkBack it is one element with one sentence.
+- A chart without data is one sentence, with no axes.
+
 ## Motion
 
 - **Settle** (the one signature motion): when new data arrives the stroke draws along its track on the spatial
   spring, and the dot lands last with one small overshoot. Once per new value, not on every visit. Digits never
   count up.
-- **Unroll** (the one custom transition): opening My day from the Today ring straightens the arc into the day
-  line; going back curls it up.
 - Everything else uses the theme's motion scheme: standard for lists and pages, the press shape-morph on buttons.
 - Reduce motion and calm mode: the final state is drawn at once.
 
@@ -154,36 +172,38 @@ Two knowing departures from Material's own guidance:
 | text / secondary text | `onSurface` / `onSurfaceVariant` |
 | measured series, strokes, dots, main button | `primary` |
 | selected chip, tonal button | `secondaryContainer` with `onSecondaryContainer` |
-| usual band, notches | `outline` and `onSurface` |
-| second series, workouts, feelings, REM | `tertiary`, `tertiaryContainer` |
+| usual band, notches, reference lines, the drag guide | `outline` and `onSurface` |
+| everything on a chart but the one thing to look at | pale: `primary` mixed half with `surfaceContainer` |
+| outside your usual, workouts, mood, feelings, REM | `tertiary`, `tertiaryContainer` |
 | hairlines, tracks, gaps drawn as dotted line | `outlineVariant` (`outline` when it must be seen) |
 | faults only | `error`, `errorContainer` |
 
 Categories that used to have a fixed hue become steps of one role plus a position: sleep stages are four lanes
 (awake on top, deep at the bottom) in `outline`, `tertiary`, a mid tone of `primary` and `primary`; stress zones
-are four tones of `primary` from light (restored) to dark (stressed). Every category also has its label.
+are four lanes (stressed on top) in which only stressed is `primary` and the rest are pale. Every category also has its
+label.
 
 ## One layout for every tab
 
 The same thing is in the same place on every tab:
 
 1. Top app bar: title, subtitle, actions (Settings on every tab; one more that belongs to the tab).
-2. **Day strip** on the day-scoped tabs (Sleep, Activity, Body): the last seven days as small open rings of that
-   tab's score, the chosen day in a pill, today with its dot. It replaces the "‹ Today ›" picker and is the one
+2. **Day strip** on the day-scoped tabs (Sleep, Activity, Body): the last seven days as small open rings with that
+   tab's score inside ("–" without one), the chosen day in a pill, today with its dot. It replaces the "‹ Today ›" picker and is the one
    shared date.
 3. **Hero**: the answer to the tab's question as a word, a figure and its usual band. One hero per screen.
-4. **The day**: what happened, on the shared 24-hour axis (00, 06, 12, 18, 24), with the dot at now.
+4. **The day**: what happened, on the shared 24-hour axis (00, 06, 12, 18, 24), with a line at now.
 5. **Details**: grouped rows, each a value on its usual band.
-6. **Your pattern**: the longer view as compact rows (value, change, sparkline) that open the metric in Trends.
+6. **Your pattern**: the longer view as compact rows (value, usual band, change in words) that open the metric in Trends.
 7. Foot line: where the numbers came from ("Ring R09 · synced 19:32 · 14 of 14 nights in your baseline").
 
 | Tab | Question | Order of content |
 |---|---|---|
-| **Today** | How am I, and what now? | Readiness ring with word, sentence and usual band; "why" expands in place; "Read today's report". Sleep and Activity as two small rings. Next (two cards at most: raised body signals, tonight, experiment). **My day**: one card with the day line, the last entries and the one "Fill in" button; from 18:00 it moves up under the scores and offers what the ring saw ("13:10, heart rate up for 24 min. A walk?"). Vitals as a grouped list on usual bands |
+| **Today** | How am I, and what now? | Readiness ring with word, sentence and usual band; "why" expands in place; "Read today's report". Sleep and Activity as two small rings. Next (two cards at most: raised body signals, tonight, experiment). **My day**: one card with the day in three rows (heart, day, you logged), the last entries and the one "Fill in" button; from 18:00 it moves up under the scores and offers what the ring saw ("13:10, heart rate up for 24 min. A walk?"). Vitals as a grouped list on usual bands |
 | **Sleep** | How was last night? | Day strip. Hero: time asleep first, then the score ring. The night: stages and heart rate on one clock, then time in stages (merged into one card). Night vitals: blood oxygen, skin temperature, resting heart rate, HRV. Your pattern: tonight (today only), regularity, last 7 nights |
 | **Activity** | How much did I move? | Day strip. Hero: steps with the hourly columns against the usual-by-this-hour band, and the score ring. Distance, calories, inactive hours. Workouts with "Add workout". Cardio load on its target band. Movement. Last 30 days row |
 | **Body** | What are my signals doing? | Heart · Stress · Mind. Heart: heart rate through the day with "Measure now", breathing sessions, blood pressure with "Add reading", last 30 days (resting heart rate, HRV). Stress: the day's zones with the day chart, load and recovery, Breathe, last 14 days (resilience). Mind: mood, questionnaire, medication, titration PDF |
-| **Trends** | What is changing, what have I learned? | Charts · Insights. Charts: last 7 days as small multiples with "Read the week", the month, then the chart explorer (metric chips in four groups, range inside the card). Insights: running experiment, what affects you (a dot and a range per factor, with its day counts and a strength word; a count instead of a result below the minimum), things you mark |
+| **Trends** | What is changing, what have I learned? | Charts · Insights. Charts: last 7 days as rows on usual bands with "Read the week", the month, then the chart explorer (metric chips in four groups, range inside the card). Insights: running experiment, what affects you (a dot and a range per factor, with its day counts and a strength word; a count instead of a result below the minimum), things you mark |
 | **Settings** | | Ring card (battery as an open ring, last sync, "Sync now"). Groups: Ring · You · Today and logging · Medication and mind · Reports · Notifications · Phone sensors · Appearance (new: theme, colour from wallpaper or Circa's own, pure black, calm mode) · Server and data · About (version, developer tools) |
 
 Changes of place that fix known faults: Fill in and Check-in become one sheet with one button; Reports gets a
