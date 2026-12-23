@@ -433,7 +433,7 @@ internal fun DayChart(day: DaySpan, now: Float, entries: List<DayEntry>, body: D
         Plot(
             dayText(body, day, now, es.size, off) + if (b.hr.isEmpty()) "" else ", heart rate ${whole(b.hr.minOf { it.second })} to ${whole(b.hr.maxOf { it.second })}",
             panels, listOf(0, 6, 12, 18).map { Tick(x(day.minute(LocalTime.of(it, 0))), clockHour(it)) } + Tick(1f, clockHour(24)),
-            lines = if (now < day.length) listOf(VLine(x(now), "now", now = true)) else emptyList(), rest = "Tap or drag to see what was when",
+            lines = if (now < day.length) listOf(VLine(x(now), "now", now = true)) else emptyList(),
             read = { at, y ->
                 // The row of notches is the lowest: its share of the height, and the hours under it, belong to it.
                 val shown = notchXs(xs, step[0], 1f)

@@ -140,6 +140,26 @@ class TodayLogTest {
         rule.onNodeWithText("Back in your usual range.").assertExists()
     }
 
+    @Test fun theReasonsOpenOnATap() {
+        extra = ""","signals":{"level":"elevated","status":"ok","nights":9,"flags":{"rhr":1},"deltas":{"rhr":5.0},"usual":{"rhr":50.0}},"last_time":{"why":"closed","key":"alcohol","kinds":["alcohol"],"nights":2,"last":"$now","before":null}"""
+        show()
+        val reason = "Resting heart rate +5 bpm above your usual"
+        rule.onNodeWithText(reason).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Some signs of strain. $reason.").performScrollTo().performClick()
+        rule.onNodeWithText(reason).assertExists()
+        rule.onNodeWithText("Based on 9 nights. Not medical advice.").assertExists()
+        rule.onNodeWithText("Back in your usual range.").performScrollTo().performClick()
+        rule.onNodeWithText("After alcohol on", substring = true).assertExists()
+    }
+
+    @Test fun theSentenceOfTheDayIsUnderWhyThisScore() {
+        show()
+        rule.onNodeWithText("Recovered enough. Keep it steady.").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Recovered enough. Keep it steady.", substring = true).assertExists() // the ring says it
+        tap("Why this score")
+        rule.onNodeWithText("Recovered enough. Keep it steady.").assertExists()
+    }
+
     @Test fun theTextFieldsHaveNames() {
         show()
         openSheet()

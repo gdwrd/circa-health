@@ -115,6 +115,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -190,7 +191,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Science
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.heading
@@ -223,7 +223,7 @@ private val SCORE_INFO = mapOf(
 )
 private const val SCORE_SCALE = "80 or more is good, 60–79 fair, below 60 low. A contributor shows “—” until " +
     "there is enough data; the score uses the ones available. Scores are estimates from your ring, compared " +
-    "with your own history, not medical advice. Tap a row for details."
+    "with your own history, not medical advice."
 
 private val CONTRIBUTOR_INFO = mapOf(
     "total" to "Time asleep against your sleep need (Settings). 100 at or above it, 0 at 4 hours.",
@@ -335,7 +335,8 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
     }
     LifecycleResumeEffect(Unit) { freshen(); onPauseOrDispose {} }
     val evening by remember { derivedStateOf { myDayFirst(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalTime()) } }
-    var why by remember { mutableStateOf(false) }
+    val whyOpen = rememberSaveable { mutableStateOf(false) }
+    var why by whyOpen
     BackHandler(why && LocalTabShown.current()) { why = false }
     var holdGone by remember { mutableStateOf(ctx.holdDismissed) }
     var fill by remember { mutableStateOf<Int?>(null) } // the My day sheet is asked for: the day it opens on, 0 Yesterday, 1 Today
@@ -396,9 +397,10 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         }
         val said = guess?.get("value").num()?.roundToInt()
         item {
+            val sentence = daySentence(d, report)
             Column {
-                Hero(d, n, said, report, p.past["readiness"], why, { haptic.tick(); why = !why }) { haptic.tick(); onReports() }
-                AnimatedVisibility(why) { Why(d, p.past, p.medStarted, Modifier.padding(top = AppSpace.m)) }
+                Hero(d, n, said, report, sentence, p.past["readiness"], { haptic.tick(); why = !why }) { haptic.tick(); onReports() }
+                Opening({ Text("Why this score", Modifier.padding(horizontal = AppSpace.xs), style = AppType.headline) }, Modifier.clip(AppShape.small), whyOpen) { Why(d, sentence, p.past, p.medStarted) }
             }
         }
         item { TwoScores(d) }
@@ -437,12 +439,17 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
             val end = b?.get("end_min").num()
             val debt = tonight["debt"].obj()?.get("debt_min").num()?.roundToInt()
             // start/end are minutes after noon (600 = 22:00).
-            val parts = listOfNotNull(
-                if (start != null && end != null) "bed ${clock(LocalTime.NOON.plusMinutes(start.toLong()))}–${clock(LocalTime.NOON.plusMinutes(end.toLong()))} suits you" else null,
-                debt?.let { if (it < 30) "sleep debt cleared" else "${duration(it)} sleep debt" },
-            )
-            if (parts.isNotEmpty()) next += {
-                InsetCard { GroupRow("Tonight", parts.joinToString(" · ").replaceFirstChar { it.uppercase() }, Icons.Rounded.Bedtime) { ctx.openLink("sleep") } }
+            val bed = if (start != null && end != null) "bed ${clock(LocalTime.NOON.plusMinutes(start.toLong()))}–${clock(LocalTime.NOON.plusMinutes(end.toLong()))} suits you" else null
+            val owed = debt?.let { if (it < 30) "sleep debt cleared" else "${duration(it)} sleep debt" }
+            // One line: the debt is only said beside the time, and stands on the Sleep tab the row opens.
+            (bed ?: owed)?.let { line ->
+                next += {
+                    InsetCard {
+                        GroupRow("Tonight", line.replaceFirstChar { it.uppercase() }, lead = {
+                            Box(if (bed != null && owed != null) Modifier.semantics { contentDescription = owed } else Modifier) { LeadIcon(Icons.Rounded.Bedtime) }
+                        }) { ctx.openLink("sleep") }
+                    }
+                }
             }
         }
         // Today's experiment instruction; a tap opens Trends › Insights through the `insights` link.
@@ -458,14 +465,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
         }
         next.take(2).forEach { item { it() } }
         if (!evening) myDay()
-        item { Vitals(d, p.past, p.temps, p.body?.takeIf { it.read }?.hr?.map { it.second }) }
-        item {
-            val ring = ctx.rings.firstOrNull { it.address == ctx.ringAddress }?.name?.substringBefore('_')
-            Text(
-                listOfNotNull(ring?.let { "Ring $it" }, synced(p.syncMs), "$n of 14 nights in your baseline").joinToString(" · ").replaceFirstChar { it.uppercase() },
-                style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        item { Vitals(d, p.past, p.temps) }
     }
     sheet?.let { (start, last) ->
         val p = page
@@ -483,59 +483,57 @@ private fun RingFigure(score: Int?, style: TextStyle, room: Dp) = Text(
     autoSize = TextAutoSize.StepBased(6.sp, style.fontSize, 0.5.sp),
 )
 
-/** The answer first: the readiness ring, beside it the word, one sentence and the usual band; then "why" and the way into the day's report. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The sentence of the day: the first of the day's report, else the coach line; the two never show together. Null without a report and a score. */
+private fun daySentence(d: JsonObject, report: ReportCard?): String? {
+    if (report != null) return clockText(report.note.split(Regex("(?<=[.!?])\\s+")).first()).ifBlank { null }
+    val r = d["readiness"].obj()
+    return r?.get("score").num()?.let { coachLine(it.roundToInt(), r?.get("contributors").obj()) }
+}
+
+/** The answer first: the readiness ring, beside it the word, the usual band and the way into the day's report. The [sentence] is only said here; [Why] writes it. */
 @Composable
-private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, past: List<Double>?, why: Boolean, onWhy: () -> Unit, onReports: () -> Unit) {
+private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, sentence: String?, past: List<Double>?, onWhy: () -> Unit, onReports: () -> Unit) {
     val c = AppTheme.colors
     val r = d["readiness"].obj()
     val score = r?.get("score").num()?.roundToInt()
     val calm = d["calm"].str() == "true"
     val sure = ringState(d["confidence"].obj()?.get("readiness").str())
     val usual = past?.let(::usualRange)
-    Column {
-        Row(
-            Modifier.fillMaxWidth().clip(AppShape.card).clickable(onClickLabel = "Why this score", onClick = onWhy).padding(vertical = AppSpace.s),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.l),
+    Row(
+        Modifier.fillMaxWidth().clip(AppShape.card).clickable(onClickLabel = "Why this score", onClick = onWhy).padding(vertical = AppSpace.s),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.l),
+    ) {
+        // The ring's own spring is the reveal after a guess. Calm mode: the word, no figure.
+        ScoreRing(
+            (score ?: 0) / 100f, Modifier.size(150.dp), if (score == null) RingState.EMPTY else if (n < 14) RingState.LEARNING else sure ?: RingState.SOLID,
+            nights = n, animate = !calm,
+            label = "Readiness, ${if (calm) calmWord("readiness", score) else spokenScore(score, sure)}" + (if (n < 14) ", learning your normal, $n of 14 nights" else "") +
+                (if (score != null && past != null && usual == null) ", learning your usual" else "") + sentence?.let { ". $it" }.orEmpty(),
         ) {
-            // The ring's own spring is the reveal after a guess. Calm mode: the word, no figure.
-            ScoreRing(
-                (score ?: 0) / 100f, Modifier.size(150.dp), if (score == null) RingState.EMPTY else if (n < 14) RingState.LEARNING else sure ?: RingState.SOLID,
-                nights = n, animate = !calm,
-                label = "Readiness, ${if (calm) calmWord("readiness", score) else spokenScore(score, sure)}" + if (n < 14) ", learning your normal, $n of 14 nights" else "",
-            ) {
-                // The ring does not grow with the font, so its words grow only as far as they fit.
-                val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(if (n < 14) 1f else 1.3f))) { Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (calm) Text(calmWord("readiness", score), style = AppType.title, textAlign = TextAlign.Center, modifier = Modifier.width(100.dp))
-                    else RingFigure(score, AppType.display, 108.dp)
-                    Text("Readiness", style = AppType.footnote, color = c.secondaryLabel)
-                    if (n < 14) Text("$n of 14 nights", style = AppType.tab, color = c.secondaryLabel)
-                } }
-            }
-            Column(Modifier.weight(1f).hero(), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                // One verdict: the day's report replaces the coach line; the two never show together.
-                val word = report?.takeIf { it.kind == "today" }?.verdict?.replaceFirstChar { it.titlecase(Locale.getDefault()) }
-                    ?: score?.takeIf { !calm }?.let { if (it >= 80) "Ready" else if (it >= 60) "Steady" else "Easy" } // the bands of [coachLine]
-                if (word != null && !(calm && word == calmWord("readiness", score))) Text(word, style = AppType.largeTitle)
-                Text(
-                    if (report != null) clockText(report.note.split(Regex("(?<=[.!?])\\s+")).first())
-                    else if (score != null) coachLine(score, r?.get("contributors").obj()) else "No score for today yet.",
-                    style = AppType.subhead,
-                )
-                if (said != null) Text("You said ${if (calm) calmWord("readiness", said) else said}.", style = AppType.subhead, color = c.secondaryLabel)
-                if (score != null && usual != null) {
-                    val place = usualWord(score.toDouble(), usual)
-                    Column(Modifier.clearAndSetSemantics { contentDescription = place + if (calm) "" else ", " + rangeText(usual).replace("–", " to ") }) {
-                        UsualBand(score.toDouble(), usual)
-                        Text(if (calm) place else "usual ${rangeText(usual)}", style = AppType.footnote, color = c.secondaryLabel)
-                    }
-                } else if (score != null && past != null) Text("Learning your usual", style = AppType.footnote, color = c.secondaryLabel)
-            }
+            // The ring does not grow with the font, so its words grow only as far as they fit.
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(if (n < 14) 1f else 1.3f))) { Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (calm) Text(calmWord("readiness", score), style = AppType.title, textAlign = TextAlign.Center, modifier = Modifier.width(100.dp))
+                else RingFigure(score, AppType.display, 108.dp)
+                Text("Readiness", style = AppType.footnote, color = c.secondaryLabel)
+                if (n < 14) Text("$n of 14 nights", style = AppType.tab, color = c.secondaryLabel)
+            } }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), itemVerticalAlignment = Alignment.CenterVertically) {
-            AssistChip(onWhy, { Text("Why this score") }, leadingIcon = { ExpandChevron(why) })
-            TextButton(onReports) { Text("Read today's report") }
+        Column(Modifier.weight(1f).hero(), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+            val word = report?.takeIf { it.kind == "today" }?.verdict?.replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                ?: score?.takeIf { !calm }?.let { if (it >= 80) "Ready" else if (it >= 60) "Steady" else "Easy" } // the bands of [coachLine]
+            if (word != null && !(calm && word == calmWord("readiness", score))) Text(word, style = AppType.largeTitle)
+            else if (score == null) Text("No score yet", style = AppType.subhead)
+            if (said != null) Text("You said ${if (calm) calmWord("readiness", said) else said}.", style = AppType.subhead, color = c.secondaryLabel)
+            if (score != null && usual != null) {
+                val place = usualWord(score.toDouble(), usual)
+                Column(Modifier.clearAndSetSemantics { contentDescription = place + if (calm) "" else ", " + rangeText(usual).replace("–", " to ") }) {
+                    UsualBand(score.toDouble(), usual)
+                    // Calm mode has no figures: the caption is there only when it is news.
+                    (if (calm) usualNews(score.toDouble(), usual) else "usual ${rangeText(usual)}")?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel) }
+                }
+            }
+            TextButton(onReports, shape = RoundedCornerShape(4.dp), contentPadding = PaddingValues(top = AppSpace.s, end = AppSpace.m, bottom = AppSpace.s)) { Text("Read today's report") }
         }
     }
 }
@@ -582,9 +580,9 @@ private fun TwoScores(d: JsonObject) {
     }
 }
 
-/** The last readings, each on its usual band where its days are known; a row opens its trend, blood oxygen the Sleep tab, heart rate and stress the Body tab. [hr] = today's pulse, null when it did not load. */
+/** The last readings, each on its usual band where its days are known; a row opens its trend, blood oxygen the Sleep tab, heart rate and stress the Body tab. */
 @Composable
-private fun Vitals(d: JsonObject, past: Map<String, List<Double>?>, temps: List<Double>?, hr: List<Double>?) {
+private fun Vitals(d: JsonObject, past: Map<String, List<Double>?>, temps: List<Double>?) {
     val ctx = LocalContext.current
     val open = LocalOpenTrend.current
     val inputs = d["inputs"].obj()
@@ -592,7 +590,7 @@ private fun Vitals(d: JsonObject, past: Map<String, List<Double>?>, temps: List<
     // At the precision shown, so that the word never disagrees with the figures.
     fun tenth(v: Double) = (v * 10).roundToInt() / 10.0
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        SectionTitle("Vitals", "thick is your usual".takeIf { listOf(past["rhr"], past["hrv"], temps).any { it?.let(::usualRange) != null } })
+        SectionTitle("Vitals")
         Group {
             listOf(Triple("rhr", "Resting heart rate", "bpm"), Triple("hrv", "HRV", "ms")).forEach { (k, name, unit) ->
                 val v = inputs?.get(k).num()?.roundToInt()
@@ -606,12 +604,9 @@ private fun Vitals(d: JsonObject, past: Map<String, List<Double>?>, temps: List<
                 else BandRow("Skin temperature", tenth(t), "%.1f".format(t), "°C", usualRange(temps.map(::tenth)), format = { "%.1f".format(it) }) { open("temp") }
             }
             val spo2 = now?.get("spo2").num()?.roundToInt()
-            GroupRow("Blood oxygen", if (spo2 != null) "Latest reading" else "No reading in the last 24 hours", value = spo2?.let { "$it %" } ?: "—") { ctx.openLink("sleep") }
+            GroupRow("Blood oxygen", if (spo2 != null) null else "No reading in the last 24 hours", value = spo2?.let { "$it %" } ?: "—") { ctx.openLink("sleep") }
             val bpm = now?.get("hr").num()?.roundToInt()
-            GroupRow(
-                "Heart rate", if (hr == null) "Today's readings could not be loaded" else if (hr.isEmpty()) "No readings yet today" else "Today ${whole(hr.min())}–${whole(hr.max())}",
-                value = bpm?.let { "$it bpm" } ?: "—",
-            ) { ctx.openLink("body", "heart") }
+            GroupRow("Heart rate", value = bpm?.let { "$it bpm" } ?: "—") { ctx.openLink("body", "heart") } // My day has today's range
             val st = d["stress"].obj()
             val most = listOf("restored", "relaxed", "engaged", "stressed").filter { (st?.get(it).num() ?: 0.0) > 0 }.maxByOrNull { st?.get(it).num() ?: 0.0 }
             val stressed = ((st?.get("stressed_hours").num() ?: 0.0) * 60).roundToInt()
@@ -741,17 +736,12 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
         }
     ).sortedBy { it.ms }
     val facts = today.filter { it.kind != "medication" && it.kind != "breathe" && it.note != "auto" }
-    val yesterday = if (Instant.ofEpochMilli(at()).atZone(zone).hour < 12) becauseEntries(d, "yesterday").mapNotNull { b ->
-        val e = b["effect"].obj() ?: return@mapNotNull null
-        val what = BECAUSE_WORDS[b["kind"].str()] ?: return@mapNotNull null
-        "Yesterday: $what. After it ${effectTail(e)}."
+    val yesterday = if (Instant.ofEpochMilli(at()).atZone(zone).hour < 12) becauseEntries(d, "yesterday").mapNotNull {
+        yesterdayText(it["kind"].str(), it["effect"].obj() ?: return@mapNotNull null)
     } else emptyList()
 
     val nowS = at() / 1000
     val offSince = d["wear"].obj()?.get("off_since").num()
-    // A hole that reaches now is only a late sync, unless the server says the ring is off.
-    val off = body?.let { b -> ringOff(b.hr.map { it.first }, b.sleep, day.from, minOf(nowS, day.to)).filter { it.second < nowS }.sumOf { it.second - it.first } / 60 }?.toInt() ?: 0
-    val note = if (offSince != null) "Ring off since ${clock(offSince)}" else if (off > 0) "Ring off ${duration(off)}" else ""
     var all by rememberSaveable { mutableStateOf(false) }
     var picked by remember { mutableStateOf<DayEntry?>(null) } // the notch just tapped: its row comes into view and is marked for two seconds
     val row = remember { BringIntoViewRequester() }
@@ -766,7 +756,7 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
     InsetCard {
         Row(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
             Text("My day", style = AppType.headline, modifier = Modifier.alignByBaseline().semantics { heading() })
-            Text(note, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.weight(1f).alignByBaseline())
+            if (offSince != null) Text("Ring off since ${clock(offSince)}", style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.weight(1f).alignByBaseline())
         }
         DayChart(
             day, day.minute(at()).coerceIn(0f, day.length), entries.filter { e -> lines.any { it.entry == e } }, body, things, offSince != null,
@@ -793,7 +783,7 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
                     Chip("No", false, { answer("none") })
                 }
             }
-            if (lines.isEmpty() && facts.isEmpty()) Text(if (p.journal == null) "What was logged today could not be loaded." else "Nothing logged yet today.", style = AppType.body)
+            if (lines.isEmpty() && facts.isEmpty() && p.journal == null) Text("What was logged today could not be loaded.", style = AppType.body)
             if (lines.isNotEmpty()) Column {
                 (if (all) lines else lines.takeLast(3)).forEach { l ->
                     val here = l.entry != null && l.entry == picked
@@ -812,18 +802,15 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
                     facts.forEach { JournalChip(it.label()) }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                Text("Add the rest any time.", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.weight(1f))
-                TintButton("Fill in", Modifier.widthIn(max = 120.dp), main = true) { haptic.tick(); onFill() }
-            }
+            TintButton("Fill in", Modifier.align(Alignment.End).widthIn(max = 120.dp), main = true) { haptic.tick(); onFill() }
         }
     }
     fix?.invoke()
 }
 
-/** Why a score is what it is, for each of the three: its contributors, the lowest first, then how it is made; readiness adds your guesses and the medication note. */
+/** Why a score is what it is: the hero's [sentence], then for each of the three: its contributors, the lowest first, then how it is made; readiness adds your guesses and the medication note. */
 @Composable
-private fun Why(d: JsonObject, past: Map<String, List<Double>?>, medStarted: String?, modifier: Modifier) {
+private fun Why(d: JsonObject, sentence: String?, past: Map<String, List<Double>?>, medStarted: String?) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val names = listOf("Readiness", "Sleep", "Activity")
@@ -837,9 +824,14 @@ private fun Why(d: JsonObject, past: Map<String, List<Double>?>, medStarted: Str
         "resting_hr" to Triple(inputs?.get("rhr").num(), "rhr", "bpm"), "hrv_balance" to Triple(inputs?.get("hrv").num(), "hrv", "ms"),
         "sleep" to Triple(d["sleep"].obj()?.get("score").num(), "sleep", ""),
     )
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+    val calm = d["calm"].str() == "true"
+    // The usual only where the hero's caption does not say it.
+    val usual = d["readiness"].obj()?.get("score").num()?.let { v -> past["readiness"]?.let { days -> usualRange(days).let { if (it == null || calm) usualText(v, it) else null } } }
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        listOfNotNull(sentence, usual).forEach { Text(it, Modifier.padding(horizontal = AppSpace.xs), style = AppType.subhead) }
         Segmented(names, at) { haptic.tick(); at = it }
-        SectionTitle(if (score == null) "$name: no score yet" else "$name: about $score of 100", "lowest first")
+        // The rings above have the figure, but not in calm mode.
+        if (calm && score != null) SectionTitle("$name: about $score of 100")
         Group {
             (d[which].obj()?.get("contributors").obj() ?: JsonObject(emptyMap())).toList().sortedBy { it.second.num() ?: 101.0 }.forEach { (k, v) ->
                 val m = measured[k]
@@ -903,20 +895,20 @@ private fun Why(d: JsonObject, past: Map<String, List<Double>?>, medStarted: Str
     }
 }
 
-/** One contributor: [value] on its [usual] band when both are known, else its [score] with a word; a tap opens [info] under it. */
+/** One contributor: [value] on its [usual] band when both are known, else its [score] with a word; it opens to the usual in words and [info]. */
 @Composable
 private fun Contributor(name: String, score: Int?, info: String?, value: Int?, usual: ClosedFloatingPointRange<Double>?, unit: String, estimate: Boolean) {
     val c = AppTheme.colors
-    var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Explain $name") { expanded = !expanded }) {
+    val missing = "Not available yet: needs more days of data."
+    Opening({
         if (value != null && usual != null) BandRow(name, value.toDouble(), "$value", unit, usual, estimate = estimate)
         else GroupRow(
-            name, if (score == null) "Not available yet: needs more days of data." else if (score >= 80) "Good" else if (score >= 60) "Fair" else "Low",
-            trailing = { if (score == null) Text("—", style = AppType.headline, color = c.secondaryLabel) else Text(circa("$score"), style = AppType.headline) },
+            name, if (score == null) null else if (score >= 80) "Good" else if (score >= 60) "Fair" else "Low",
+            trailing = { if (score == null) Text("—", Modifier.semantics { contentDescription = missing }, style = AppType.headline, color = c.secondaryLabel) else Text(circa("$score"), style = AppType.headline) },
         )
-        AnimatedVisibility(expanded && info != null) {
-            Text(info.orEmpty(), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m))
-        }
+    }) {
+        if (value != null && usual != null) Note(usualText(value.toDouble(), usual)) else if (score == null) Note(missing)
+        if (info != null) Note(info)
     }
 }
 
@@ -1319,13 +1311,16 @@ internal fun WholeDayRow(label: String, kind: String, icon: ImageVector, checked
 }
 
 // Same words as backend notify.LOGGED, so the card and the notification read alike.
-private val BECAUSE_WORDS = mapOf(
+internal val BECAUSE_WORDS = mapOf(
     "alcohol" to "alcohol", "workout" to "a workout", "sick" to "feeling unwell", "travel" to "travel",
     "stress" to "stress", "late_meal" to "a late meal", "caffeine_late" to "late coffee",
 )
 
 /** `because.<day>` entries of /today (backend `notify.because`). */
 private fun becauseEntries(d: JsonObject, day: String): List<JsonObject> = (d["because"].obj()?.get(day) as? JsonArray).orEmpty().mapNotNull { it.obj() }
+
+/** My day's finding about yesterday, "Yesterday: a workout. After it you fall asleep about 20 min later."; null for a kind with no wording. */
+internal fun yesterdayText(kind: String?, effect: JsonObject): String? = BECAUSE_WORDS[kind]?.let { "Yesterday: $it. After it ${effectTail(effect)}." }
 
 /** Backend `_because_line` tail for a strong effect `{metric, delta}`. */
 private fun effectTail(e: JsonObject): String {
@@ -1348,7 +1343,7 @@ private fun tonightLine(b: JsonObject): String? {
     }
 }
 
-/** Tonight's bedtime plan (backend `tonight.plan`; times are minutes after noon), the one emphasised card. Tap opens the Sleep tab, the chevron the reasons. */
+/** Tonight's bedtime plan (backend `tonight.plan`; times are minutes after noon), the one emphasised card: one line that opens to the reasons and the way to the Sleep tab. */
 @Composable
 private fun TonightCard(p: JsonObject, bedtime: JsonObject?, settle: Double?, whatIf: JsonObject?, because: List<String>) {
     val ctx = LocalContext.current
@@ -1367,35 +1362,29 @@ private fun TonightCard(p: JsonObject, bedtime: JsonObject?, settle: Double?, wh
     val train = whatIf?.get("train").obj()
     val rf = rest?.get("full").obj()
     val tf = train?.get("full").obj()
-    var more by rememberSaveable { mutableStateOf(false) }
+    val bed = noon(p["in_bed_by_min"].num())
+    val sleep = if (extra > 0) "$base + ${duration(extra)} catch-up before your $alarm alarm" else "$base before your $alarm alarm"
     InsetCard(color = MaterialTheme.colorScheme.secondaryContainer) {
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open Sleep") { ctx.openLink("sleep") }.padding(AppSpace.l),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m),
-        ) {
-            Icon(Icons.Rounded.Bedtime, null)
-            Column(Modifier.weight(1f)) {
-                Text("Tonight", style = AppType.footnote)
-                Text(buildAnnotatedString { append("In bed by "); append(circa(noon(p["in_bed_by_min"].num()))) }, style = AppType.title)
-                Text(if (extra > 0) "$base + ${duration(extra)} catch-up before your $alarm alarm" else "$base before your $alarm alarm", style = AppType.subhead)
+        Opening({
+            Text(
+                buildAnnotatedString { append("Tonight · in bed by "); append(circa(bed)) },
+                Modifier.padding(AppSpace.l).semantics { contentDescription = "Tonight, in bed by about $bed, $sleep" }, style = AppType.headline,
+            )
+        }) {
+            Note(sleep.replaceFirstChar { it.uppercase() } + ".")
+            if (settle != null) Note("Your body usually starts to settle around ${noon(settle)}.")
+            because.forEach { Note(it) }
+            if (rf != null && tf != null) {
+                Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) { WhatIf(rf, tf) }
+                Note("Tomorrow's readiness after ${rf["n"].num()?.roundToInt()} rest days and ${tf["n"].num()?.roundToInt()} hard days like this.")
+                val short = listOfNotNull(
+                    rest?.get("short").obj()?.get("median").num()?.let { "${it.roundToInt()} on rest days" },
+                    train?.get("short").obj()?.get("median").num()?.let { "${it.roundToInt()} on hard days" },
+                )
+                if (short.isNotEmpty()) Note("After a short night it is usually ${join(short)}.")
             }
-            if (settle != null || because.isNotEmpty() || (rf != null && tf != null) || foot != null) IconButton({ haptic.tick(); more = !more }) { ExpandChevron(more) }
-        }
-        AnimatedVisibility(more) {
-            Column(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                if (settle != null) Text("Your body usually starts to settle around ${noon(settle)}.", style = AppType.subhead)
-                because.forEach { Text(it, style = AppType.subhead) }
-                if (rf != null && tf != null) {
-                    WhatIf(rf, tf)
-                    Text("Tomorrow's readiness after ${rf["n"].num()?.roundToInt()} rest days and ${tf["n"].num()?.roundToInt()} hard days like this.", style = AppType.subhead)
-                    val short = listOfNotNull(
-                        rest?.get("short").obj()?.get("median").num()?.let { "${it.roundToInt()} on rest days" },
-                        train?.get("short").obj()?.get("median").num()?.let { "${it.roundToInt()} on hard days" },
-                    )
-                    if (short.isNotEmpty()) Text("After a short night it is usually ${join(short)}.", style = AppType.footnote)
-                }
-                if (foot != null) Text(foot, style = AppType.footnote)
-            }
+            if (foot != null) Note(foot)
+            TextButton({ haptic.tick(); ctx.openLink("sleep") }, Modifier.padding(horizontal = AppSpace.xs)) { Text("Open Sleep") }
         }
     }
 }
@@ -1476,43 +1465,31 @@ internal fun bodyHow(temp: JsonObject?): String {
 @Composable
 private fun BodySignals(s: JsonObject, temp: JsonObject?, lastTime: JsonObject?, onNote: suspend (String) -> Boolean) {
     val c = AppTheme.colors
-    var how by remember { mutableStateOf(false) }
     val nights = s["nights"].num()?.roundToInt() ?: 0
     val level = listOf("calm", "elevated", "high").indexOf(s["level"].str())
     Section("Body signals") {
-            Column(Modifier.fillMaxWidth().clickable { how = !how }.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                val steps = listOf(c.signalCalm, c.signalElevated, c.signalHigh)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    steps.forEachIndexed { i, col ->
-                        Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(50)).background(if (i <= level) col else c.emptySegment))
-                    }
-                    Text(
-                        listOf("Calm", "Elevated", "High")[level], style = AppType.footnote, fontWeight = FontWeight.SemiBold,
-                        color = c.label, modifier = Modifier.padding(start = AppSpace.s),
-                    )
-                    ExpandChevron(how)
-                }
-                Text(listOf("Your body looks like itself.", "Some signs of strain.", "Clear signs of strain.")[level], style = AppType.headline)
-                val deltas = s["deltas"].obj()
-                val usual = s["usual"].obj()
-                s["flags"].obj()?.keys?.mapNotNull { flagLine(it, deltas?.get(it).num(), usual?.get(it).num()) }?.forEach {
-                    Text(it, style = AppType.subhead)
-                }
-                val logged = (s["explain"] as? JsonArray)?.mapNotNull { LOGGED[it.str()] }.orEmpty()
-                if (level > 0 && logged.isNotEmpty()) Text("You logged ${join(logged)} yesterday, which can cause this.", style = AppType.subhead, color = c.secondaryLabel)
-                Text("Based on $nights nights. Not medical advice.", style = AppType.footnote, color = c.secondaryLabel)
-            }
-            AnimatedVisibility(how) {
-                Column {
-                    Hairline(Modifier.padding(start = AppSpace.l))
-                    Column(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.m)) {
-                        Text("How this works", style = AppType.headline)
+            val deltas = s["deltas"].obj()
+            val usual = s["usual"].obj()
+            val logged = (s["explain"] as? JsonArray)?.mapNotNull { LOGGED[it.str()] }.orEmpty()
+            val reasons = s["flags"].obj()?.keys.orEmpty().mapNotNull { flagLine(it, deltas?.get(it).num(), usual?.get(it).num()) } +
+                listOfNotNull(if (level > 0 && logged.isNotEmpty()) "You logged ${join(logged)} yesterday, which can cause this." else null)
+            Opening({
+                Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                    val steps = listOf(c.signalCalm, c.signalElevated, c.signalHigh)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+                        steps.forEachIndexed { i, col ->
+                            Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(50)).background(if (i <= level) col else c.emptySegment))
+                        }
                         Text(
-                            bodyHow(temp),
-                            style = AppType.subhead, modifier = Modifier.padding(top = AppSpace.xs),
+                            listOf("Calm", "Elevated", "High")[level], style = AppType.footnote, fontWeight = FontWeight.SemiBold,
+                            color = c.label, modifier = Modifier.padding(start = AppSpace.s),
                         )
                     }
+                    val title = listOf("Your body looks like itself.", "Some signs of strain.", "Clear signs of strain.")[level]
+                    Text(title, Modifier.semantics { contentDescription = (listOf(title) + reasons).joinToString(" ") { if (it.endsWith(".")) it else "$it." } }, style = AppType.headline)
                 }
+            }) {
+                (reasons + bodyHow(temp) + "Based on $nights nights. Not medical advice.").forEach { Note(it) }
             }
             lastTime?.let {
                 Hairline(Modifier.padding(start = AppSpace.l))
@@ -1540,40 +1517,35 @@ private fun LastTimeCard(lt: JsonObject, onNote: suspend (String) -> Boolean) {
     val after = "After " + join((lt["kinds"] as? JsonArray)?.mapNotNull { LOGGED[it.str()] }.orEmpty().ifEmpty { listOf("what you logged") })
     val dm = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     val note = lt["note"].str()
-    Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        @Composable fun nights() { if (n > 0 || expect > 0 || usual != null) RaisedNights(n, expect, usual, was) }
-        when (why) {
-            "event" -> {
-                Text(after, style = AppType.headline)
-                nights()
-                // The first night's flagged inputs.
-                val usualBy = lt["usual"].obj()
-                lt["deltas"].obj()?.mapNotNull { (k, v) -> flagLine(k, v.num(), usualBy?.get(k).num()) }?.forEach { Text(it, style = AppType.subhead) }
-                if (first != null && was != null) Text(
-                    "Last time (${first.format(dm)}): " + if (was == 0) "no raised nights." else "back to usual after ${nightsText(was.toDouble())}.", style = AppType.subhead,
-                )
-            }
-            "closed" -> {
-                Text("Back in your usual range.", style = AppType.headline)
-                nights()
-                val on = runCatching { " on " + LocalDate.parse(lt["last"].str()).format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())) }.getOrDefault("")
-                Text("$after$on: ${nightsText(n.toDouble())}.", style = AppType.subhead)
-            }
-            else -> {
-                Text(if (before == null) "Several nights in a row." else "This has happened before.", style = AppType.headline)
-                nights()
-                if (first != null && was != null) {
-                    val end = first.plusDays(was - 1L)
-                    val range = first.format(if (first.month == end.month) DateTimeFormatter.ofPattern("d") else dm) + " to " + end.format(dm)
-                    Text("Last time your signals ran high ($range), it lasted ${nightsText(was.toDouble())}.", style = AppType.subhead)
-                }
-            }
+    // What happened then, in words: it opens under the title.
+    val then = when (why) {
+        // The first night's flagged inputs, then the last time.
+        "event" -> lt["usual"].obj().let { usualBy -> lt["deltas"].obj()?.mapNotNull { (k, v) -> flagLine(k, v.num(), usualBy?.get(k).num()) } }.orEmpty() +
+            listOfNotNull(if (first != null && was != null) "Last time (${first.format(dm)}): " + (if (was == 0) "no raised nights." else "back to usual after ${nightsText(was.toDouble())}.") else null)
+        "closed" -> {
+            val on = runCatching { " on " + LocalDate.parse(lt["last"].str()).format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())) }.getOrDefault("")
+            listOf("$after$on: ${nightsText(n.toDouble())}.")
         }
+        else -> if (first == null || was == null) emptyList() else {
+            val end = first.plusDays(was - 1L)
+            val range = first.format(if (first.month == end.month) DateTimeFormatter.ofPattern("d") else dm) + " to " + end.format(dm)
+            listOf("Last time your signals ran high ($range), it lasted ${nightsText(was.toDouble())}.")
+        }
+    }
+    val title = when (why) { "event" -> after; "closed" -> "Back in your usual range."; else -> if (before == null) "Several nights in a row." else "This has happened before." }
+    val head = @Composable { Text(title, Modifier.padding(AppSpace.l).semantics { contentDescription = (listOf(title) + then).joinToString(" ") { if (it.endsWith(".")) it else "$it." } }, style = AppType.headline) }
+    val nights: @Composable ColumnScope.() -> Unit = {
+        if (n > 0 || expect > 0 || usual != null) Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) { RaisedNights(n, expect, usual, was) }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        if (then.isEmpty()) { head(); nights() } else Opening(head, face = nights) { then.forEach { Note(it) } }
+    }
+    Column(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         if (note != null) {
-            Text(note, style = AppType.subhead, modifier = Modifier.padding(top = AppSpace.xs))
+            Text(note, style = AppType.subhead)
             Text("You wrote this last time.", style = AppType.footnote, color = c.secondaryLabel)
         }
-        TintButton(if (note == null) "Leave a note for next time" else "Edit note", Modifier.padding(top = AppSpace.xs)) { haptic.tick(); editing = true }
+        TintButton(if (note == null) "Leave a note for next time" else "Edit note") { haptic.tick(); editing = true }
     }
     if (editing) NoteDialog(note, { editing = false }, onNote)
 }
@@ -1726,20 +1698,20 @@ private fun HoldCard(h: Hold, onDismiss: () -> Unit) {
     val where = if (h.at < 60_000) "right at the start" else "about ${duration((h.at / 60_000).toInt())} in"
     val ranOn = (h.ranOn / 60_000).toInt()
     InsetCard {
-        Column(Modifier.fillMaxWidth().padding(start = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        Column(Modifier.fillMaxWidth().padding(start = AppSpace.l, bottom = AppSpace.s), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Tape(h, "A ${duration((h.duration / 60_000).toInt())} item: you fell asleep $where." + if (ranOn > 0) " It played on for ${duration(ranOn)}." else "", Modifier.weight(1f))
                 Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { haptic.tick(); onDismiss() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Close, "Dismiss", tint = c.secondaryLabel, modifier = Modifier.size(20.dp))
                 }
             }
-            Column(Modifier.padding(end = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                if (h.title.isNotEmpty()) Text(h.title, style = AppType.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("You fell asleep $where.", style = AppType.subhead)
-                if (ranOn > 0) Text("It played on for ${duration(ranOn)}.", style = AppType.footnote, color = c.secondaryLabel)
-                if (live != null) TintButton("Jump there", Modifier.padding(top = AppSpace.xs)) { haptic.tick(); live.transportControls.seekTo(h.at) }
-                if (launch != null) TintButton("Open ${app ?: "player"}", Modifier.padding(top = AppSpace.xs)) { haptic.tick(); runCatching { ctx.startActivity(launch) } }
-            }
+            if (h.title.isNotEmpty()) Text(h.title, Modifier.padding(end = AppSpace.l), style = AppType.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        val fell = @Composable { Text("You fell asleep $where", Modifier.padding(horizontal = AppSpace.l), style = AppType.subhead) }
+        if (ranOn > 0) Opening(fell) { Note("It played on for ${duration(ranOn)}.") } else fell()
+        Column(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+            if (live != null) TintButton("Jump there") { haptic.tick(); live.transportControls.seekTo(h.at) }
+            if (launch != null) TintButton("Open ${app ?: "player"}") { haptic.tick(); runCatching { ctx.startActivity(launch) } }
         }
     }
 }

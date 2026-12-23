@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -154,11 +157,26 @@ class PolishTest {
     }
     @Test @Config(qualifiers = "en-w412dp-h2600dp-420dpi") fun withTrendsTheUsualIsThere() {
         today()
-        rule.onNodeWithText("thick is your usual").assertExists()
+        rule.onNodeWithContentDescription("HRV, 44 ms, in your usual", substring = true).assertExists()
         rule.onNodeWithContentDescription("Resting heart rate, 54 bpm, in your usual", substring = true).assertExists()
     }
 
     // ---- Lines that wrap ----
+
+    @Test fun aFindingAboutYesterdayTakesTwoLines() {
+        val effects = listOf("bed_start" to 120, "bed_start" to -120, "sleep_score" to 20, "sleep_score" to -20).map { (m, d) -> Json.parseToJsonElement("""{"metric":"$m","delta":$d}""") as JsonObject }
+        val all = BECAUSE_WORDS.keys.flatMap { k -> effects.map { yesterdayText(k, it)!! } }
+        // As wide as the text of a card: the page's margin and the card's own on both sides.
+        show { Column(Modifier.padding(horizontal = AppSpace.l * 2).verticalScroll(rememberScrollState())) { all.forEach { Text(it, style = AppType.subhead) } } }
+        val lines = all.associateWith { text ->
+            val laid = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(laid) }
+            laid.single().lineCount
+        }
+        save("yesterday-360")
+        assertTrue("$lines", lines.values.all { it <= 2 })
+        assertEquals("Yesterday: feeling unwell. After it your sleep score is about 20 points higher.", all.maxBy { it.length })
+    }
 
     @Test fun aWrappedRangeHasNoDot() {
         show { Column { BandRow("Light", 265.0, "4 h 25", "", 235.0..305.0, format = { duration(it.toInt()) }); BandRow("HRV", 44.0, "44", "ms", 42.0..46.0) } }
