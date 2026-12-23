@@ -174,7 +174,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
             item { StepsHero(total, ctx.stepGoal, day) }
             item {
                 InsetCard {
-                    CardTitle("Through the day")
+                    OpeningTitle("Through the day")
                     HourlySteps(rows, now = if (today) LocalTime.now().hour else 24, counted = false)
                 }
             }
@@ -461,7 +461,7 @@ internal fun CardioLoad(cd: JsonObject, today: Boolean) {
  */
 @Composable
 internal fun HourlySteps(rows: List<Hour>, height: Dp = 128.dp, now: Int = 24, counted: Boolean = true) {
-    val pad = Modifier.padding(AppSpace.l)
+    val pad = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l) // the title above has its own space below
     val most = rows.maxByOrNull { it.steps }?.takeIf { it.steps > 0 }
         ?: return EmptyPlot(if (rows.any { it.worn }) "No steps yet" else "No readings yet", pad)
     val byHour = rows.associateBy { it.h }
@@ -567,7 +567,7 @@ internal fun WorkoutHr(w: JsonObject, hr: List<Pair<Double, Double>>, onEdit: ((
                 line(points)
                 points.filter { it.y != null }.maxBy { it.y!! }.let { mark(whole(it.y!!), x(it.x), y(it.y)) }
             }),
-            listOf(Tick(0f, clock(s)), Tick(1f, clock(e))), Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.s),
+            listOf(Tick(0f, clock(s)), Tick(1f, clock(e))), Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
             read = { x, _ -> nearest(points, x)?.let { Reading(points[it].x, "${clock(s + points[it].x * (e - s))} · ${whole(points[it].y!!)} bpm") } },
         ) else if (avg != null) EmptyPlot("No readings to draw for this $name", Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.s))
         Text("What was this?", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.s, end = AppSpace.l))

@@ -154,6 +154,10 @@ class DayFillTest {
         rule.onNodeWithText("Coffee").assertIsSelected().assertTextContains(clock((now - 5 * 60_000) / 1000.0))
         rule.onNodeWithText("Meal").assertIsSelected().assertTextContains(clock((now - 3 * 3_600_000) / 1000.0))
         rule.onNodeWithText("Snack").assertIsNotSelected()
+        // The lens says the time to the eye; a screen reader hears it with the two titles.
+        rule.onNodeWithText("right now", substring = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("I felt, right now").assertExists()
+        rule.onNodeWithContentDescription("I had, right now").assertExists()
     }
 
     @Test fun aChipRemovesOnlyTheEntryInTheLens() {

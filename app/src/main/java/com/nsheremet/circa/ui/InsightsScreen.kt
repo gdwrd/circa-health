@@ -224,8 +224,6 @@ internal fun effectValues(metric: String, with: Double, without: Double): Pair<S
     return if (metric == "rhr" && text(with) == text(without)) "%.1f bpm".format(with) to "%.1f bpm".format(without) else text(with) to text(without)
 }
 
-private fun shortHours(v: String) = if (" h " in v) v.removeSuffix(" min") else v // "1 h 23"
-
 // How much the whole line of a metric is, in its own unit: 12 times the smallest spread the server counts (insights.FLOORS),
 // so that the dots of the smallest clear difference still stand apart and an hour is equally long for every factor.
 private val LINE_SPAN = mapOf(
@@ -500,7 +498,7 @@ private fun PlanCells(plan: String, kept: Set<Int>, crossed: Set<Int>, today: In
             }
             if (today != null) label("today", x(slot(today, n)), area.top)
         }),
-        ticks,
+        ticks, Modifier.padding(top = AppSpace.s),
         read = { at, _ ->
             val i = (at * n).toInt().coerceIn(0, n - 1)
             Reading(slot(i, n), listOfNotNull(date(i, "EEE d MMM") ?: "Day ${i + 1}", if (plan[i] == '1') "with it" else "without it", state(i)).joinToString(", "))

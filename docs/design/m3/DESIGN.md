@@ -120,12 +120,15 @@ are in `docs/PLAN19.md`, section 3; the shared pieces are in `ui/Plot.kt`.
 9. Missing time is shown and named ("ring off", "–", a dashed edge), never drawn as zero. A line breaks there.
 10. A plot that is read for values is at least 80 dp high.
 11. The whole plot is the touch target. A tap or a sideways drag shows a guide and the reading in a fixed line above.
+    That line is always there, so nothing moves when a value appears. Without words of its own at rest it is the only space
+    between the title, or the last opened line, and the plot: 4 dp, the line, 4 dp.
 12. No line is smoothed through values that were not measured.
 13. A mark's label is its number alone. What the number is stands in the sentence above; the time is read with a tap.
 14. A label touches nothing: no line, bar, mark, other label, axis word, line at now, and not the edge. One function
     (`place` in `ui/Plot.kt`) finds its place: above a highest and under a lowest value, moved sideways if it must, then the
     other side, then beside it. Gridlines and dashed reference lines do not push a label away: they stop for it. With no
-    place at all the label is left out, and the tap still reads the value.
+    place at all the label is left out, and the tap still reads the value. The name of a reference line stands beside the plot,
+    level with its line, and moves up where it would reach the words of the x axis.
 15. A word under a strip stands under its own block. When two would touch, the shorter block loses its word.
 
 - **`tertiary` on a chart** means "outside your usual" or "your own entry", which includes walks, workouts and mood.

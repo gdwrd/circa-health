@@ -227,7 +227,7 @@ internal fun Opening(
             open,
             enter = if (still) EnterTransition.None else expandVertically(tween(OPENING_MS)) + fadeIn(tween(OPENING_MS)),
             exit = if (still) ExitTransition.None else shrinkVertically(tween(OPENING_MS)) + fadeOut(tween(OPENING_MS)),
-        ) { Column(content = more) }
+        ) { Column(Modifier.padding(bottom = AppSpace.xs), content = more) } // with a [Note]'s own 12 dp the space a title has below it, which a [Plot] counts on
         face()
     }
 }

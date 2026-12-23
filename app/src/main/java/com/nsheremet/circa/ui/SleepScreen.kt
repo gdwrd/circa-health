@@ -800,7 +800,7 @@ internal fun SkinTemp(usual: Double?, xy: List<Pair<Double, Double>>, startS: Do
     }
     Plot(
         "Skin temperature from ${"%.1f".format(xy.minOf { it.second })} to ${"%.1f".format(xy.maxOf { it.second })} °C" + usual?.let { ", your usual ${"%.1f".format(it)}" }.orEmpty(),
-        panels, remember(startS, endS) { nightAxis(startS, endS) }, Modifier.underHead(),
+        panels, remember(startS, endS) { nightAxis(startS, endS) }, Modifier.padding(top = AppSpace.s).underHead(), // a row has less space below than a title
         read = { x, _ -> nearest(line, x)?.let { i -> Reading(line[i].x, said(xy.minBy { abs(it.first - startS - line[i].x * (endS - startS)) })) } },
     )
 }

@@ -547,7 +547,7 @@ private fun TwoScores(d: JsonObject) {
     val calm = d["calm"].str() == "true"
     val inputs = d["inputs"].obj()
     // To 5 minutes: the ring estimates it.
-    val asleep = inputs?.get("sleep_min").num()?.let { (it / 5).roundToInt() * 5 }?.let { if (it > 60) duration(it).removeSuffix(" min") else duration(it) }
+    val asleep = inputs?.get("sleep_min").num()?.let { (it / 5).roundToInt() * 5 }?.let { shortHours(duration(it)) }
     @Composable fun RowScope.half(key: String, name: String, fact: AnnotatedString?, unit: String, onOpen: () -> Unit) {
         val score = d[key].obj()?.get("score").num()?.roundToInt()
         val sure = ringState(d["confidence"].obj()?.get(key).str())
@@ -760,7 +760,7 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
         }
         DayChart(
             day, day.minute(at()).coerceIn(0f, day.length), entries.filter { e -> lines.any { it.entry == e } }, body, things, offSince != null,
-            Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.m),
+            Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l, bottom = AppSpace.m),
         ) { if (lines.takeLast(3).none { l -> l.entry == it }) all = true; picked = it }
         Column(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             yesterday.forEach { Text(it, style = AppType.subhead) }
@@ -1101,7 +1101,6 @@ private val WHY = mapOf(
     "stress" to "A stressful day can lower your HRV and make sleep lighter.",
     "medication" to "Dose times let us mark doses on the Heart screen and compare days with and without a dose.",
     "bp" to "From a cuff reading; the ring cannot measure blood pressure.",
-    "note" to "Anything else worth remembering about the day.",
     "breathe" to "Sessions log themselves; we compare the hour and the night after with the rest.",
     "load_social" to "People, calls and conversation take energy, even when they go well.",
     "load_sensory" to "Noise, light, crowds and busy places wear on you over the day.",
@@ -1221,7 +1220,7 @@ internal fun DayForm(date: String, es: List<Entry>, medTime: String, medStarted:
     DisposableEffect(Unit) { onDispose { save("bp", bpNow); save("note", noteNow) } }
 
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        SectionTitle("The whole day", "no time needed")
+        SectionTitle("The whole day")
         Group {
             val shownKinds = asked(es, ctx.hiddenTiles)
             switches(QUESTIONS.filter { it.first in shownKinds })
@@ -1285,7 +1284,7 @@ internal fun NumField(value: String, placeholder: String, onChange: (String) -> 
     )
 }
 
-/** One row of "The whole day": [icon], [label], a button that opens one line of why, then a switch when [checked] is set (the whole row flips it; it goes back when [fails] grows), or [below] for what needs the full width. */
+/** One row of "The whole day": [icon], [label], a button that opens one line of why where [WHY] has one, then a switch when [checked] is set (the whole row flips it; it goes back when [fails] grows), or [below] for what needs the full width. */
 @Composable
 internal fun WholeDayRow(label: String, kind: String, icon: ImageVector, checked: Boolean? = null, onCheck: (Boolean) -> Unit = {}, fails: Int = 0, below: @Composable ColumnScope.() -> Unit = {}) {
     val c = AppTheme.colors
@@ -1301,7 +1300,7 @@ internal fun WholeDayRow(label: String, kind: String, icon: ImageVector, checked
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label, style = AppType.body, modifier = Modifier.weight(1f))
-                IconButton({ why = !why }) { Icon(Icons.Outlined.Info, "Why: $label", tint = c.secondaryLabel, modifier = Modifier.size(20.dp)) }
+                if (kind in WHY) IconButton({ why = !why }) { Icon(Icons.Outlined.Info, "Why: $label", tint = c.secondaryLabel, modifier = Modifier.size(20.dp)) }
                 on?.let { AppSwitch(it) }
             }
             AnimatedVisibility(why) { Text(WHY[kind].orEmpty(), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(bottom = AppSpace.xs)) }

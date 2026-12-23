@@ -653,21 +653,21 @@ internal fun DayPicker(date: LocalDate, scores: Map<LocalDate, Int>, score: Stri
 
 /** A group's title, in primary above it, with an optional small [note] on the right. */
 @Composable
-internal fun SectionTitle(title: String, note: String? = null) {
+internal fun SectionTitle(title: String, note: String? = null, said: String? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs), horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
         Text(
             title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = AppTheme.colors.tint,
-            modifier = Modifier.weight(1f).alignByBaseline().semantics { heading() },
+            modifier = Modifier.weight(1f).alignByBaseline().semantics { heading(); if (said != null) contentDescription = said },
         )
         if (note != null) Text(note, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.alignByBaseline())
     }
 }
 
-/** Card with a title above it. */
+/** Card with a title above it, which a screen reader reads as [said]. */
 @Composable
-internal fun Section(title: String, note: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, note: String? = null, said: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        SectionTitle(title, note)
+        SectionTitle(title, note, said)
         InsetCard(content = content)
     }
 }

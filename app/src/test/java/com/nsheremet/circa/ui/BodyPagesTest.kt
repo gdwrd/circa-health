@@ -208,14 +208,14 @@ class BodyPagesTest {
         val opened = mutableListOf<String>()
         var date by mutableStateOf(LocalDate.now())
         show { CompositionLocalProvider(LocalOpenTrend provides { opened += it }) { HeartScreen(true, date, { date = it }) {} } }
-        spoken("Resting, 57 bpm, in your usual, 55 to 57, 2 bpm above your baseline of 55")
+        spoken("Resting heart rate, 57 bpm, in your usual, 55 to 57, 2 bpm above your baseline of 55")
         await("Last 30 days")
-        assertEquals(0, count("Resting heart rate"))
+        assertEquals(0, count("Resting heart rate")) // it is only said
         restingRows().assertCountEquals(1).onFirst().performClick()
         assertEquals(listOf("rhr"), opened)
         date = yesterday
-        spoken("Resting, 55 bpm")
-        restingRows().assertCountEquals(1).onFirst().assertContentDescriptionEquals("Resting, 55 bpm, in your usual, 55 to 57").performClick()
+        spoken("Resting heart rate, 55 bpm")
+        restingRows().assertCountEquals(1).onFirst().assertContentDescriptionEquals("Resting heart rate, 55 bpm, in your usual, 55 to 57").performClick()
         assertEquals(listOf("rhr", "rhr"), opened)
     }
 

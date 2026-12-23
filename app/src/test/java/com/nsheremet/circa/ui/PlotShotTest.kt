@@ -8,16 +8,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -217,6 +222,49 @@ class PlotShotTest {
         plot.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
         plot.performTouchInput { down(Offset(width * 0.15f, height * 0.5f)); up() }
         plot.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+    }
+
+    /** From the title of a card down to its plot, and to the line of a reading, in dp; first at rest, then with a value read. */
+    private fun distances(fontScale: Float): List<Pair<Float, Float>> {
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                AppTheme(false) {
+                    InsetCard {
+                        Opening("Title", face = {
+                            Plot("chart", listOf(Panel(100.dp, Scale(above = false, under = false)) {}), emptyList(), read = { x, _ -> Reading(x, "Mon 14 Dec, 54") })
+                        }) { Note("How to read it") }
+                    }
+                }
+            }
+        }
+        val plot = rule.onNodeWithContentDescription("chart")
+        fun now() = with(rule.density) {
+            val title = rule.onNodeWithText("Title", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val chart = plot.fetchSemanticsNode().boundsInRoot
+            (chart.bottom - title.bottom).toDp().value - 100 to (chart.top - title.bottom).toDp().value
+        }
+        val rest = now()
+        plot.performTouchInput { down(Offset(width * 0.5f, height * 0.8f)); up() }
+        plot.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
+        val read = now()
+        // Under an opened part the line is as far from the last words as it is from the title.
+        rule.onNodeWithText("Title").performClick()
+        rule.waitForIdle()
+        val note = rule.onNodeWithText("How to read it").fetchSemanticsNode().boundsInRoot
+        assertEquals(rest.second, with(rule.density) { (plot.fetchSemanticsNode().boundsInRoot.top - note.bottom).toDp().value }, 0.5f)
+        return listOf(rest, read)
+    }
+
+    @Test fun aReadingIsTheOnlySpaceUnderTheTitleAndMovesNothing() {
+        val (rest, read) = distances(1f)
+        assertEquals(rest, read)
+        assertEquals(24f, rest.first, 0.5f) // one line of 16 dp with 4 dp on each side
+    }
+
+    @Test fun aReadingStaysClearOfTheTitleAtFontScale2() {
+        val (rest, read) = distances(2f)
+        assertEquals(rest, read)
+        assertEquals(4f, read.second, 0.5f)
     }
 
     @Test fun nothingAndOneValueDraw() = rule.shot("c0", "edge-cases") {

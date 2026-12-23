@@ -63,6 +63,9 @@ internal fun rangeText(usual: ClosedFloatingPointRange<Double>, format: (Double)
     return if (lo == hi) lo else (if (minutes) lo.removeSuffix(" min") else lo) + "–" + hi
 }
 
+/** A [duration] without its last word, for a narrow place: "1 h 03", but "45 min" and "2 h". */
+internal fun shortHours(v: String) = if (" h " in v) v.removeSuffix(" min").split(" h ").let { (h, min) -> "$h h ${min.padStart(2, '0')}" } else v
+
 /** "In your usual · 52–57", or "Learning your usual" without a range. */
 internal fun usualText(value: Double?, usual: ClosedFloatingPointRange<Double>?, format: (Double) -> String = ::whole): String = when {
     usual == null -> "Learning your usual"
@@ -132,15 +135,15 @@ internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, 
 /**
  * A row of a vitals list: name, figure and band, with [usualNews] and the [remark] beside the band; without a [usual] only name and figure. The range,
  * or that the usual is still being learned, is only said, by [format]; it is written in an opened part ([usualText]) or on the page [onClick] leads to. [estimate] puts "c." before the figure, or with [quiet] only says "about" to a
- * screen reader: for a list of like rows.
+ * screen reader: for a list of like rows, which also hears [name] for a [title] that is short because of where it stands.
  */
 @Composable
 internal fun BandRow(
     title: String, value: Double?, text: String, unit: String, usual: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier,
-    estimate: Boolean = false, quiet: Boolean = false, remark: Remark? = null, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
+    estimate: Boolean = false, quiet: Boolean = false, remark: Remark? = null, name: String = title, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
 ) {
     val c = AppTheme.colors
-    val spoken = usualSpoken(title, "${if (estimate) "about " else ""}$text $unit".trim(), value, usual, format) + remark?.let { ", ${it.spoken}" }.orEmpty()
+    val spoken = usualSpoken(name, "${if (estimate) "about " else ""}$text $unit".trim(), value, usual, format) + remark?.let { ", ${it.spoken}" }.orEmpty()
     Row(
         modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .clearAndSetSemantics { contentDescription = spoken }

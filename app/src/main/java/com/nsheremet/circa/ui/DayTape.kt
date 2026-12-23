@@ -433,6 +433,7 @@ internal fun DayChart(day: DaySpan, now: Float, entries: List<DayEntry>, body: D
         Plot(
             dayText(body, day, now, es.size, off) + if (b.hr.isEmpty()) "" else ", heart rate ${whole(b.hr.minOf { it.second })} to ${whole(b.hr.maxOf { it.second })}",
             panels, listOf(0, 6, 12, 18).map { Tick(x(day.minute(LocalTime.of(it, 0))), clockHour(it)) } + Tick(1f, clockHour(24)),
+            if (b.hr.isEmpty()) Modifier.padding(top = AppSpace.s) else Modifier, // under the sentence
             lines = if (now < day.length) listOf(VLine(x(now), "now", now = true)) else emptyList(),
             read = { at, y ->
                 // The row of notches is the lowest: its share of the height, and the hours under it, belong to it.
@@ -818,13 +819,14 @@ internal fun DayFill(
         }
     }
 
+    // The lens says the time; only a screen reader hears it again.
     val where = if (atNow) "right now" else "around " + clock(day.clock(lens))
     // Chosen when logged that day, with the time of the entry in the lens, else of the last one. A tap takes away only the entry in the lens.
     @Composable fun chip(metric: String, label: String, icon: ImageVector) {
         val e = held(metric) ?: entries.filter { it.metric == metric }.maxByOrNull { it.ts }
         Chip(label, e != null, { haptic.tick(); toggle(metric) }, icon, e?.let { clock(it.ts / 1000.0) })
     }
-    Section("I felt", where) {
+    Section("I felt", said = "I felt, $where") {
         Column(Modifier.padding(AppSpace.l)) {
             StopSlider("Energy", "flat to wired", held("mood_energy")?.v) { toggle("mood_energy", it) }
             StopSlider("Mood", "low to good", held("mood_valence")?.v) { toggle("mood_valence", it) }
@@ -837,7 +839,7 @@ internal fun DayFill(
     // The reply card answers a feeling (or a low / wired scale) logged at now, while it stays in the lens.
     reply?.takeIf { atNow }?.let { (f, _) -> nowCard(f) { reply = null } }
     val intakes = INTAKES.filter { it.first !in hidden }
-    if (intakes.isNotEmpty()) Section("I had", where) {
+    if (intakes.isNotEmpty()) Section("I had", said = "I had, $where") {
         FlowRow(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.s), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             intakes.forEach { (k, label, icon) -> chip(if (k == "dose") "dose" else "moment_$k", label, icon) }
         }

@@ -227,7 +227,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                         Text("bpm", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                     }
                 }
-                if (resting != null) BandRow("Resting", resting, whole(resting), "bpm", usual, remark = if (date == LocalDate.now()) baseRemark(day.rhr, resting, "bpm") else null) { openTrend("rhr") }
+                if (resting != null) BandRow("Resting", resting, whole(resting), "bpm", usual, remark = if (date == LocalDate.now()) baseRemark(day.rhr, resting, "bpm") else null, name = "Resting heart rate") { openTrend("rhr") }
             }
         }
         if (day != null && day.beats == null) {
@@ -594,7 +594,7 @@ internal fun BloodPressureCard(pts: List<Triple<LocalDate, Int, Int>>, onAdd: ()
                     label("${last.second}", x(at.last().x), y(last.second.toDouble()))
                     label("${last.third}", x(at.last().x), y(last.third.toDouble()), below = true)
                 }),
-                dateTicks(from, 30), Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.m),
+                dateTicks(from, 30), Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l),
                 read = { x, _ -> nearest(at, x)?.let { Reading(at[it].x, "${dayLabel(pts[it].first)}, ${pts[it].second}/${pts[it].third} mmHg") } },
             )
         }) {

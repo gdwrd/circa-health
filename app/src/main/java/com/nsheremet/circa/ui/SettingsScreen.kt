@@ -688,10 +688,11 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         "Reports" -> {
         item {
             val writer = PROVIDERS.first { it.first == provider }.second
-            SettingsGroup(null, if (provider == "phone") "On this phone, nothing is sent for it" else "Sends health figures and name to $writer", if (provider == "phone") "Circa can write each report card as a short note with an open model (Gemma 4). " +
+            SettingsGroup(null, if (provider == "phone") "Nothing leaves the phone for it" else "Sends health figures and name to $writer", if (provider == "phone") "Circa can write each report card as a short note on this phone, with an open model (Gemma 4). " +
                 "Without the model the cards show their plain text."
                 else "Circa can write each report card as a short note with a model from $writer, using your own key. " +
-                    "They are sent as the facts in the note's prompt.") {
+                    "They are sent as the facts in the note's prompt.",
+                said = if (provider == "phone") "Nothing you write or measure leaves the phone for it" else null) {
                 SwitchRow("Write reports", writerOn) { on ->
                     haptic.tick()
                     ctx.reportWriter = on; writerOn = on
@@ -840,8 +841,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
             SettingsGroup(
                 "Server",
                 if (stored.first == 0) "No samples on this phone yet" else "${"%,d".format(stored.first)} samples on this phone · ${"%,d".format(stored.third)} to send",
-                "Point the server at the backend (:8429)." +
-                    if (stored.first == 0) "" else " The samples go back to ${SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(stored.second))}.",
+                if (stored.first == 0) null else "The oldest sample is from ${SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(stored.second))}.",
             ) {
                 ValueRow("Status", serverState(url, med != null, asked))
                 FieldRow("URL", url, "http://host:8429", KeyboardType.Uri) { url = it.trim(); ctx.vmUrl = url; if (ring.isNotEmpty() && url.isNotEmpty()) SyncWorker.schedule(ctx) }
@@ -1414,15 +1414,15 @@ private fun SyncLogScreen(onBack: () -> Unit) {
 
 // ── Grouped-list pieces ────────────────────────────────────────────────────
 
-/** A [Group] with an optional title above and one line under it, [footer]; with [more] that line opens what it does not say itself. */
+/** A [Group] with an optional title above and one line under it, [footer]; with [more] that line opens what it does not say itself. A screen reader reads the line as [said]. */
 @Composable
-internal fun SettingsGroup(header: String?, footer: String? = null, more: String? = null, rows: @Composable () -> Unit) {
+internal fun SettingsGroup(header: String?, footer: String? = null, more: String? = null, said: String? = null, rows: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         // null: the page's large title already names it.
         if (header != null) SectionTitle(header)
         Group(content = rows)
         if (footer != null) {
-            val line = @Composable { Text(footer, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l)) }
+            val line = @Composable { Text(footer, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l).semantics { if (said != null) contentDescription = said }) }
             if (more == null) line() else Opening(line) { Note(more) }
         }
     }

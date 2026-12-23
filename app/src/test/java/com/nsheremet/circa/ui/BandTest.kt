@@ -48,6 +48,9 @@ class BandTest {
         assertEquals("", changeRemark(0.0, "0", "The same").text)
     }
 
+    @Test fun minutesAfterHoursHaveTwoDigitsWithoutTheirWord() =
+        assertEquals(listOf("5 h 03", "9 h 30", "2 h", "45 min", "57 bpm"), listOf("5 h 3 min", "9 h 30 min", "2 h", "45 min", "57 bpm").map(::shortHours))
+
     @Test fun texts() {
         assertEquals("In your usual · 52–57", usualText(54.0, 52.0..57.0))
         assertEquals("Learning your usual", usualText(54.0, null))

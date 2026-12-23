@@ -494,7 +494,7 @@ private fun Modifier.bleed() = layout { child, limits ->
 @Composable
 private fun ChartPart(title: String, notes: List<String> = emptyList(), chart: @Composable () -> Unit) {
     if (notes.isEmpty()) Column {
-        Text(title, Modifier.padding(bottom = AppSpace.s), style = AppType.headline)
+        Text(title, Modifier.padding(bottom = AppSpace.l), style = AppType.headline)
         chart()
     } else Opening(title, Modifier.bleed(), face = { Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { chart() } }) { Notes(notes) }
 }

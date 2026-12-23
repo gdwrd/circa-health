@@ -253,7 +253,7 @@ private fun Result(total: Int, item9: Int, last: Pair<Long, Int>?) {
                 last?.let { (ts, prev) ->
                     val on = Instant.ofEpochSecond(ts).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
                     val change = changeRemark((total - prev).toDouble(), "${abs(total - prev)} since $on", phqChange(total, prev, on))
-                    Text(change.text, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs).semantics { contentDescription = change.spoken })
+                    Text(change.text.ifEmpty { "Same as on $on" }, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs).semantics { contentDescription = change.spoken })
                 }
             }
         }

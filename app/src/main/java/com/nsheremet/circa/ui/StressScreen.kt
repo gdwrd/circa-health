@@ -126,7 +126,7 @@ internal class StressDay(date: LocalDate, points: List<Pair<Double, Double>>, pr
 
     private val names = ZONES.reversed()
     // "9 h 30" without its last unit: the lanes get the width.
-    val scale = laneScale(names, if (sleeps == null) emptyList() else minutes.reversed().map { m -> duration(m).let { if (m > 60) it.removeSuffix(" min") else it } }, under = true)
+    val scale = laneScale(names, if (sleeps == null) emptyList() else minutes.reversed().map { shortHours(duration(it)) }, under = true)
     val blocks = runs.filter { (kind, a, b) -> kind < GAP || kind == GAP && b - a > 1 }.sortedByDescending { it.first }.let { shown -> // sleep first, under the rest
         val named = listOf(ASLEEP, GAP).mapNotNull { k -> shown.filter { it.first == k }.maxByOrNull { it.third - it.second } }
         shown.map { r ->

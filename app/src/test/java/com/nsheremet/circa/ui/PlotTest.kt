@@ -133,6 +133,14 @@ class PlotTest {
         assertNull(nearest(emptyList(), 0.5f))
     }
 
+    @Test fun aWordBesideThePlotStaysOffTheAxisWords() {
+        // A plot 100 px high over axis words that begin at 104, and a name of two lines, 32 px high.
+        assertEquals(34f, besideTop(50f, 32f, 104f), 0f) // in the middle of its line
+        assertEquals(72f, besideTop(100f, 32f, 104f), 0f) // at the bottom it ends where the axis words begin
+        assertEquals(0f, besideTop(0f, 32f, 104f), 0f)
+        assertEquals(0f, besideTop(5f, 32f, 20f), 0f) // no room at all: from the top
+    }
+
     @Test fun scales() {
         fun marks(values: List<Double?>, zero: Boolean = false) = valueScale(values, zero).left.map { it.text }
         assertEquals(emptyList<String>(), marks(emptyList()))

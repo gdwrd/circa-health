@@ -233,7 +233,7 @@ class HeartChartsTest {
         ctx.vmUrl = server.url
         ctx.lastSyncMs = System.currentTimeMillis()
         rule.shot("c4", "screen", act = {
-            waitUntil(15_000) { onAllNodes(hasContentDescription("Resting, ", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(15_000) { onAllNodes(hasContentDescription("Resting heart rate, ", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         }) { HeartScreen(true, day, {}) {} }
         server.close()
     }

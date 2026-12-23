@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -280,7 +281,8 @@ private class Frame(val left: Float, val right: Float, val line: Float, val area
  * A chart: [panels] under each other on one x axis with [ticks], read out as [spoken] and one element for TalkBack.
  * With [read] the whole plot answers a tap or a horizontal drag: it gets the place as fractions (x along the axis, y down all panels),
  * and what it returns is shown in a fixed line above the plot. That line says [rest] until a place is chosen; the same place tapped
- * again clears it. [onTap] is called as well, for a tap only.
+ * again clears it. Without a [rest] that line is the only space under the title, whose own space it takes: whatever stands above the plot keeps 16 dp free
+ * below its words. [onTap] is called as well, for a tap only.
  */
 @Composable
 internal fun Plot(
@@ -338,7 +340,7 @@ internal fun Plot(
             r?.invoke(f.x(change.position.x, size.width.toFloat()), f.y(change.position.y))?.let(::show)
         }
     }
-    Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken; reading?.let { stateDescription = it.text } }) {
+    Column((if (read != null && rest.isEmpty()) Modifier.intoSpaceAbove() else Modifier).then(modifier).fillMaxWidth().clearAndSetSemantics { contentDescription = spoken; reading?.let { stateDescription = it.text } }) {
         if (read != null || rest.isNotEmpty()) Box(Modifier.padding(bottom = AppSpace.xs)) {
             // It wraps at a large font, and keeps its room under a reading, so the plot does not move.
             Text(
@@ -357,12 +359,13 @@ internal fun Plot(
                 fun row(words: List<Pair<Float, TextLayoutResult>>, y: Float): Placed =
                     fitRow(words.map { (x, t) -> px(x) to t.size.width.toFloat() }, size.width, 6.dp.toPx())
                         .mapIndexedNotNull { i, left -> left?.let { words[i].second to Rect(Offset(it, y), words[i].second.size.toSize()) } }
+                val floor = size.height - if (ticks.isEmpty()) 0 else text.axis("0").size.height
                 val names = row(lines.map { it.x to text.axis(it.text) }, 0f)
                 fun DrawScope.panels(upright: List<Rect>, kept: List<Placed>?) = panels.mapIndexed { i, p ->
                     val (top, bottom) = frame.areas[i]
                     val area = Rect(frame.left, top, right, bottom)
                     val bounds = Rect(area.left, if (p.scale.above) top - frame.line else top, right, if (p.scale.under) bottom + frame.line else bottom)
-                    PanelScope(this, area, bounds, p.scale, scheme, text, upright, kept?.get(i)).apply { frame(p.draw) }
+                    PanelScope(this, area, bounds, p.scale, scheme, text, upright, kept?.get(i), floor).apply { frame(p.draw) }
                 }
                 // The gridlines lie under the data and stop for words that are known only after it, so new data or a new size is drawn once to nowhere.
                 val kept = placed[size] ?: run {
@@ -381,7 +384,7 @@ internal fun Plot(
                         drawLine(if (l.now) scheme.primary else scheme.outline, Offset(x, a), Offset(x, b), 1.dp.toPx(), pathEffect = if (l.now) null else dashes())
                     }
                 }
-                (names + row(ticks.map { it.x to text.axis(it.text) }, size.height - text.axis("0").size.height)).forEach { (t, r) -> drawText(t, topLeft = r.topLeft) }
+                (names + row(ticks.map { it.x to text.axis(it.text) }, floor)).forEach { (t, r) -> drawText(t, topLeft = r.topLeft) }
             }
             // Its own layer, so that a drag redraws the guide and not the chart.
             Canvas(Modifier.matchParentSize().graphicsLayer()) {
@@ -403,6 +406,19 @@ internal fun EmptyPlot(sentence: String, modifier: Modifier = Modifier) =
 /** The space round every word on a plot. */
 private val CLEAR = 4.dp
 
+/**
+ * The empty line of a reading reaches up into the space a title keeps below it, so that it is the only space between the two. The title's 16 dp leave
+ * 4 dp free above it at every font size, and so does an opened part; a [BandRow] ends 12 dp below its words, so there it follows them directly.
+ */
+private fun Modifier.intoSpaceAbove() = layout { child, limits ->
+    val p = child.measure(limits)
+    val up = AppSpace.m.roundToPx()
+    layout(p.width, p.height - up) { p.place(0, -up) }
+}
+
+/** The top of a word [height] px high beside the plot at the height [y]: centred on it, but inside the plot and not down among the words of the x axis, which begin at [floor]. */
+internal fun besideTop(y: Float, height: Float, floor: Float): Float = (y - height / 2).coerceIn(0f, maxOf(0f, floor - height))
+
 private fun DrawScope.dashes() = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
 
 /** What a word was asked for: the arguments of [place]. */
@@ -411,11 +427,11 @@ private class Ask(val text: TextLayoutResult, val at: Offset, val gap: Float, va
 /**
  * A [DrawScope] that knows its panel: [x] and [y] turn data into px inside [area]. [label] and [mark] only ask for a word: it is placed by [place] once
  * all of the panel is drawn, clear of everything the marks of this kit drew. [kept] are the words placed for the same data and size: null in the pass
- * that finds them.
+ * that finds them. The words of the x axis begin at [floor].
  */
 internal class PanelScope(
     draw: DrawScope, val area: Rect, private val bounds: Rect, val scale: Scale, val colors: ColorScheme, private val texts: PlotText,
-    upright: List<Rect>, private val kept: List<Pair<TextLayoutResult, Rect>>?,
+    upright: List<Rect>, private val kept: List<Pair<TextLayoutResult, Rect>>?, private val floor: Float,
 ) : DrawScope by draw {
     private val boxes = upright.toMutableList()
     private val traces = mutableListOf<Trace>()
@@ -455,8 +471,7 @@ internal class PanelScope(
         if (scale.grid) scale.left.forEach { level(it, colors.outlineVariant, 0.5.dp) }
         fun beside(l: YLabel, right: Boolean) {
             val t = texts.axis(l.text)
-            val top = (y(l.y) - t.size.height / 2f).coerceIn(0f, maxOf(0f, size.height - t.size.height))
-            drawText(t, topLeft = Offset(if (right) area.right + gap else area.left - gap - t.size.width, top))
+            drawText(t, topLeft = Offset(if (right) area.right + gap else area.left - gap - t.size.width, besideTop(y(l.y), t.size.height.toFloat(), floor)))
         }
         scale.left.forEach { beside(it, false) }
         (scale.right + scale.refs).forEach { beside(it, true) }
