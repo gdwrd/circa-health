@@ -67,11 +67,13 @@ class InsightsTest {
             }
         }
         rule.onNodeWithText("2 of 3 days", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("Large difference · 6 nights with, 40 without", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithContentDescription("After alcohol, deep sleep 52 min instead of 1 h 12 min.", useUnmergedTree = true).assertExists()
+        val basis = rule.onNodeWithText("Large difference · 6 nights with, 40 without", useUnmergedTree = true)
+        basis.assertDoesNotExist()
+        rule.onNodeWithContentDescription("After alcohol, deep sleep 52 min instead of 1 h 12 min. Large difference, 6 nights with, 40 without.", useUnmergedTree = true).assertExists()
         val sentence = "On nights after alcohol your deep sleep averaged 52 min vs 1 h 12 min."
         rule.onNodeWithText(sentence, useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithContentDescription("Expand", useUnmergedTree = true).performClick()
+        rule.onNodeWithText("Alcohol").performClick()
+        basis.assertIsDisplayed()
         rule.onNodeWithText(sentence, useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -81,6 +83,8 @@ class InsightsTest {
         rule.setContent { AppTheme { ExperimentCard(x, { calls += "again" }, { calls += "done" }) } }
         rule.onNodeWithText("Today: no alcohol").assertIsDisplayed()
         rule.onNodeWithContentDescription("Day 2 of 4, today: no alcohol. 1 of 1 days counted, 0 skipped.").assertExists()
+        rule.onNodeWithText("Stop").assertDoesNotExist()
+        rule.onNodeWithText("Today: no alcohol").performClick()
         rule.onNodeWithText("Stop").performClick()
         x = json("""{"kind":"alcohol","metric":"hrv","status":"done","plan":"1010","kept":[0,1,2,3],"skipped":[],"result":{"status":"ok","all":[{"metric":"hrv","delta":1,"pct":2,"z":0.1,"strong":false,"with":51,"without":50}]}}""")
         rule.onNodeWithText("No clear difference in this test.").assertIsDisplayed()
@@ -99,6 +103,7 @@ class InsightsTest {
         val effect = """{"metric":"deep_min","delta":-2,"pct":-3,"z":-0.1,"strong":false,"with":70,"without":72}"""
         rule.setContent { AppTheme { WhatAffectsYou(listOf("travel" to json("""{"status":"ok","n_with":6,"n_without":40,"top":[],"all":[$effect]}""")), null) } }
         rule.onNodeWithText("No clear difference so far", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Travel").performClick()
         rule.onNodeWithText("6 nights with, 40 without", useUnmergedTree = true).assertIsDisplayed()
         rule.onAllNodesWithContentDescription("instead of", substring = true, useUnmergedTree = true).assertCountEquals(0)
     }
@@ -169,7 +174,8 @@ class InsightsTest {
             "GET /journal/insights" to """{"kinds":{}}""",
             "GET /experiments" to """{"active":{"id":4,"kind":"alcohol","metric":"hrv","status":"running","plan":"1010","day":2,"today":"off","kept":[0],"skipped":[]}}""",
         )
-        says("Stop")
+        says("Today: no alcohol")
+        rule.onNodeWithText("Today: no alcohol").performClick()
         rule.onNodeWithText("Stop").performClick()
         rule.waitUntil(20_000) { ShadowToast.showedToast("Could not end the test") }
         rule.onNodeWithText("Today: no alcohol").assertIsDisplayed()

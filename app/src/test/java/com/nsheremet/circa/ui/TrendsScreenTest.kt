@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
@@ -105,16 +107,20 @@ class TrendsScreenTest {
     @Test fun aMetricFromAnotherTabIsChosenAndScrolledTo() {
         show("steps")
         rule.waitUntil(10_000) { runCatching { rule.onNodeWithText("30 D").assertIsDisplayed() }.isSuccess }
-        rule.onNodeWithText("one metric over time").assertIsDisplayed()
+        rule.onNodeWithText("Explore").assertIsDisplayed()
         rule.onNodeWithText("30 D").assertIsDisplayed().assertIsSelected()
-        rule.onNodeWithText("Too few days to compare yet: Late meal (2 days with, 26 without).").assertExists() // two entries on one day are one day
+        val few = rule.onNodeWithText("Too few days to compare yet: Late meal (2 days with, 26 without).") // two entries on one day are one day
+        few.assertDoesNotExist()
+        rule.onNode(hasText("Steps") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Closed")).performScrollTo().performClick()
+        few.assertExists()
+        rule.onNodeWithText("In your usual · ", substring = true).assertExists() // the range that the rows of the week only say
         rule.onNodeWithContentDescription("Steps, average", substring = true).assertExists()
     }
 
     @Test fun theWeekComesFirstAndOpensItsReport() {
         show()
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("Resting heart rate, 5", substring = true).fetchSemanticsNodes().isNotEmpty() } // the rows come last
-        rule.onNodeWithText("one metric over time").assertIsNotDisplayed()
+        rule.onNodeWithText("30 D").assertIsNotDisplayed()
         rule.onNodeWithContentDescription("Resting heart rate, 5", substring = true).assertIsDisplayed()
         listOf("Sleep, about", "Readiness, about", "Activity, about").forEach { rule.onNodeWithContentDescription(it, substring = true).assert(hasContentDescription("the week before", substring = true)) }
         rule.onNodeWithText("Read the week").performScrollTo().performClick()
@@ -123,7 +129,7 @@ class TrendsScreenTest {
 
     @Test fun aWeekWithoutThreeScoredDaysIsLearning() {
         show(scored = 2)
-        rule.onNodeWithText("Learning your week · 2/3 days scored. Your summary appears after 3.").assertExists()
+        rule.onNodeWithText("Learning your week · 2 of 3 days").assertExists()
         rule.onNodeWithText("Best night", substring = true).assertDoesNotExist()
     }
 
@@ -132,7 +138,7 @@ class TrendsScreenTest {
         rule.waitUntil(20_000) { runCatching { rule.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(hasText("What held up")) }.isSuccess }
         rule.onNodeWithContentDescription("Previous month").assertExists()
         rule.onNodeWithText("Alcohol: sleep score −6 over 9 nights").assertExists()
-        rule.onNodeWithText("averages so far").performScrollTo().performClick()
+        rule.onNodeWithText("averages · vs ", substring = true).performScrollTo().performClick()
         rule.onNodeWithContentDescription("Previous month").assertDoesNotExist()
     }
 
