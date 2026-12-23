@@ -4,9 +4,12 @@ import android.content.ContentValues
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -188,6 +191,49 @@ class BodyPagesTest {
         assertEquals(0, count("Blood pressure"))
         assertEquals(1, count("Could not load. Pull down to try again.")) // resting heart rate failed, HRV is empty
         assertEquals(1, count("Not enough data yet"))
+    }
+
+    /** Thirty nights up to today, at 55 and 57 bpm in turn, today at 57; [without] has no value. */
+    private fun restingNights(without: LocalDate? = null) {
+        val days = (29 downTo 0).map { LocalDate.now().minusDays(it.toLong()) to if (it % 2 == 0) 57 else 55 }
+        answers["/trends?metric=rhr&days=105"] = """{"points":[${days.joinToString { (d, v) -> """{"date":"$d","value":${v.takeIf { d != without }},"baseline":55}""" }}]}"""
+        answers["/trends?metric=hrv&days=30"] = """{"points":[]}"""
+    }
+    private fun restingRows() = rule.onAllNodes(hasContentDescription("Resting", substring = true))
+
+    @Test fun theRestingHeartRateIsOnThePageOnceAndLeadsToItsTrend() {
+        val yesterday = LocalDate.now().minusDays(1)
+        listOf(yesterday, LocalDate.now()).forEach { heartDay(it, midnightOf(it) to 71) }
+        restingNights()
+        val opened = mutableListOf<String>()
+        var date by mutableStateOf(LocalDate.now())
+        show { CompositionLocalProvider(LocalOpenTrend provides { opened += it }) { HeartScreen(true, date, { date = it }) {} } }
+        spoken("Resting, 57 bpm, in your usual, 55 to 57, 2 bpm above your baseline of 55")
+        await("Last 30 days")
+        assertEquals(0, count("Resting heart rate"))
+        restingRows().assertCountEquals(1).onFirst().performClick()
+        assertEquals(listOf("rhr"), opened)
+        date = yesterday
+        spoken("Resting, 55 bpm")
+        restingRows().assertCountEquals(1).onFirst().assertContentDescriptionEquals("Resting, 55 bpm, in your usual, 55 to 57").performClick()
+        assertEquals(listOf("rhr", "rhr"), opened)
+    }
+
+    @Test fun theRestingHeartRateIsInTheMonthWhenTheHeroHasNone() {
+        val noValue = LocalDate.now().minusDays(1)
+        val noReadings = LocalDate.now().minusDays(2)
+        heartDay(noValue, midnightOf(noValue) to 71)
+        heartDay(noReadings)
+        restingNights(without = noValue)
+        var date by mutableStateOf(noValue)
+        show { HeartScreen(true, date, { date = it }) {} }
+        spoken("lowest 71 bpm")
+        spoken("Resting heart rate, 57 bpm")
+        restingRows().assertCountEquals(1)
+        date = noReadings
+        await("Not synced yet")
+        spoken("Resting heart rate, 57 bpm")
+        restingRows().assertCountEquals(1)
     }
 
     @Test fun heartSaysThatItCouldNotLoad() {

@@ -212,6 +212,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
 
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
+    val openTrend = LocalOpenTrend.current
     var measure by remember { mutableStateOf(false) }
     LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = { again++ }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
@@ -226,7 +227,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                         Text("bpm", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                     }
                 }
-                if (resting != null) Opening({ BandRow("Resting", resting, whole(resting), "bpm", usual) }) { Note(usualText(null, usual)) }
+                if (resting != null) BandRow("Resting", resting, whole(resting), "bpm", usual, remark = if (date == LocalDate.now()) baseRemark(day.rhr, resting, "bpm") else null) { openTrend("rhr") }
             }
         }
         if (day != null && day.beats == null) {
@@ -253,7 +254,8 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                     SectionTitle("Last 30 days")
                     Group {
-                        MonthRow("Resting heart rate", p.rhr, p.raw[3] == null, "bpm", "rhr")
+                        // Only when the hero has no row for it. Asked of the loaded page, so that nothing comes and goes while another day loads.
+                        if (p.beats.isNullOrEmpty() || p.resting.first == null) MonthRow("Resting heart rate", p.rhr, p.raw[3] == null, "bpm", "rhr")
                         MonthRow("Heart rate variability", p.hrv, p.raw[4] == null, "ms", "hrv")
                     }
                 }
@@ -349,6 +351,9 @@ internal fun heartHoles(slots: List<Double>, from: Double? = null, to: Double? =
 internal fun changeText(latest: Int, base: Int, unit: String): String =
     if (latest == base) "At your baseline of $base" else "${abs(latest - base)} $unit ${if (latest < base) "below" else "above"} your baseline of $base"
 
+/** The change of [latest] from the newest baseline of [t], which is only said. */
+private fun baseRemark(t: Trend?, latest: Double, unit: String) = t?.base?.lastOrNull()?.second?.roundToInt()?.let { Remark("", changeText(latest.roundToInt(), it, unit)) }
+
 /** The last 30 days of [metric] as one row that opens it in Trends: the latest value on the usual band. Its change from the baseline is only said. */
 @Composable
 internal fun MonthRow(title: String, t: Trend?, failed: Boolean, unit: String, metric: String) {
@@ -358,11 +363,8 @@ internal fun MonthRow(title: String, t: Trend?, failed: Boolean, unit: String, m
     if (failed) return GroupRow(title, "Could not load. Pull down to try again.") { open(metric) }
     if (days.isEmpty()) return GroupRow(title, "Not enough data yet") { open(metric) }
     val (last, latest) = days.entries.last()
-    val change = t?.base?.lastOrNull()?.second?.roundToInt()?.let { base ->
-        Remark("", changeText(latest.roundToInt(), base, unit))
-    }
     // A value that is not of today names its day.
-    BandRow(title + if (last < LocalDate.now()) " · ${dayLabel(last)}" else "", latest, whole(latest), unit, usualRange(days.values.toList()), remark = change) { open(metric) }
+    BandRow(title + if (last < LocalDate.now()) " · ${dayLabel(last)}" else "", latest, whole(latest), unit, usualRange(days.values.toList()), remark = baseRemark(t, latest, unit)) { open(metric) }
 }
 
 /** Blood pressure for [date], checked as the Fill in sheet checks it; the server keeps one reading a day, so [old] is shown and replaced. */
