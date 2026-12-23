@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -65,12 +66,20 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.os.Build
 import com.nsheremet.circa.R
 import com.nsheremet.circa.Prefs.goalsPushed
 import com.nsheremet.circa.Prefs.hasStoredGoals
 import com.nsheremet.circa.Prefs.sleepNeedHours
 import com.nsheremet.circa.Prefs.stepGoal
 import com.nsheremet.circa.Prefs.vmUrl
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -163,12 +172,13 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
 
         var trend by remember { mutableStateOf<String?>(null) } // the metric Trends opens on; Trends clears it
 
+        val haze = rememberHazeState()
         Backdrop { Scaffold(
             containerColor = Color.Transparent, // the backdrop is the page
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
                 // Only the five tabs draw the bar; Reports, Breathe and Settings keep just the system bar's inset.
-                if (home) TabBar(tab.route) { go(it) }
+                if (home) TabBar(tab.route, haze) { go(it) }
                 else Spacer(Modifier.navigationBarsPadding())
             },
         ) { inner ->
@@ -183,7 +193,8 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
                 LocalOpenReports provides { reportsWeek = it; nav.navigate("reports") { launchSingleTop = true } },
                 LocalOpenBreathe provides (if (backend == true) ({ nav.navigate("breathe") { launchSingleTop = true } }) else null),
             ) {
-            SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) {
+            // The pages without the backdrop: its motion must not make the toolbar blur anew.
+            SharedTransitionLayout(Modifier.hazeSource(haze)) { CompositionLocalProvider(LocalShared provides this) {
                 TabHost(tab.takeIf { home }, settingsSeen, { tab = TabItem.Today }) {
                     CompositionLocalProvider(LocalBottomBar provides room.value) {
                         when (it) {
@@ -210,22 +221,37 @@ fun App(hasPermissions: () -> Boolean, requestPermissions: () -> Unit, link: Pai
     }
 }
 
-/** The five tabs as a floating toolbar: the selected one is a pill with its name, the rest are icons that carry theirs. */
+/** The five tabs as a floating toolbar: the selected one is a pill with its name, the rest are icons that carry theirs. It is glass that blurs the content of [haze]. */
 @Composable
-internal fun TabBar(current: String?, onSelect: (TabItem) -> Unit) {
+internal fun TabBar(current: String?, haze: HazeState? = null, onSelect: (TabItem) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val reduce = LocalReduceMotion.current
+    // Cards scroll under it: a tone above theirs marks its edge, in dark too.
+    val tone = scheme.surfaceContainerHighest
+    val glass = AppTheme.colors.glass
+    val ctx = LocalContext.current
+    // shortcut: battery saver is asked for at a tab change only, listen to its broadcast if the blur then costs too much.
+    val blur = glass && haze != null && Build.VERSION.SDK_INT >= 32 && remember(current) { !still(ctx) }
+    val style = remember(scheme) {
+        HazeBlurStyle {
+            blurRadius(20.dp)
+            noiseFactor(0f)
+            backgroundColor(scheme.surface) // or the sharp content shows through where the page is bare
+            colorEffects(listOf(HazeColorEffect.tint(tone.copy(alpha = 0.75f))))
+        }
+    }
+    val back = if (blur) Modifier.shadow(6.dp, FloatingToolbarDefaults.ContainerShape).hazeBlur(HazeInput.Sources(haze), style) else Modifier
+    val shadow = if (blur) 0.dp else 6.dp
     Box(
         Modifier.fillMaxWidth().navigationBarsPadding()
             .padding(start = FloatingToolbarDefaults.ScreenOffset, end = FloatingToolbarDefaults.ScreenOffset, bottom = FloatingToolbarDefaults.ScreenOffset),
         contentAlignment = Alignment.Center,
     ) {
         HorizontalFloatingToolbar(
-            expanded = true, modifier = Modifier.selectableGroup(),
-            // Cards scroll under it: a tone above theirs marks its edge, in dark too.
-            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = scheme.surfaceContainerHighest),
-            expandedShadowElevation = 6.dp, collapsedShadowElevation = 6.dp,
+            expanded = true, modifier = back.selectableGroup(),
+            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = if (blur) Color.Transparent else if (glass) tone.copy(alpha = 0.95f) else tone),
+            expandedShadowElevation = shadow, collapsedShadowElevation = shadow,
         ) {
             TabItem.entries.forEach { t ->
                 val selected = current == t.route

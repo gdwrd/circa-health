@@ -380,7 +380,7 @@ private fun TestDialog(felt: Boolean, onDismiss: () -> Unit, onStart: (String, S
     ) {
         options.forEach { (k, label) -> Chip(label, k == selected, { haptic.tick(); pick(k) }) }
     }
-    AlertDialog(
+    AlertDialog(properties = GlassDialog,
         onDismissRequest = onDismiss,
         title = { Text("Test it yourself", style = AppType.title) },
         confirmButton = {

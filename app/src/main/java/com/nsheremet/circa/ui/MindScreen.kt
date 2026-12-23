@@ -171,7 +171,7 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
     // A sheet lies over the whole window, so it is not drawn while another tab is on the screen.
     if (phqOpen && LocalTabShown.current()) PhqSheet { phqOpen = false; again++; done = again } // read again, without the pull indicator
     removePhq?.let { r ->
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { removePhq = null },
             title = { Text("Remove this result?") },
             text = { Text(phqTitle(r), style = AppType.body) },

@@ -553,7 +553,7 @@ private fun TwoScores(d: JsonObject) {
     @Composable fun RowScope.half(key: String, name: String, fact: AnnotatedString?, unit: String, onOpen: () -> Unit) {
         val score = d[key].obj()?.get("score").num()?.roundToInt()
         val sure = ringState(d["confidence"].obj()?.get(key).str())
-        val box = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(c.card).clickable(role = Role.Button, onClickLabel = "Open $name") { haptic.tick(); onOpen() }
+        val box = Modifier.weight(1f).fillMaxHeight().glass(if (key == "sleep") RoundedCornerShape(28.dp, 4.dp, 4.dp, 28.dp) else RoundedCornerShape(4.dp, 28.dp, 28.dp, 4.dp)).clickable(role = Role.Button, onClickLabel = "Open $name") { haptic.tick(); onOpen() }
             .padding(horizontal = AppSpace.m, vertical = AppSpace.l)
         val ring = @Composable {
             ScoreRing(
@@ -670,7 +670,7 @@ private fun FixTapDialog(label: String, metric: String, tsMs: Long, value: Doubl
             reload()
         }
     }
-    AlertDialog(
+    AlertDialog(properties = GlassDialog,
         onDismissRequest = onDismiss, containerColor = c.card, titleContentColor = c.label,
         title = { Text("$label · ${clock(tsMs / 1000.0)}", style = AppType.title) },
         text = {
@@ -1430,7 +1430,7 @@ internal fun WhatIf(rest: JsonObject, train: JsonObject) {
 internal fun TimePickDialog(initial: String, onDismiss: () -> Unit, onTurnOff: (() -> Unit)? = null, onPick: (String) -> Unit) {
     val t = runCatching { LocalTime.parse(initial) }.getOrDefault(LocalTime.of(8, 0))
     val state = rememberTimePickerState(t.hour, t.minute, is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current))
-    AlertDialog(
+    AlertDialog(properties = GlassDialog,
         onDismissRequest = onDismiss,
         confirmButton = { TextButton({ onPick("%02d:%02d".format(Locale.ROOT, state.hour, state.minute)) }) { Text("Done") } },
         dismissButton = {
@@ -1587,7 +1587,7 @@ internal fun NoteDialog(note: String?, onDismiss: () -> Unit, onNote: suspend (S
     var field by remember { mutableStateOf(TextFieldValue(note.orEmpty(), TextRange(note.orEmpty().length))) }
     val text = field.text
     var saving by remember { mutableStateOf(false) }
-    AlertDialog(
+    AlertDialog(properties = GlassDialog,
         onDismissRequest = { if (!saving) onDismiss() }, containerColor = c.card, titleContentColor = c.label, textContentColor = c.label,
         title = { Text("Note for next time", style = AppType.title) },
         confirmButton = {

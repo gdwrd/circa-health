@@ -132,6 +132,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
@@ -906,7 +907,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     }
 
     confirm?.let { q ->
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { confirm = null },
             title = { Text(q.title) },
             text = { Text(q.text, style = AppType.body) },
@@ -916,7 +917,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     }
 
     if (pickInterval) {
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { pickInterval = false },
             title = { Text("Sync every") },
             text = {
@@ -937,7 +938,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     }
 
     if (pickWriter) {
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { pickWriter = false },
             containerColor = c.card,
             title = { Text("Written by") },
@@ -958,7 +959,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     }
 
     pickCar?.let { devices ->
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { pickCar = null },
             containerColor = c.card,
             title = { Text("Car") },
@@ -982,7 +983,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
 
     if (pickWindow) {
         val cur = (med?.get("medication_window_h") as? JsonPrimitive)?.doubleOrNull?.toInt()
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { pickWindow = false },
             containerColor = c.card,
             title = { Text("Active window") },
@@ -1003,7 +1004,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
 
     if (pickLowStep) {
         val cur = (med?.get("low_step_kind") as? JsonPrimitive)?.contentOrNull
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { pickLowStep = false },
             containerColor = c.card,
             title = { Text("Low-step sessions are") },
@@ -1040,7 +1041,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     addStep?.let { (mgText, from) ->
         val mg = mgText.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 1 && it <= 500 }
         if (pickStepDate) StartDateDialog(from.toString(), { pickStepDate = false }) { pickStepDate = false; addStep = mgText to LocalDate.parse(it) }
-        else AlertDialog(
+        else AlertDialog(properties = GlassDialog,
             onDismissRequest = { addStep = null },
             containerColor = c.background,
             title = { Text("Add dose step") },
@@ -1070,7 +1071,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
     }
 
     scanResults?.let { results ->
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { scanResults = null },
             title = { Text("Select your ring") },
             text = {
@@ -1556,7 +1557,7 @@ private fun StartDateDialog(initial: String, onDismiss: () -> Unit, onPick: (Str
         dayContentColor = c.label, selectedDayContentColor = c.onTint, selectedDayContainerColor = c.tint,
         todayContentColor = c.tint, todayDateBorderColor = c.tint, dividerColor = c.separator,
     )
-    DatePickerDialog(
+    DatePickerDialog(properties = DialogProperties(usePlatformDefaultWidth = false, blurBehindRadius = BLUR_BEHIND),
         onDismissRequest = onDismiss, colors = colors,
         confirmButton = {
             TextButton({ state.selectedDateMillis?.let { onPick(LocalDate.ofEpochDay(it / day).toString()) } ?: onDismiss() }) { Text("Done", color = c.tint) }

@@ -19,16 +19,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -95,11 +97,9 @@ internal fun swell(a: Float, b: Float, c: Float, thick: Float, dp: Float): Path 
     }
 }
 
-/** Today's dot with a thin ring of the card's colour, so that it reads on the swell. */
-private fun DrawScope.dot(at: Offset, r: Dp, ring: Dp, color: Color, card: Color) {
-    drawCircle(card, (r + ring).toPx(), at)
-    drawCircle(color, r.toPx(), at)
-}
+/** Draws [line] with a round gap of radius [r] at each of [dots]: a card is translucent, so a ring in its colour would show on it. */
+internal inline fun DrawScope.around(dots: List<Offset>, r: Float, line: () -> Unit) =
+    clipPath(Path().apply { dots.forEach { addOval(Rect(it, r)) } }, ClipOp.Difference) { line() }
 
 /**
  * The band alone, without a spoken text: whoever draws it says [usualSpoken], as [BandRow] does. With [limits] the two ends of the
@@ -116,9 +116,12 @@ internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, 
         val pad = 7.5.dp.toPx() // the dot and its ring stay inside at both ends
         val y = 10.dp.toPx()
         fun x(f: Float) = pad + f * (size.width - 2 * pad)
-        drawLine(s.outline, Offset(x(0f), y), Offset(x(1f), y), 2.dp.toPx(), StrokeCap.Round)
-        drawPath(swell(x(1 / 3f), x(2 / 3f), y, 9f, density), s.outline)
-        if (value != null) dot(Offset(x(bandPosition(value, usual)), y), 4.5.dp, 2.5.dp, s.primary, s.surfaceContainer)
+        val dot = value?.let { Offset(x(bandPosition(it, usual)), y) }
+        around(listOfNotNull(dot), 7.dp.toPx()) {
+            drawLine(s.outline, Offset(x(0f), y), Offset(x(1f), y), 2.dp.toPx(), StrokeCap.Round)
+            drawPath(swell(x(1 / 3f), x(2 / 3f), y, 9f, density), s.outline)
+        }
+        if (dot != null) drawCircle(s.primary, 4.5.dp.toPx(), dot)
         ends.forEachIndexed { i, t ->
             val w = t.size.width
             val half = 3.dp.toPx()

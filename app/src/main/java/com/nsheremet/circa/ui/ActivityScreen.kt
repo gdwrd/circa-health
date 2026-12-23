@@ -223,7 +223,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
     }
     removing?.let { w ->
         val manual = w["manual"].str() == "true"
-        AlertDialog(
+        AlertDialog(properties = GlassDialog,
             onDismissRequest = { removing = null },
             containerColor = c.card,
             title = { Text(if (manual) "Remove this workout?" else "Not a workout?") },
@@ -269,7 +269,7 @@ private fun AddWorkout(date: LocalDate, onDismiss: () -> Unit, edit: JsonObject?
     val s = on.atTime(start).atZone(zone).toEpochSecond()
     val e = date.atTime(end).atZone(zone).toEpochSecond()
     val future = e > Instant.now().epochSecond
-    AlertDialog(
+    AlertDialog(properties = GlassDialog,
         onDismissRequest = onDismiss, containerColor = c.card,
         title = { Text(if (edit != null) "Edit workout" else "Add a workout") },
         text = {

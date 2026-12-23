@@ -523,7 +523,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
     }
 
     val f = file
-    if (confirm && f != null) AlertDialog(
+    if (confirm && f != null) AlertDialog(properties = GlassDialog,
         onDismissRequest = { confirm = false },
         title = { Text("Install ${f.version}?") },
         text = {
@@ -549,7 +549,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
     )
 
-    if (confirmRescue) AlertDialog(
+    if (confirmRescue) AlertDialog(properties = GlassDialog,
         onDismissRequest = { confirmRescue = false },
         title = { Text("Go to rescue?") },
         text = {
@@ -562,7 +562,7 @@ internal fun RingLabScreen(onBack: () -> Unit) {
         dismissButton = { TextButton({ confirmRescue = false }) { Text("Cancel") } },
     )
 
-    if (confirmDelete > 0) AlertDialog(
+    if (confirmDelete > 0) AlertDialog(properties = GlassDialog,
         onDismissRequest = { confirmDelete = 0 },
         text = { Text("Delete $confirmDelete recording${if (confirmDelete == 1) "" else "s"} from this phone? Share them first if you still need them.") },
         confirmButton = {

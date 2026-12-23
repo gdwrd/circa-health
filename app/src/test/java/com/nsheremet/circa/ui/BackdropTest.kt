@@ -9,7 +9,11 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.PixelCopy
 import android.view.View
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
@@ -33,6 +37,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -177,22 +182,28 @@ class BackdropTest {
         return bmp
     }
 
-    /** Every background in every theme and both colour sources: `primary` and `onSurfaceVariant` keep 4.5:1 on its strongest pixel. */
+    /** Every background in every theme and both colour sources: `primary` and `onSurfaceVariant` keep 4.5:1 on its strongest pixel, on the page and on a card. */
     @Test fun textOnThePageStaysReadable() {
         var kind by mutableStateOf(BackdropKind.None)
         lateinit var view: View
         lateinit var s: ColorScheme
+        var card = Color.Unspecified
         rule.setContent {
             view = LocalView.current
-            AppTheme(dark = false) { s = MaterialTheme.colorScheme; key(kind) { BackdropLayers(kind, Modifier.fillMaxSize()) { clock.floatValue } } }
+            AppTheme(dark = false) { s = MaterialTheme.colorScheme; card = AppTheme.colors.cardFill; key(kind) { BackdropLayers(kind, Modifier.fillMaxSize()) { clock.floatValue } } }
         }
         val dir = File("build/backdrop").apply { mkdirs() }
         val table = StringBuilder()
         val bad = mutableListOf<String>()
         for (own in listOf(true, false)) for (theme in listOf("light", "dark", "black")) for (k in BackdropKind.entries) {
             rule.runOnIdle { ctx.ownColors = own; ctx.themeMode = if (theme == "light") "light" else "dark"; ctx.pureBlack = theme == "black"; kind = k }
-            var tint = 99f; var text = 99f
-            fun on(c: Color) { tint = minOf(tint, contrast(s.primary, c)); text = minOf(text, contrast(s.onSurfaceVariant, c)) }
+            rule.runOnIdle { assertTrue(card.alpha < 1f) }
+            var tint = 99f; var text = 99f; var cardTint = 99f; var cardText = 99f
+            fun on(c: Color) {
+                tint = minOf(tint, contrast(s.primary, c)); text = minOf(text, contrast(s.onSurfaceVariant, c))
+                val pane = card.compositeOver(c)
+                cardTint = minOf(cardTint, contrast(s.primary, pane)); cardText = minOf(cardText, contrast(s.onSurfaceVariant, pane))
+            }
             if (k == BackdropKind.Aurora) rule.runOnIdle {
                 // Robolectric composes it but leaves the shader blank; this is the most it can mix at any moment.
                 val (one, two) = s.auroraLights
@@ -205,10 +216,39 @@ class BackdropTest {
                 if (k != BackdropKind.None) assertTrue("$k $theme drew nothing", px.size > 8)
                 if (t == 9.5f) File(dir, "${k.key}-$theme-${if (own) "circa" else "wallpaper"}.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
-            table.append("%-9s %-9s %-9s primary %.2f  onSurfaceVariant %.2f\n".format(if (own) "circa" else "wallpaper", theme, k, tint, text))
-            if (tint < 4.5f || text < 4.5f) bad += "$k $theme own=$own: $tint, $text"
+            table.append("%-9s %-9s %-9s primary %.2f  onSurfaceVariant %.2f  on a card: primary %.2f  onSurfaceVariant %.2f\n".format(if (own) "circa" else "wallpaper", theme, k, tint, text, cardTint, cardText))
+            if (minOf(tint, text, cardTint, cardText) < 4.5f) bad += "$k $theme own=$own: $tint, $text, on a card $cardTint, $cardText"
         }
         File(dir, "contrast.txt").writeText(table.toString())
         assertTrue("$bad", bad.isEmpty())
+    }
+
+    /** Glass over a red page, solid on None; and the gap round the dot of a usual band shows the page, not a ring in the card's colour. */
+    @Test fun cardsAreGlassAndABandIsCutAtItsDot() {
+        ctx.backdrop = BackdropKind.Drift.key
+        lateinit var view: View
+        lateinit var s: ColorScheme
+        rule.setContent {
+            view = LocalView.current
+            AppTheme(dark = false) {
+                s = MaterialTheme.colorScheme
+                Column(Modifier.fillMaxSize().background(Color.Red)) {
+                    InsetCard { Box(Modifier.height(100.dp)) }
+                    Group { Box(Modifier.height(100.dp)) }
+                    UsualBand(54.0, 52.0..56.0, Modifier.size(104.dp, 20.dp)) // the dot in the middle, on the thick part
+                }
+            }
+        }
+        fun at(bmp: Bitmap, x: Float, y: Float) = Color(bmp.getPixel((x * 2).toInt(), (y * 2).toInt())) // xhdpi: 2 px a dp
+        fun near(a: Color, b: Color) = listOf(a.red - b.red, a.green - b.green, a.blue - b.blue).all { kotlin.math.abs(it) < 0.02f }
+        var bmp = picture(view)
+        listOf(50f, 150f).forEach { assertTrue(near(s.surfaceContainer.copy(alpha = 0.7f).compositeOver(Color.Red), at(bmp, 180f, it))) }
+        assertTrue(near(s.outlineVariant, at(bmp, 180f, 0.5f)))
+        assertTrue(near(s.primary, at(bmp, 52f, 210f)))
+        assertTrue(near(Color.Red, at(bmp, 52f + 5.75f, 210f)))
+        assertTrue(near(s.outline, at(bmp, 52f + 8.5f, 210f)))
+        rule.runOnIdle { ctx.backdrop = BackdropKind.None.key }
+        bmp = picture(view)
+        listOf(0.5f, 50f, 100.5f, 150f).forEach { assertEquals(s.surfaceContainer, at(bmp, 180f, it)) }
     }
 }

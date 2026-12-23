@@ -86,7 +86,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -103,6 +111,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import com.nsheremet.circa.Prefs.backdrop
 import com.nsheremet.circa.Prefs.ownColors
 import com.nsheremet.circa.Prefs.pureBlack
 import com.nsheremet.circa.Prefs.themeMode
@@ -119,14 +129,17 @@ import kotlin.math.roundToInt
 
 /** One-file design system: Material 3 Expressive roles as tokens, type scale, shapes, spacing and the shared composables. */
 
-/** The colour tokens the screens read, all taken from the roles of [s]. */
+/** The colour tokens the screens read, all taken from the roles of [s]; [glass] is false on the background None, where every surface is solid. */
 @Immutable
-class AppColors(s: ColorScheme) {
+class AppColors(s: ColorScheme, val glass: Boolean) {
     /** A tone of `primary`: 0 is the track fill, 1 is `primary` itself. */
     private val step = { t: Float -> lerp(s.surfaceContainerHighest, s.primary, t) }
 
     val background = s.surface
+    /** The solid tone of dialogs and of whatever is mixed with a card; a card itself is drawn by [glass]. */
     val card = s.surfaceContainer
+    val cardFill = if (glass) card.copy(alpha = 0.7f) else card
+    val cardEdge = if (glass) s.outlineVariant else Color.Transparent
     val label = s.onSurface
     val secondaryLabel = s.onSurfaceVariant
     val separator = s.outlineVariant
@@ -331,7 +344,7 @@ fun AppTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> U
     val reduceMotion = remember { animationsOff(ctx) }
     MaterialExpressiveTheme(colorScheme = scheme, typography = AppTypography) {
         CompositionLocalProvider(
-            LocalColors provides AppColors(scheme),
+            LocalColors provides AppColors(scheme, BackdropKind.of(ctx.backdrop) != BackdropKind.None),
             LocalContentColor provides scheme.onSurface,
             LocalReduceMotion provides reduceMotion,
             content = content,
@@ -345,11 +358,30 @@ fun Hairline(modifier: Modifier = Modifier) {
     if (!LocalInGroup.current) Box(modifier.fillMaxWidth().height(0.5.dp).background(AppTheme.colors.separator))
 }
 
-/** Rounded card on [color], no stroke and no elevation; the one emphasised card of a screen passes a container role, and its text follows. */
+/** A pane of a card or a grouped row: the fill and a 1 dp edge inside it, two plain draws without a layer or a blur. */
+internal fun DrawScope.pane(c: AppColors, shape: Shape, at: Offset = Offset.Zero, size: Size = this.size) = translate(at.x, at.y) {
+    drawOutline(shape.createOutline(size, layoutDirection, this), c.cardFill)
+    val line = 1.dp.toPx()
+    if (c.glass && size.minDimension > line) translate(line / 2, line / 2) {
+        drawOutline(shape.createOutline(Size(size.width - line, size.height - line), layoutDirection, this), c.cardEdge, style = Stroke(line))
+    }
+}
+
+/** What a card stands on, for one that is not an [InsetCard] or a [Group]: use it in place of `clip(shape).background(card)`. */
+@Composable
+internal fun Modifier.glass(shape: Shape = AppShape.card): Modifier = AppTheme.colors.let { c -> clip(shape).drawBehind { pane(c, shape) } }
+
+internal val BLUR_BEHIND = 10.dp
+
+/** For the `properties` of every dialog: the page behind it is blurred where the phone can do that, else only dimmed. */
+internal val GlassDialog = DialogProperties(blurBehindRadius = BLUR_BEHIND)
+
+/** Rounded card: glass over the page's background, or solid on [color] when that is a container role, as the one emphasised card of a screen; its text follows. */
 @Composable
 fun InsetCard(modifier: Modifier = Modifier, color: Color = AppTheme.colors.card, content: @Composable ColumnScope.() -> Unit) {
     CompositionLocalProvider(LocalContentColor provides contentColorFor(color)) {
-        Column(modifier.fillMaxWidth().clip(AppShape.card).background(color), content = content)
+        val back = if (color == AppTheme.colors.card) Modifier.glass() else Modifier.clip(AppShape.card).background(color)
+        Column(modifier.fillMaxWidth().then(back), content = content)
     }
 }
 

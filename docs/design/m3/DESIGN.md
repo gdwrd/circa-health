@@ -21,7 +21,8 @@ Five rules follow from it.
 2. **Approximately, honestly.** An estimate says it is one. A measured value does not need to.
 3. **One day, one axis.** Everything that happened in a day stands on one axis from 00 to 24, with now marked on it.
 4. **A word before a number.** "Steady", "in your usual", "a little above" come first; the figure is second.
-5. **Calm.** Things move once, when new data arrives. Nothing loops, bounces, celebrates or scolds.
+5. **Calm.** Things move once, when new data arrives. Nothing on a page loops, bounces, celebrates or scolds; only the
+   background behind the pages moves, slowly.
 
 ## The four signature elements
 
@@ -127,6 +128,25 @@ are in `docs/PLAN19.md`, section 3; the shared pieces are in `ui/Plot.kt`.
 - A chart is drawn at once and does not move. For TalkBack it is one element with one sentence.
 - A chart without data is one sentence, with no axes.
 
+## Background and glass
+
+Set by the user's order of 2026-12-23: live backgrounds, and blur and glass in the interface. These rules replace "nothing
+loops", "no stroke on cards" and "cards are solid container tones". Where fast and pretty pull against each other, fast wins.
+
+- **The background** (`ui/Backdrop.kt`) is one of Horizon, Drift, Tide, Contours, Aurora or None, chosen in Appearance. It
+  stands still 30 s after the last touch, in battery saver, with the system's animations off and behind other apps.
+- **Real blur is in one place in the app's own window**: the floating toolbar blurs the page's content under it (20 dp) and
+  lays `surfaceContainerHighest` at 75 % over it. It never blurs the background, so a still page costs it nothing. In
+  battery saver, with animations off or before Android 12L (API 32) it is the same tone at 95 % without blur.
+- **Cards and grouped rows** have the look of glass without blur: `surfaceContainer` at 70 % with a 1 dp `outlineVariant`
+  edge inside it, both plain draws without a layer. Text on them keeps at least 4.5:1 at the strongest spot of every
+  background (`BackdropTest` computes it); if a new background breaks that, the fill gets denser, the text keeps its colour.
+- **Solid stay** the coloured cards (`primaryContainer`, `secondaryContainer`), selected states, dialogs and sheets.
+- **Behind a dialog** the system blurs the page (10 dp) where the phone can do it, and always dims it. A sheet only dims it.
+- **Nothing is painted in the card's colour to hide a line.** The dot of a usual band or of a rail cuts its line with a gap.
+- **Never blurred**: cards, rows, charts, text, the background, anything that animates.
+- With None every surface is solid and has no edge.
+
 ## Motion
 
 - **Settle** (the one signature motion): when new data arrives the stroke draws along its track on the spatial
@@ -139,11 +159,11 @@ are in `docs/PLAN19.md`, section 3; the shared pieces are in `ui/Plot.kt`.
 
 | Need | Component |
 |---|---|
-| Navigation between the five tabs | floating toolbar, bottom centre; five icons, the selected one a `primary` pill with its label; content scrolls under it. The Today icon is the open ring |
+| Navigation between the five tabs | floating toolbar, bottom centre; five icons, the selected one a `primary` pill with its label; content scrolls under it, blurred. The Today icon is the open ring |
 | Title | large flexible top app bar with a subtitle (the date and "synced 19:32"); it collapses on scroll. Actions are round tonal icon buttons. Back is an arrow button, never a text label |
 | Heart · Stress · Mind, Charts · Insights, 30 D · 90 D · 1 Y, System · Light · Dark | connected button group; one size everywhere |
-| Lists (vitals, workouts, settings) | grouped list: rows in one group 2 dp apart, outer corners 24 dp, inner corners 4 dp, `surfaceContainer`; leading 40 dp circle with an icon (a diary row: a notch and a plain icon), trailing value, chevron or switch (with icon in the thumb) |
-| Cards | 28 dp corners, no stroke, no shadow; separated by container tone. Page `surface`, cards `surfaceContainer`, the one emphasised card of a screen `primaryContainer` or `secondaryContainer` |
+| Lists (vitals, workouts, settings) | grouped list: rows in one group 2 dp apart, outer corners 24 dp, inner corners 4 dp, `surfaceContainer` as glass; leading 40 dp circle with an icon (a diary row: a notch and a plain icon), trailing value, chevron or switch (with icon in the thumb) |
+| Cards | 28 dp corners, no shadow; glass with a 1 dp edge (see "Background and glass"). Page `surface`, cards `surfaceContainer`, the one emphasised card of a screen `primaryContainer` or `secondaryContainer` |
 | Section header | title-small in `primary`, 20 dp from the edge, above its group |
 | Main action of a screen | one filled button (`primary`); others tonal or text |
 | Filters and tags | filter and assist chips, one height (32 dp) |

@@ -513,7 +513,7 @@ private fun EditNight(ses: JsonObject?, date: LocalDate, onDismiss: () -> Unit, 
     var picking by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    AlertDialog(
+    AlertDialog(properties = GlassDialog,
         onDismissRequest = onDismiss, containerColor = c.card,
         title = { Text("Edit this night") },
         text = {

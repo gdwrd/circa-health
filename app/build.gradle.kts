@@ -73,6 +73,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.glance.appwidget)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
     implementation(libs.play.services.location)
     implementation(libs.litertlm.android)
     implementation(libs.koog.openai.client)

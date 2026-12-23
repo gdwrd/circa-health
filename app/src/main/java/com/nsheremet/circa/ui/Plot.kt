@@ -520,9 +520,12 @@ internal class PanelScope(
      */
     fun rail(marks: List<Mark>, thick: ClosedFloatingPointRange<Float>? = null, join: Boolean = false, bracket: Block? = null) {
         val y = area.center.y
-        drawLine(colors.outline, Offset(area.left, y), Offset(area.right, y), 2.dp.toPx(), StrokeCap.Round)
-        if (thick != null) drawPath(swell(x(thick.start), x(thick.endInclusive), y, 9f, density), colors.outline)
-        if (join && marks.size > 1) drawLine(colors.tertiary, Offset(x(marks.first().x), y), Offset(x(marks.last().x), y), 4.dp.toPx())
+        val dots = marks.map { Offset(x(it.x), y) }
+        around(dots, 7.dp.toPx()) {
+            drawLine(colors.outline, Offset(area.left, y), Offset(area.right, y), 2.dp.toPx(), StrokeCap.Round)
+            if (thick != null) drawPath(swell(x(thick.start), x(thick.endInclusive), y, 9f, density), colors.outline)
+            if (join && marks.size > 1) drawLine(colors.tertiary, dots.first(), dots.last(), 4.dp.toPx())
+        }
         val low = y + 12.dp.toPx()
         if (bracket != null) {
             val path = Path().apply {
@@ -530,10 +533,11 @@ internal class PanelScope(
             }
             drawPath(path, colors.of(bracket.tone), style = Stroke(1.5.dp.toPx()))
         }
-        marks.forEach { m ->
-            val at = Offset(x(m.x), y)
-            drawCircle(colors.surfaceContainer, 7.dp.toPx(), at)
-            if (m.hollow) drawCircle(colors.of(m.tone), 4.dp.toPx(), at, style = Stroke(2.dp.toPx())) else drawCircle(colors.of(m.tone), 5.dp.toPx(), at)
+        marks.forEachIndexed { i, m ->
+            // Of two dots that touch, the later one cuts the earlier.
+            around(dots.drop(i + 1), 7.dp.toPx()) {
+                if (m.hollow) drawCircle(colors.of(m.tone), 4.dp.toPx(), dots[i], style = Stroke(2.dp.toPx())) else drawCircle(colors.of(m.tone), 5.dp.toPx(), dots[i])
+            }
         }
         marks.forEach { label(it.text, x(it.x), y, 8.dp) }
         if (bracket != null) label(bracket.word, x((bracket.from + bracket.to) / 2), low, 2.dp, below = true)

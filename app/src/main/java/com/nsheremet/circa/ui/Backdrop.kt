@@ -112,7 +112,8 @@ internal fun Backdrop(clock: MutableFloatState = remember { mutableFloatStateOf(
     }
 }
 
-private fun still(ctx: Context) = animationsOff(ctx) || (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
+/** Nothing moves and nothing is blurred: the system's animations are off, or battery saver is on. */
+internal fun still(ctx: Context) = animationsOff(ctx) || (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
 
 /** [kind] as it stands at [time], in any size: the page and the previews in Appearance are the same drawing. */
 @Composable

@@ -42,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -116,13 +115,17 @@ internal val LocalInGroup = compositionLocalOf { false }
 /** Grouped list: every direct child is a row on its own tone, 2 dp apart; only the group's outer corners are large, whichever rows are shown. */
 @Composable
 internal fun Group(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val color = AppTheme.colors.card
+    val c = AppTheme.colors
     var rows by remember { mutableStateOf(emptyList<Pair<Int, Int>>()) } // top and height of each row
     CompositionLocalProvider(LocalInGroup provides true) {
         Layout(
             content,
             modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).drawBehind {
-                rows.forEach { (top, height) -> drawRoundRect(color, Offset(0f, top.toFloat()), Size(size.width, height.toFloat()), CornerRadius(4.dp.toPx())) }
+                rows.forEachIndexed { i, (top, height) ->
+                    // The edge line follows the group's own corners.
+                    val (up, down) = (if (i == 0) 24.dp else 4.dp) to (if (i == rows.lastIndex) 24.dp else 4.dp)
+                    pane(c, RoundedCornerShape(up, up, down, down), Offset(0f, top.toFloat()), Size(size.width, height.toFloat()))
+                }
             },
         ) { measurables, constraints ->
             val shown = measurables.map { it.measure(constraints.copy(minHeight = 0)) }.filter { it.height > 0 }

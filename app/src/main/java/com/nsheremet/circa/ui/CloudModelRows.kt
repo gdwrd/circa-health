@@ -109,7 +109,7 @@ private fun ModelPicker(provider: String, key: String, current: String, onDismis
             error = e.message ?: "Failed"
         }
     }
-    AlertDialog(
+    AlertDialog(properties = GlassDialog,
         onDismissRequest = onDismiss,
         containerColor = c.card,
         title = { Text("Model") },
