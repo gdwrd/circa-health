@@ -122,8 +122,8 @@ import kotlin.math.roundToInt
 
 // AI6: the Reports page. Each `/report` card shows its written note (reports.json, when its hash still matches) or its fallback.
 
-/** [written] is the model's note, null when the card shows its [fallback]; [pending]: reports.json has no entry (not written yet); [date]: the report's day. */
-internal data class ReportCard(val kind: String, val verdict: String?, val advice: List<String>, val fallback: String, val written: String?, val pending: Boolean, val date: LocalDate, val facts: List<String> = emptyList()) {
+/** [written] is the model's note, null when the card shows its [fallback]; [pending]: reports.json has no entry (not written yet); [date]: the report's day; [writer]: the stored entry's, null when unknown. */
+internal data class ReportCard(val kind: String, val verdict: String?, val advice: List<String>, val fallback: String, val written: String?, val pending: Boolean, val date: LocalDate, val facts: List<String> = emptyList(), val writer: String? = null) {
     val note get() = written ?: fallback
 }
 
@@ -169,7 +169,7 @@ private fun weekRange(start: String): String {
 }
 
 /** The reply's cards with their stored notes, `saved` keyed `"<day>/<kind>"`. */
-private fun cardsOf(o: JsonObject, day: String, saved: JsonObject?): List<ReportCard> =
+internal fun cardsOf(o: JsonObject, day: String, saved: JsonObject?): List<ReportCard> =
     (o["cards"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map { c ->
         val kind = (c["kind"] as? JsonPrimitive)?.content.orEmpty()
         val fallback = (c["fallback"] as? JsonPrimitive)?.content.orEmpty()
@@ -177,8 +177,14 @@ private fun cardsOf(o: JsonObject, day: String, saved: JsonObject?): List<Report
         val e = saved?.get("$day/$kind") as? JsonObject
         ReportCard(kind, (c["verdict"] as? JsonPrimitive)?.contentOrNull, (c["advice"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
             fallback, (e?.get("text") as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() && it != fallback }, e == null || (e["text"] as? JsonPrimitive)?.content.isNullOrEmpty(), LocalDate.parse(day),
-            (c["facts"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty())
+            (c["facts"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(), (e?.get("writer") as? JsonPrimitive)?.contentOrNull)
     }
+
+/** Whether the phone wrote a note among [cards] and [updates] and no cloud model had a part in the others ("none": a fallback). An unknown writer counts as cloud. */
+internal fun writtenOnPhone(cards: List<ReportCard>, updates: List<JsonObject>): Boolean {
+    val writers = cards.filter { !it.pending }.map { it.writer } + updates.map { (it["writer"] as? JsonPrimitive)?.contentOrNull }
+    return "phone" in writers && writers.all { it == "phone" || it == "none" }
+}
 
 /** [date]'s cards, or null when the backend gave nothing (not even a cached reply). */
 internal suspend fun loadReport(ctx: Context, date: LocalDate = LocalDate.now()): Pair<JsonElement, List<ReportCard>>? =
@@ -916,7 +922,7 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onSettings: () -> U
                 )
             }
         }
-        if (ctx.reportProvider == "phone" && list.any { it.written != null }) item { // a cloud note did leave the device
+        if (writtenOnPhone(listOf(hero) + rest + weekList.filter { it.kind == "week_overview" }, updates(saved, date.toString()))) item {
             Text(
                 "Written on this phone by Gemma. Nothing left the device.", style = AppType.footnote, color = c.secondaryLabel,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpace.xl),

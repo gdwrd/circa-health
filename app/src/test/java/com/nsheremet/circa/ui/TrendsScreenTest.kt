@@ -84,6 +84,7 @@ class TrendsScreenTest {
 
     @Test fun theWeekComesFirstAndOpensItsReport() {
         show()
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("Resting heart rate, last 7 days", substring = true).fetchSemanticsNodes().isNotEmpty() } // the rows come last
         rule.onNodeWithText("one metric over time").assertIsNotDisplayed()
         rule.onNodeWithContentDescription("Resting heart rate, last 7 days, average", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Against the week before: Sleep up 2 · Readiness down 1 · Activity the same").assertExists()

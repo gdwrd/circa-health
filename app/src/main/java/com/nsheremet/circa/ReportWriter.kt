@@ -120,19 +120,22 @@ internal fun keepDays(reports: Map<String, JsonElement>, date: LocalDate) =
  * DT1: the [cards] of [date]'s `/report` to write. A card with an entry is never rewritten; nothing is written until the
  * `night` card is in, unless [force].
  * RG1: [force] (Regenerate) also returns each of [date]'s card entries (never `update-*`) rebuilt from its stored inputs
- * with its `at`; an entry without inputs takes them from its `/report` card once.
+ * with its `at`; an entry without inputs takes them from its `/report` card once. Without [force] this holds for the
+ * [isBlank] entries only: a killed Regenerate left them.
  */
 internal fun toWrite(reports: Map<String, JsonElement>, date: String, cards: List<JsonObject>, force: Boolean): List<JsonObject> {
     val fresh = if (!force && cards.none { it.str("kind") == "night" }) emptyList() else cards.filter { "$date/${it.str("kind")}" !in reports }
-    if (!force) return fresh
     val byKind = cards.associateBy { it.str("kind") }
-    return reports.filterKeys { it.startsWith("$date/") && !it.startsWith("$date/update-") }.mapNotNull { (k, e) ->
+    return reports.filter { (k, e) -> k.startsWith("$date/") && !k.startsWith("$date/update-") && (force || isBlank(e)) }.mapNotNull { (k, e) ->
         val kind = k.substringAfter('/')
         val entry = e as? JsonObject ?: return@mapNotNull null
         val inputs = if ("facts" in entry) entry else byKind[kind] ?: return@mapNotNull null
         JsonObject(inputs + listOfNotNull("kind" to JsonPrimitive(kind), entry["at"]?.let { "at" to it }))
     } + fresh
 }
+
+/** An entry whose text Regenerate emptied and no note has filled yet: it counts as missing. */
+private fun isBlank(entry: JsonElement) = entry is JsonObject && entry.str("text").isEmpty()
 
 /** FN2: a quiet card has nothing new; its fallback is the note and the model is not called. */
 internal fun isQuiet(card: JsonObject) = (card["quiet"] as? JsonPrimitive)?.content == "true"
@@ -145,9 +148,8 @@ internal fun writerReady(ctx: Context): Boolean = ctx.reportProvider.let { p ->
     if (p == "phone") reportModel(ctx).exists() else ctx.cloudKey(p).isNotEmpty() && ctx.cloudModel(p).isNotEmpty()
 }
 
-/** CW3: runs [block] with the chosen writer's `(system, user) -> reply`: one LiteRT engine on the phone, else [cloudNote]. */
-private suspend fun <T> withWriter(ctx: Context, block: suspend (suspend (String, String) -> String) -> T): T {
-    val p = ctx.reportProvider
+/** CW3: runs [block] with the writer [p]'s `(system, user) -> reply`: one LiteRT engine on the phone, else [cloudNote]. */
+private suspend fun <T> withWriter(ctx: Context, p: String, block: suspend (suspend (String, String) -> String) -> T): T {
     if (p != "phone") return block { system, user -> cloudNote(p, ctx.cloudKey(p), ctx.cloudModel(p), system, user) }
     return Engine(EngineConfig(modelPath = reportModel(ctx).path, backend = Backend.CPU())).use { engine ->
         engine.initialize()
@@ -163,8 +165,8 @@ private val writing = Mutex()
 
 /**
  * Writes the notes of today's `/report` cards that have none yet ([toWrite]) into `filesDir/reports.json`
- * (`{"date/kind": {"hash", "text", "at", "advice", "verdict", "facts", "fallback", "quiet"}}`; text is the card's fallback
- * when a check failed). [force] blanks today's card texts first and rewrites them from the stored inputs, keeping `at`.
+ * (`{"date/kind": {"hash", "text", "at", "advice", "verdict", "facts", "fallback", "quiet", "writer"}}`; text is the card's
+ * fallback when a check failed). [force] blanks today's card texts first and rewrites them from the stored inputs, keeping `at`.
  * Returns the Sync log line, or null when the writer is off or not ready ([writerReady]) or nothing changed. Blocks for seconds a card.
  */
 internal suspend fun writeReports(ctx: Context, force: Boolean = false): String? = writing.withLock { writeLocked(ctx, force) }
@@ -186,10 +188,14 @@ private suspend fun writeLocked(ctx: Context, force: Boolean): String? {
 /** LW4: the Monday that starts the last finished Mon to Sun week before [today]. */
 internal fun lastWeekStart(today: LocalDate): LocalDate = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(1)
 
-/** LW4: the week [start]'s [cards] to write: all of them once, never again unless [force] (then RG1's rule, [toWrite]). */
+/** LW4: the week [start] is stored and none of its texts is [isBlank]. */
+internal fun weekDone(weeks: Map<String, JsonElement>, start: String): Boolean =
+    weeks.filterKeys { it.startsWith("$start/") }.values.let { w -> w.isNotEmpty() && w.none(::isBlank) }
+
+/** LW4: the week [start]'s [cards] to write: all of them once, then only the [isBlank] ones unless [force] (then RG1's rule, [toWrite]). */
 internal fun weekToWrite(weeks: Map<String, JsonElement>, start: String, cards: List<JsonObject>, force: Boolean): List<JsonObject> = when {
-    force -> toWrite(weeks, start, cards, true)
-    weeks.keys.any { it.startsWith("$start/") } -> emptyList()
+    // A week has no `night` card, so without [force] this returns the blank entries and no new card.
+    force || weeks.keys.any { it.startsWith("$start/") } -> toWrite(weeks, start, cards, force)
     else -> cards
 }
 
@@ -204,7 +210,7 @@ internal suspend fun writeWeek(ctx: Context, force: Boolean = false): String? = 
     val file = File(ctx.filesDir, "weeks.json")
     val weeks = runCatching { Json.parseToJsonElement(file.readText()).jsonObject }.getOrDefault(JsonObject(emptyMap())).toMutableMap()
     // Battery: the week is stored already, no need to ask the backend.
-    if (!force && weeks.keys.any { it.startsWith("${lastWeekStart(LocalDate.now())}/") }) return@withLock null
+    if (!force && weekDone(weeks, lastWeekStart(LocalDate.now()).toString())) return@withLock null
     val reply = Api.reportWeek(ctx) ?: return@withLock null
     val start = (reply["start"] as? JsonPrimitive)?.content ?: return@withLock null
     val todo = weekToWrite(weeks, start, (reply["cards"] as? JsonArray).orEmpty().map { it.jsonObject }, force)
@@ -220,6 +226,7 @@ private suspend fun writeCards(ctx: Context, file: File, reports: MutableMap<Str
                                todo: List<JsonObject>, force: Boolean, label: String): String? {
     if (todo.isEmpty()) return null
     val name = ctx.reportName
+    val provider = ctx.reportProvider
     // Through a rename: a killed worker keeps what it wrote and the page never reads half a file.
     val save = { File(file.path + ".tmp").apply { writeText(JsonObject(reports).toString()) }.renameTo(file); Unit }
     val old = reports.toMap()
@@ -229,8 +236,8 @@ private suspend fun writeCards(ctx: Context, file: File, reports: MutableMap<Str
     }
     val t0 = SystemClock.elapsedRealtime()
     val (quiet, loud) = todo.partition(::isQuiet)
-    quiet.forEach { reports["$date/${it.str("kind")}"] = cardEntry(name, it, null); save() }
-    val (fallbacks, failed) = if (loud.isEmpty()) 0 to emptyList() else withWriter(ctx) { noteCards(name, date, loud, reports, old, it, save) }
+    quiet.forEach { reports["$date/${it.str("kind")}"] = cardEntry(name, it, null, "none"); save() }
+    val (fallbacks, failed) = if (loud.isEmpty()) 0 to emptyList() else withWriter(ctx, provider) { noteCards(name, date, loud, reports, old, it, save, provider) }
     return String.format(Locale.ROOT, "%s: wrote %d cards for %s in %.1f s, %d fallbacks, %d quiet",
         label, todo.size - failed.size, date, (SystemClock.elapsedRealtime() - t0) / 1000.0, fallbacks, quiet.size) +
         if (failed.isEmpty()) "" else ", ${failed.size} failed: ${failed.first()}"
@@ -238,26 +245,32 @@ private suspend fun writeCards(ctx: Context, file: File, reports: MutableMap<Str
 
 /**
  * Card [c]'s entry; [note] null: the fallback. at and advice (DT3): an update's `since` and `given` start from the morning
- * card; a rewrite keeps the card's `at`. The inputs (RG1) let Regenerate rewrite the same card later.
+ * card; a rewrite keeps the card's `at`. The inputs (RG1) let Regenerate rewrite the same card later. [writer]: [writerOf].
  */
-private fun cardEntry(name: String, c: JsonObject, note: String?): JsonObject {
+private fun cardEntry(name: String, c: JsonObject, note: String?, writer: String): JsonObject {
     val verdict = (c["verdict"] as? JsonPrimitive)?.contentOrNull
     val facts = c.strings("facts")
     val advice = c.strings("advice")
     return JsonObject(mapOf("hash" to JsonPrimitive(reportHash(name, verdict, facts, advice)),
         "text" to JsonPrimitive(note ?: c.str("fallback")), "at" to JsonPrimitive(c.long("at") ?: (System.currentTimeMillis() / 1000)),
         "advice" to JsonArray(advice.map { JsonPrimitive(it) }), "verdict" to JsonPrimitive(verdict), "facts" to JsonArray(facts.map { JsonPrimitive(it) }),
-        "fallback" to JsonPrimitive(c.str("fallback")), "quiet" to JsonPrimitive(isQuiet(c))))
+        "fallback" to JsonPrimitive(c.str("fallback")), "quiet" to JsonPrimitive(isQuiet(c)), "writer" to JsonPrimitive(writer)))
 }
 
 /**
- * CW3: writes each of [loud] into [reports] from [note] through [checkedNote] (the fallback when a check fails), calling
+ * An entry's `writer`: the [provider] that wrote [note], or "none" for a fallback no cloud model had a part in. A cloud
+ * provider whose reply was rejected is still named: it was sent the facts.
+ */
+private fun writerOf(provider: String, note: String?) = if (note == null && provider == "phone") "none" else provider
+
+/**
+ * CW3: writes each of [loud] into [reports] from [provider]'s [note] through [checkedNote] (the fallback when a check fails), calling
  * [save] after every card. A card whose [note] fails ([cloudNote]'s IllegalStateException; LiteRT's own exceptions end
  * the write as before) stores nothing, so the next sync tries again; a forced rewrite gets its [old] entry back.
  * Returns the fallback count and the failures' short reasons.
  */
 internal suspend fun noteCards(name: String, date: String, loud: List<JsonObject>, reports: MutableMap<String, JsonElement>,
-                               old: Map<String, JsonElement>, note: suspend (String, String) -> String, save: () -> Unit): Pair<Int, List<String>> {
+                               old: Map<String, JsonElement>, note: suspend (String, String) -> String, save: () -> Unit, provider: String): Pair<Int, List<String>> {
     var fallbacks = 0
     val failed = mutableListOf<String>()
     for (c in loud) {
@@ -273,7 +286,7 @@ internal suspend fun noteCards(name: String, date: String, loud: List<JsonObject
         }
         val checked = checkedNote(reply, facts, advice)
         if (checked == null) fallbacks++
-        reports[key] = cardEntry(name, c, checked)
+        reports[key] = cardEntry(name, c, checked, writerOf(provider, checked))
         save() // after every card
     }
     return fallbacks to failed
@@ -296,8 +309,9 @@ internal fun givenAdvice(reports: Map<String, JsonElement>, date: String): List<
 internal fun dayAdvice(reports: Map<String, JsonElement>, date: String): List<String> =
     reports.filterKeys { it.startsWith("$date/") }.values.flatMap { (it as? JsonObject)?.strings("advice").orEmpty() }.distinct()
 
-internal fun updateEntry(at: Long, text: String, advice: List<String>, evening: Boolean) = JsonObject(mapOf(
-    "at" to JsonPrimitive(at), "text" to JsonPrimitive(text), "advice" to JsonArray(advice.map { JsonPrimitive(it) }), "evening" to JsonPrimitive(evening)))
+internal fun updateEntry(at: Long, text: String, advice: List<String>, evening: Boolean, writer: String? = null) = JsonObject(mapOf(
+    "at" to JsonPrimitive(at), "text" to JsonPrimitive(text), "advice" to JsonArray(advice.map { JsonPrimitive(it) }), "evening" to JsonPrimitive(evening)) +
+    listOfNotNull(writer?.let { "writer" to JsonPrimitive(it) }))
 
 /** System instruction for an update note; [since] and [now] are `HH:mm`. */
 internal fun updateSystem(name: String, since: String, now: String, evening: Boolean) = buildString {
@@ -336,7 +350,7 @@ private fun clock(s: Long) = hhmm.format(Instant.ofEpochSecond(s).atZone(ZoneId.
 
 /**
  * DT3 ("Update me", and the automatic [evening] entry): `/report/update` from the last note, then one note stored as
- * `"date/update-<at>": {at, text, advice, evening}` in `reports.json` (text is the fallback when a check failed).
+ * `"date/update-<at>": {at, text, advice, evening, writer}` in `reports.json` (text is the fallback when a check failed).
  * Returns the backend's reply (`nothing_new` true: nothing is written), or null when the writer is off or not ready,
  * the backend did not answer or the cloud call failed. Blocks for seconds.
  */
@@ -356,13 +370,14 @@ internal suspend fun writeUpdate(ctx: Context, evening: Boolean = false): JsonOb
     val times = listOf(clock(since), clock(at))
     val earlier = listOfNotNull((reports["$date/today"] as? JsonObject)?.str("text")) + updates(reports, date).map { it.str("text") }
     val system = updateSystem(ctx.reportName, times[0], times[1], (reply["evening"] as? JsonPrimitive)?.content == "true")
+    val provider = ctx.reportProvider
     val note = try {
         // The two times are in the instruction, so they may appear in the note.
-        withWriter(ctx) { checkedNote(it(system, updatePrompt(earlier, given, facts, advice)), facts + times, advice) }
+        withWriter(ctx, provider) { checkedNote(it(system, updatePrompt(earlier, given, facts, advice)), facts + times, advice) }
     } catch (e: IllegalStateException) {
         return@withLock null // a cloud failure stores nothing: the next try writes it
     }
-    reports["$date/update-$at"] = updateEntry(at, note ?: reply.str("fallback"), advice, evening)
+    reports["$date/update-$at"] = updateEntry(at, note ?: reply.str("fallback"), advice, evening, writerOf(provider, note))
     File(ctx.filesDir, "reports.json.tmp").apply { writeText(JsonObject(reports).toString()) }.renameTo(file)
     reply
 }

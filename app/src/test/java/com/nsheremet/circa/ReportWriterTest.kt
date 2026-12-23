@@ -158,6 +158,15 @@ class ReportDaysTest {
         assertEquals("New.", (c["fallback"] as JsonPrimitive).content)
     }
 
+    // A killed Regenerate leaves the text empty: the next run writes that card from its stored inputs, a written one stays.
+    @Test fun blankedEntryIsWrittenAgain() {
+        val blank = JsonObject(stored + ("text" to JsonPrimitive("")))
+        val c = toWrite(mapOf("$d/today" to blank, "$d/night" to stored), d, cards("night") + newCard, false).single()
+        assertEquals("today", (c["kind"] as JsonPrimitive).content)
+        assertEquals(listOf("HRV 43 ms"), facts(c))
+        assertEquals(JsonPrimitive(1794700000), c["at"])
+    }
+
     @Test fun waitsForNight() =
         assertEquals(emptyList<String>(), kinds(toWrite(emptyMap(), "2026-11-15", cards("yesterday", "week"), false)))
 
@@ -216,6 +225,17 @@ class ReportWeekTest {
         assertEquals(JsonPrimitive(1794500000), c["at"])
     }
 
+    @Test fun blankedWeekEntryIsWrittenAgain() {
+        val blanked = stored + ("$start/week_body" to JsonObject(stored.values.single() + ("text" to JsonPrimitive(""))))
+        val c = weekToWrite(blanked, start, kinds.map { card(it, "Slept 8 h a night") }, false).single()
+        assertEquals("week_body", (c["kind"] as JsonPrimitive).content)
+        assertEquals(listOf("Slept 7 h 2 min a night"), facts(c))
+        assertEquals(JsonPrimitive(1794500000), c["at"])
+        assertFalse(weekDone(blanked, start)) // or the sync would not even ask for the week
+        assertTrue(weekDone(stored, start))
+        assertFalse(weekDone(stored, "2026-11-16"))
+    }
+
     // weeks.json never goes through keepDays: a week from months ago is still there and still counts as written.
     @Test fun oldWeekKeptAndNotRewritten() {
         val old = mapOf("2026-01-05/week_overview" to JsonPrimitive(1))
@@ -244,10 +264,11 @@ class ReportWriterTest {
         var saves = 0
         val (fallbacks, failed) = noteCards("", "d", listOf(card("today"), card("night"), card("body")), reports, mapOf("d/night" to old),
             { system, _ -> when { "stands out this morning" in system -> error("401 Invalid API key"); "unusual" in system -> error("429 Rate limited"); else -> "Too short." } },
-            { saves++ })
+            { saves++ }, "openai")
         assertFalse("d/today" in reports)
         assertEquals(old, reports["d/night"])
         assertEquals("Fallback body.", (reports["d/body"] as JsonObject)["text"]!!.let { (it as JsonPrimitive).content })
+        assertEquals(JsonPrimitive("openai"), (reports["d/body"] as JsonObject)["writer"]) // the reply was rejected, the facts were still sent
         assertEquals(1, fallbacks)
         assertEquals(listOf("401 Invalid API key", "429 Rate limited"), failed)
         assertEquals(2, saves)

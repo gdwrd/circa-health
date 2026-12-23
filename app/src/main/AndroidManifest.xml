@@ -51,8 +51,10 @@
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
+        <!-- configChanges: a rotation, a fold or the evening theme must not end a breathing session or a Ring lab job -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>

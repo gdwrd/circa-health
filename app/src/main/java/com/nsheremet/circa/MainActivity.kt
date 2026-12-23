@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) readLink(intent) // not again after rotation
+        if (savedInstanceState == null) readLink(intent) // not again when Android makes the activity anew
         setContent {
             // The clock and battery follow the app's theme, which may differ from the system's.
             val dark = isDark(isSystemInDarkTheme(), themeMode)

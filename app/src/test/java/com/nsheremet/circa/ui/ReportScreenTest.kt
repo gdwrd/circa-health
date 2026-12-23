@@ -2,9 +2,17 @@ package com.nsheremet.circa.ui
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import com.nsheremet.circa.noteCards
+import com.nsheremet.circa.updateEntry
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +33,25 @@ class ReportScreenTest {
         assertEquals(4 / 95f, sessionProgress(1, 5, "Hold", 0f), 1e-6f)
         assertEquals(sessionProgress(2, 5, "Out", 1f), sessionProgress(3, 5, "In", 0f), 1e-6f)
         assertEquals(1f, sessionProgress(5, 5, "Out", 1f), 0f)
+    }
+
+    /** The card as the page shows it after [provider] answered [reply]. */
+    private fun card(provider: String, reply: String = "You slept well. Keep it easy."): ReportCard = runBlocking {
+        val c = Json.parseToJsonElement("""{"kind":"night","facts":["Slept well"],"advice":[],"fallback":"Slept well."}""").jsonObject
+        val saved = mutableMapOf<String, JsonElement>()
+        noteCards("", "2026-12-22", listOf(c), saved, emptyMap(), { _, _ -> reply }, {}, provider)
+        cardsOf(JsonObject(mapOf("cards" to JsonArray(listOf(c)))), "2026-12-22", JsonObject(saved)).single()
+    }
+
+    @Test fun onlyNotesOfThePhoneNeverLeftIt() {
+        val phone = card("phone")
+        assertTrue(writtenOnPhone(listOf(phone, card("phone", "Rejected.")), listOf(updateEntry(1, "Update.", emptyList(), false, "phone"))))
+        assertFalse(writtenOnPhone(listOf(phone, card("openai")), emptyList()))
+        assertFalse(writtenOnPhone(listOf(phone, card("openai", "Rejected.")), emptyList())) // the facts were sent all the same
+        assertFalse(writtenOnPhone(listOf(phone, phone.copy(writer = null)), emptyList())) // an entry of 6.0.0
+        assertFalse(writtenOnPhone(listOf(phone), listOf(updateEntry(1, "Update.", emptyList(), false, "openai"))))
+        assertFalse(writtenOnPhone(listOf(card("phone", "Rejected.")), emptyList())) // no model wrote what is shown
+        assertTrue(writtenOnPhone(listOf(phone, phone.copy(written = null, pending = true, writer = null)), emptyList())) // not written yet
     }
 }
 
