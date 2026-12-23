@@ -3,29 +3,18 @@ package com.nsheremet.circa.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
@@ -39,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,56 +36,30 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.nsheremet.circa.Prefs.lastSyncMs
 import com.nsheremet.circa.Prefs.sleepNeedHours
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
-import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
-import com.patrykandpatrick.vico.compose.common.fill
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
-import com.patrykandpatrick.vico.core.cartesian.data.ColumnCartesianLayerModel
-import com.patrykandpatrick.vico.core.cartesian.data.columnSeries
-import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
-import com.patrykandpatrick.vico.core.common.data.ExtraStore
-import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as DayStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -121,17 +83,37 @@ private fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
 internal data class Seg(val startS: Double, val endS: Double, val stage: Int)
 internal data class HrPt(val t: Double, val bpm: Double)
 
-private val STAGE_NAME = mapOf(4 to "Awake", 3 to "REM", 1 to "Light", 2 to "Deep")
-private val STAGE_INFO = mapOf(
-    "Awake" to "Minutes awake after you first fell asleep, including brief wakes you do not remember. Under about " +
-        "20 minutes a night is typical.",
-    "REM" to "Rapid eye movement sleep, when most dreaming happens. It supports memory and mood, is typically 20 to " +
-        "25 percent of the night, and comes mostly toward morning.",
-    "Light" to "The stage between waking and deeper sleep, usually about half the night. Heart rate and breathing slow " +
-        "down here.",
-    "Deep" to "The most restorative stage, when the body repairs itself and heart rate is lowest. Most of it comes in the " +
-        "first half of the night. 60 to 90 minutes is typical.",
+private class Stage(val id: Int, val name: String, val tone: Tone, val info: String)
+
+/** The sleep stages in the order of their lanes, the top one first. */
+private val STAGES = listOf(
+    Stage(
+        4, "Awake", Tone.OUTLINE,
+        "Minutes awake after you first fell asleep, including brief wakes you do not remember. Under about 20 minutes a night is typical.",
+    ),
+    Stage(
+        3, "REM", Tone.TERTIARY,
+        "Rapid eye movement sleep, when most dreaming happens. It supports memory and mood, is typically 20 to " +
+            "25 percent of the night, and comes mostly toward morning.",
+    ),
+    Stage(
+        1, "Light", Tone.PALE,
+        "The stage between waking and deeper sleep, usually about half the night. Heart rate and breathing slow down here.",
+    ),
+    Stage(
+        2, "Deep", Tone.PRIMARY,
+        "The most restorative stage, when the body repairs itself and heart rate is lowest. Most of it comes in the " +
+            "first half of the night. 60 to 90 minutes is typical.",
+    ),
 )
+
+/** Minutes in each of [STAGES]; REM and Deep are null when the ring did not measure them. */
+private fun stageMinutes(ses: JsonObject): List<Double?> {
+    val rem = ses["rem_min"].num()
+    val deep = ses["deep_min"].num()
+    return listOf(ses["awake_min"].num() ?: 0.0, rem, ((ses["total_min"].num() ?: 0.0) - (rem ?: 0.0) - (deep ?: 0.0)).coerceAtLeast(0.0), deep)
+}
+private fun JsonObject.hasStages() = (this["rem_min"].num() ?: 0.0) + (this["deep_min"].num() ?: 0.0) > 0
 
 /** "1:10 – 1:45 PM": AM/PM once when both ends share it (24 h: "13:10 – 13:45"). */
 private fun span(a: Double, b: Double): String {
@@ -145,6 +127,45 @@ private fun span(a: Double, b: Double): String {
 private fun afterNoon(sec: Double): Int = Instant.ofEpochSecond(sec.toLong()).atZone(ZoneId.systemDefault()).let { (it.hour * 60 + it.minute + 720) % 1440 }
 private fun noonClock(min: Double): String = clock(LocalTime.NOON.plusMinutes(min.roundToInt().toLong()))
 private fun median(v: List<Int>): Double = v.sorted().let { s -> if (s.size % 2 == 1) s[s.size / 2].toDouble() else (s[s.size / 2 - 1] + s[s.size / 2]) / 2.0 }
+
+/** Words on an axis from [lo] to [hi], both full hours in minutes after noon: the ends and the hours between them. */
+private fun noonTicks(lo: Double, hi: Double): List<Tick> {
+    val step = if (hi - lo > 720) 240 else if (hi - lo > 300) 120 else 60
+    return (lo.toInt()..hi.toInt()).filter { it.toDouble() == lo || it.toDouble() == hi || it % step == 0 }
+        .map { Tick(((it - lo) / (hi - lo)).toFloat(), clockHour((it / 60 + 12) % 24)) }
+}
+
+/** The full hours of the clock between two moments, right on a night of 23 or 25 hours too. */
+private fun fullHours(startS: Double, endS: Double): List<ZonedDateTime> =
+    generateSequence(Instant.ofEpochSecond(startS.toLong()).atZone(ZoneId.systemDefault()).truncatedTo(ChronoUnit.HOURS).plusHours(1)) { it.plusHours(1) }
+        .takeWhile { it.toEpochSecond() < endS }.toList()
+
+/** The real start and end of the night and the even hours between them. */
+internal fun nightAxis(startS: Double, endS: Double): List<Tick> = listOf(Tick(0f, clock(startS))) +
+    fullHours(startS, endS).filter { it.hour % 2 == 0 }.map { Tick(((it.toEpochSecond() - startS) / (endS - startS)).toFloat(), clockHour(it.hour)) } +
+    Tick(1f, clock(endS))
+
+/** "Awake 2 times, most deep sleep before 02:00"; a part that cannot be said is left out. Most is two thirds, and only the first half of the night counts as early. */
+internal fun nightSentence(segs: List<Seg>, startS: Double, endS: Double): String {
+    val wakes = segs.count { it.stage == 4 }
+    val deep = segs.filter { it.stage == 2 }
+    val early = fullHours(startS, (startS + endS) / 2).firstOrNull { h ->
+        deep.isNotEmpty() && deep.sumOf { (minOf(it.endS, h.toEpochSecond().toDouble()) - it.startS).coerceAtLeast(0.0) } >= deep.sumOf { it.endS - it.startS } * 2 / 3
+    }
+    return listOfNotNull(
+        when (wakes) { 0 -> null; 1 -> "awake once"; else -> "awake $wakes times" },
+        early?.let { "most deep sleep before ${clock(it.toEpochSecond().toDouble())}" },
+    ).joinToString(", ").replaceFirstChar { it.uppercase() }
+}
+
+/** "Fri 27 Nov". */
+private fun dayName(day: LocalDate) = day.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()))
+
+/** Points at their place between [startS] and [endS]; more than [gapS] without a reading (ring off) breaks the line. */
+private fun points(data: List<Pair<Double, Double>>, startS: Double, endS: Double, gapS: Int): List<At> = data.flatMapIndexed { i, (t, v) ->
+    val at = At(((t - startS) / (endS - startS)).toFloat(), v)
+    if (i > 0 && t - data[i - 1].first > gapS) listOf(At(at.x, null), at) else listOf(at)
+}
 
 /** A segment runs until the next sample with a different stage; stage 0 ends the night. */
 internal fun segments(stages: JsonArray?, endS: Double): List<Seg> {
@@ -193,6 +214,7 @@ private data class SleepPage(
     val segs: List<Seg>,
     val hr: List<HrPt>,
     val temp: List<Pair<Double, Double>>,
+    val stagesUsual: List<ClosedFloatingPointRange<Double>?>, // minutes in each of [STAGES] over [nights]
 )
 
 private suspend fun loadSleep(ctx: Context, date: LocalDate): SleepPage = withContext(Dispatchers.Default) {
@@ -202,12 +224,15 @@ private suspend fun loadSleep(ctx: Context, date: LocalDate): SleepPage = withCo
     val series = SERIES.map { (k, round) ->
         async { Api.trends(ctx, k, 105)?.let { j -> k to trend(j)?.let { t -> t.value.map { (x, v) -> t.first.plusDays(x.toLong()) to round(v) }.filter { it.first <= date } }.orEmpty() } }
     }
-    val d = nights.last().await()
+    val all = nights.awaitAll()
+    val d = all.last()
+    val staged = all.mapNotNull { it?.get("session").obj()?.takeIf { s -> s.hasStages() }?.let(::stageMinutes) }
     SleepPage(
-        date, d, days.zip(nights.awaitAll()), series.awaitAll().filterNotNull().toMap(),
+        date, d, days.zip(all), series.awaitAll().filterNotNull().toMap(),
         segments(d?.get("stages") as? JsonArray, d?.get("session").obj()?.get("end").num() ?: 0.0),
         (d?.get("hr") as? JsonArray)?.mapNotNull { it.obj()?.hrPt() }.orEmpty(),
         (d?.get("temp") as? JsonArray)?.mapNotNull { p -> p.obj()?.let { o -> o["t"].num()?.let { s -> o["c"].num()?.let { s to it } } } }.orEmpty(),
+        STAGES.indices.map { i -> usualRange(staged.mapNotNull { n -> n[i]?.let { rough(it).toDouble() } }) },
     )
 }
 
@@ -267,8 +292,8 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
                     }
                 }
             }
-            item { Night(d, ses, startS, endS, page.segs, page.hr) }
-            item { Vitals(d, page) }
+            item { Night(d, ses, startS, endS, page) }
+            item { Vitals(d, page, startS, endS) }
         }
         // Under 30 min the clock is steady and the card has nothing to say.
         d["jetlag"].obj()?.takeIf { abs(it["delta_min"].num()?.roundToInt() ?: 0) >= 30 }?.let { j -> item { BodyClock(j) } }
@@ -354,43 +379,17 @@ private fun Tag(text: String) = Text(
     modifier = Modifier.background(AppTheme.colors.emptySegment, RoundedCornerShape(8.dp)).padding(horizontal = AppSpace.s, vertical = AppSpace.xs),
 )
 
-/** Stages and heart rate on one clock, then the time in each stage. */
+/** Stages and heart rate on one clock, then the time in each stage on its usual band. */
 @Composable
-private fun Night(d: JsonObject, ses: JsonObject, startS: Double, endS: Double, segs: List<Seg>, hr: List<HrPt>) = Section("The night", "stages are estimated") {
+private fun Night(d: JsonObject, ses: JsonObject, startS: Double, endS: Double, page: SleepPage) = Section("The night", "stages are estimated") {
     val c = AppTheme.colors
-    if (segs.isNotEmpty() || hr.size > 1) Hypnogram(segs, startS, endS, hr, d["hr_low"].obj()?.hrPt())
-    val total = ses["total_min"].num() ?: 0.0
+    val answer = remember(page) { nightSentence(page.segs, startS, endS) }
+    // Silent: the plot says it in its own sentence.
+    if (answer.isNotEmpty()) Text(answer, style = AppType.headline, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l).clearAndSetSemantics {})
+    if (page.segs.isNotEmpty() || page.hr.isNotEmpty()) Hypnogram(page.segs, startS, endS, page.hr, d["hr_low"].obj()?.hrPt())
     val awake = ses["awake_min"].num() ?: 0.0
-    val rem = ses["rem_min"].num()
-    val deep = ses["deep_min"].num()
-    val staged = segs.isNotEmpty() || (rem ?: 0.0) + (deep ?: 0.0) > 0
-    if (staged) {
-        val stages = listOf(
-            Triple("Awake", awake, c.stageAwake), Triple("REM", rem, c.stageRem),
-            Triple("Light", (total - (rem ?: 0.0) - (deep ?: 0.0)).coerceAtLeast(0.0), c.stageCore), Triple("Deep", deep, c.stageDeep),
-        )
-        // One stacked bar of the night, then the list.
-        Row(Modifier.fillMaxWidth().padding(horizontal = AppSpace.l, vertical = AppSpace.s).height(12.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            stages.forEach { (_, v, color) -> if (v != null && v > 0) Box(Modifier.weight(v.toFloat()).fillMaxHeight().background(color)) }
-        }
-        var expanded by remember { mutableStateOf<String?>(null) }
-        stages.forEach { (name, v, color) ->
-            Column(Modifier.fillMaxWidth().clickable { expanded = if (expanded == name) null else name }.padding(horizontal = AppSpace.l, vertical = AppSpace.m)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(12.dp).background(color, CircleShape))
-                    Text(name, style = AppType.body, modifier = Modifier.weight(1f).padding(start = AppSpace.m))
-                    if (v != null && total + awake > 0) Text(
-                        "${(v / (total + awake) * 100).roundToInt()} %", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(end = AppSpace.m),
-                    )
-                    Text(v?.let { circa(duration(rough(it))) } ?: AnnotatedString("—"), style = AppType.headline)
-                    ExpandChevron(expanded == name, Modifier.padding(start = AppSpace.xs))
-                }
-                AnimatedVisibility(expanded == name) {
-                    Text(STAGE_INFO[name].orEmpty(), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs))
-                }
-            }
-        }
-    }
+    val staged = page.segs.isNotEmpty() || ses.hasStages()
+    if (staged) StageRows(stageMinutes(ses), page.stagesUsual)
     Text(
         if (staged) "The ring estimates stages from movement and heart rate. This is an approximation, not a sleep lab."
         else "No stages were measured for this night." + if (awake > 0) " Awake for about ${duration(rough(awake))}." else "",
@@ -398,9 +397,30 @@ private fun Night(d: JsonObject, ses: JsonObject, startS: Double, endS: Double, 
     )
 }
 
-/** What the ring measured in the night, each on its usual band; the oxygen dips and the temperature curve open under the last row. */
+/** Minutes in each of [STAGES] on its [usual] band; a tap opens what the stage is and its share of the night. */
 @Composable
-private fun Vitals(d: JsonObject, page: SleepPage) = Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+internal fun StageRows(minutes: List<Double?>, usual: List<ClosedFloatingPointRange<Double>?>) {
+    var expanded by remember { mutableStateOf<String?>(null) }
+    val night = minutes.filterNotNull().sum()
+    STAGES.forEachIndexed { i, s ->
+        val v = minutes[i]?.let(::rough)
+        Column(Modifier.fillMaxWidth().clickable { expanded = if (expanded == s.name) null else s.name }) {
+            Row(Modifier.padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.of(s.tone), RoundedCornerShape(2.dp)))
+                BandRow(s.name, v?.toDouble(), v?.let(::hm) ?: "—", "", usual[i], Modifier.weight(1f), estimate = v != null, format = { hm(it.roundToInt()).replace(' ', '\u00A0') }) // a figure never breaks over two lines
+                ExpandChevron(expanded == s.name)
+            }
+            AnimatedVisibility(expanded == s.name) {
+                val share = minutes[i]?.takeIf { night > 0 }?.let { "${(it / night * 100).roundToInt()} % of this night. " }.orEmpty()
+                Text(share + s.info, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m))
+            }
+        }
+    }
+}
+
+/** What the ring measured in the night, each on its usual band; the temperature curve opens under the last row. */
+@Composable
+private fun Vitals(d: JsonObject, page: SleepPage, startS: Double, endS: Double) = Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
     fun oxygen(n: JsonObject?) = n?.get("sleep_extra").obj()?.get("spo2").obj()
     val spo2 = oxygen(d)
     val temp = d["sleep_extra"].obj()?.get("temp").obj()?.takeIf { it["median"].num() != null }
@@ -409,7 +429,7 @@ private fun Vitals(d: JsonObject, page: SleepPage) = Column(verticalArrangement 
         if (spo2 == null) GroupRow("Blood oxygen", "No SpO₂ ${if (page.date == LocalDate.now()) "last" else "that"} night — the ring's periodic SpO₂ may be off.")
         else listOf("Blood oxygen" to "mean", "Lowest oxygen" to "min").forEach { (name, k) ->
             // `/trends` has no blood oxygen: its band comes from the seven nights at hand.
-            spo2[k].num()?.let(::ones)?.let { v -> BandRow(name, v, whole(v), "%", usualRange(page.nights.mapNotNull { oxygen(it.second)?.get(k).num()?.let(::ones) })) }
+            spo2[k].num()?.let(::ones)?.let { v -> BandRow(name, v, whole(v), "%", usualRange(page.nights.mapNotNull { oxygen(it.second)?.get(k).num()?.let(::ones) }), remark = if (k == "min") dipText(spo2) else null) }
         }
         temp?.get("median").num()?.let(::tenths)?.let { v ->
             val s = page.past["temp"]
@@ -421,25 +441,19 @@ private fun Vitals(d: JsonObject, page: SleepPage) = Column(verticalArrangement 
             val s = page.past[k].orEmpty()
             s.lastOrNull()?.takeIf { it.first == page.date }?.second?.let { v -> BandRow(name, v, whole(v), unit, usualRange(s.map { it.second })) }
         }
-        val dips = spo2?.get("low_count").num()?.roundToInt() ?: 0
-        if (dips > 0 || temp != null) {
+        if (temp != null) {
             var open by remember { mutableStateOf(false) }
-            GroupRow(
-                "Through the night", listOfNotNull("$dips ${if (dips == 1) "dip" else "dips"} below 90 %".takeIf { dips > 0 }, "Skin temperature".takeIf { temp != null }).joinToString(" · "),
-                trailing = { ExpandChevron(open) },
-            ) { open = !open }
-            AnimatedVisibility(open) {
-                Column(Modifier.padding(vertical = AppSpace.m)) {
-                    val n = spo2?.get("n").num()?.roundToInt() ?: 0
-                    if (dips > 0 && n > 0) Column(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.xs)) {
-                        Text("Blood oxygen", style = AppType.subhead)
-                        Spo2Dots(n, dips.coerceAtMost(n))
-                    }
-                    temp?.let { SkinTemp(it, page.temp) }
-                }
-            }
+            GroupRow("Skin temperature through the night", tempCaption(temp), trailing = { ExpandChevron(open) }) { open = !open }
+            AnimatedVisibility(open) { SkinTemp(temp["usual"].num()?.let(::tenths), page.temp, startS, endS) }
         }
     }
+}
+
+/** "2 of 8 hourly readings were under 90 %"; null without one. `/sleep` gives counts and not hours, so there is nothing to draw. */
+internal fun dipText(spo2: JsonObject): String? {
+    val n = spo2["n"].num()?.roundToInt() ?: 0
+    val low = (spo2["low_count"].num()?.roundToInt() ?: 0).coerceAtMost(n)
+    return if (low > 0) "$low of $n hourly readings ${if (low == 1) "was" else "were"} under 90 %" else null
 }
 
 /** Title of a card of "Your pattern" with its figure on the right. */
@@ -453,61 +467,41 @@ private fun CardHead(title: String, value: AnnotatedString?) = Row(
 
 /** Hours asleep of the seven [nights] as columns against the sleep need, the shown night in full colour, and what the week owes. */
 @Composable
-private fun LastNights(nights: List<Pair<LocalDate, JsonObject?>>, need: Float, debt: JsonObject?, today: Boolean) = InsetCard {
+internal fun LastNights(nights: List<Pair<LocalDate, JsonObject?>>, need: Float, debt: JsonObject?, today: Boolean) = InsetCard {
     val c = AppTheme.colors
     val owe = debt?.get("debt_min").num()?.roundToInt() ?: 0
     val sug = debt?.get("suggest_min").num()?.roundToInt() ?: 0
     val r = if (owe > 0) sug.toDouble() / owe else 0.0
     // Share of the debt the suggestion clears; the backend caps it at 60 min, so long debts get smaller words.
     val part = when { r >= 0.45 -> "about half"; r >= 0.28 -> "about a third"; r >= 0.2 -> "about a quarter"; else -> "part of it" }
-    val needText = duration((need * 60).roundToInt())
-    val text = if (owe >= 30) "Over the last 7 nights against your $needText need." +
-        (if (sug > 0) " An extra $sug min " + (if (today) "tonight clears $part." else "the next night would have cleared $part.") else "")
-    else "You've slept close to your need this week."
+    val needMin = (need * 60).roundToInt()
+    val mins = remember(nights) { nights.map { asleep(it.second) } }
+    val known = mins.filterNotNull()
+    val text = "${known.count { it >= needMin }} of ${known.size} ${if (known.size == 1) "night" else "nights"} reached your need of ${duration(needMin)}." +
+        if (debt == null) "" else if (owe < 30) " Over the week you slept close to it."
+        else if (sug > 0) " An extra $sug min " + (if (today) "tonight clears $part." else "the next night would have cleared $part.") else ""
     CardHead("Last 7 nights", if (debt == null) null else if (owe >= 30) circa("${hm(rough(owe.toDouble()))} behind") else AnnotatedString("Caught up"))
-    if (debt != null) Text(text, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.xs, end = AppSpace.l))
-    val mins = nights.map { asleep(it.second) }
-    val producer = remember { CartesianChartModelProducer() }
-    LaunchedEffect(mins) { producer.runTransaction { columnSeries { series(mins.map { (it ?: 0) / 60.0 }) } } }
-    val day = { x: Double -> nights.getOrNull(x.toInt())?.first?.dayOfWeek?.getDisplayName(DayStyle.SHORT, Locale.getDefault()) ?: "–" }
-    val round = CorneredShape.rounded(allPercent = 50)
-    val past = rememberLineComponent(fill = fill(c.stageCore), thickness = 12.dp, shape = round)
-    val shown = rememberLineComponent(fill = fill(c.sleep), thickness = 12.dp, shape = round)
-    val spoken = "Hours asleep: " + nights.indices.joinToString { "${day(it.toDouble())} ${mins[it]?.let(::duration) ?: if (nights[it].second == null) "not loaded" else "no sleep recorded"}" }
-    // Above the plot, over their columns: beside the columns the dashed line would cross them.
-    Row(Modifier.fillMaxWidth().padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l).clearAndSetSemantics {}) {
-        mins.forEachIndexed { i, m ->
-            val last = i == mins.lastIndex
-            Text(
-                m?.let { "%d:%02d".format(it / 60, it % 60) } ?: "–", style = AppType.tab, color = if (last) c.label else c.secondaryLabel, maxLines = 1,
-                fontWeight = if (last) FontWeight.SemiBold else null, textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
-            )
-        }
+    if (known.isEmpty()) return@InsetCard EmptyPlot("No sleep recorded in these 7 nights", Modifier.padding(AppSpace.l))
+    Text(text, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.xs, end = AppSpace.l))
+    fun said(i: Int) = mins[i]?.let(::duration) ?: if (nights[i].second == null) "not loaded" else "no sleep recorded"
+    val panels = remember(mins, needMin) {
+        listOf(Panel(120.dp, Scale(0.0, maxOf(needMin, known.max()) / 60.0, refs = listOf(YLabel(needMin / 60.0, "need\n${clockless(needMin)}")), under = false)) {
+            columns(mins.map { it?.div(60.0) }, chosen = mins.lastIndex)
+            // Written here and not by the kit, whose wider space between words pushes them off their columns at a large font.
+            mins.forEachIndexed { i, m -> if (m != null) label(clockless(m), x(slot(i, mins.size)), y(m / 60.0) - 3.dp.toPx(), 1.dp) }
+        })
     }
-    Box(Modifier.semantics { contentDescription = spoken }) {
-        ScrubChartHost(
-            rememberCartesianChart(
-                rememberColumnCartesianLayer(
-                    remember(past, shown, nights.size) {
-                        object : ColumnCartesianLayer.ColumnProvider {
-                            override fun getColumn(entry: ColumnCartesianLayerModel.Entry, seriesIndex: Int, extraStore: ExtraStore) = if (entry.x.toInt() == nights.lastIndex) shown else past
-                            override fun getWidestSeriesColumn(seriesIndex: Int, extraStore: ExtraStore) = shown
-                        }
-                    },
-                    rangeProvider = CartesianLayerRangeProvider.fixed(minY = 0.0, maxY = maxOf(9.0, need + 1.5)),
-                ),
-                bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> day(x) }),
-                marker = rememberScrubMarker(c.sleep) { x -> "${mins.getOrNull(x.toInt())?.let(::duration) ?: "—"} · ${day(x)}" },
-                decorations = listOf(dashedLine(need.toDouble(), c.secondaryLabel)),
-            ),
-            producer, 180.dp,
-        )
-    }
-    Text(
-        "Hours asleep. The dashed line is your sleep need, $needText a night.", style = AppType.footnote, color = c.secondaryLabel,
-        modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l),
+    Plot(
+        "Hours asleep: " + nights.indices.joinToString { "${dayName(nights[it].first)} ${said(it)}" },
+        panels, nights.mapIndexed { i, (day, _) -> Tick(slot(i, nights.size), shortDay(day)) },
+        Modifier.padding(AppSpace.l), rest = "Hours asleep",
+        read = { x, _ -> (x * nights.size).toInt().coerceAtMost(nights.lastIndex).let { i -> Reading(slot(i, nights.size), "${dayName(nights[i].first)}, ${said(i)}") } },
     )
 }
+
+/** Minutes as "7:12", for the narrow places on a chart. */
+private fun clockless(min: Int) = "%d:%02d".format(min / 60, min % 60)
+private fun shortDay(day: LocalDate): String = day.dayOfWeek.getDisplayName(DayStyle.SHORT, Locale.getDefault())
 
 /** Bed / Wake rows; wake is on [date], bed the day before when its time is later than wake. [save] returns false to keep the dialog open. */
 @Composable
@@ -553,241 +547,162 @@ private fun EditNight(ses: JsonObject?, date: LocalDate, onDismiss: () -> Unit, 
 
 private fun JsonObject.hrPt(): HrPt? = this["t"].num()?.let { t -> this["bpm"].num()?.let { HrPt(t, it) } }
 
-/** [lane]: height of one stage lane; the stage part is 4 lanes (none without [segs]) plus 44 dp of padding and hour labels. */
+/** Stages, and under them the heart rate, on the clock of the night. [low] is the server's first reading near the minimum: when the heart had settled. */
 @Composable
 internal fun Hypnogram(segs: List<Seg>, startS: Double, endS: Double, hr: List<HrPt>, low: HrPt?, lane: Dp = 24.dp) {
-    val c = AppTheme.colors
-    val measurer = rememberTextMeasurer()
-    val label = AppType.footnote.copy(color = c.secondaryLabel)
-    val lanes = if (segs.isEmpty()) emptyList() else listOf("Awake" to 4, "REM" to 3, "Light" to 1, "Deep" to 2)
-    val colors = mapOf(4 to c.stageAwake, 3 to c.stageRem, 1 to c.stageCore, 2 to c.stageDeep)
-    val line = c.separator
-    val hrH = if (hr.size > 1) 84.dp else 0.dp
-    var touch by remember { mutableStateOf<Float?>(null) }
-    val spoken = (if (segs.isEmpty()) "Heart rate" else if (hr.size > 1) "Sleep stages and heart rate" else "Sleep stages") +
-        " from ${clock(startS)} to ${clock(endS)}" + if (low != null && hr.size > 1) ", lowest ${low.bpm.roundToInt()} bpm at ${clock(low.t)}" else ""
-    Canvas(
-        Modifier.fillMaxWidth().height(lane * lanes.size + 44.dp + hrH).semantics { contentDescription = spoken }.padding(horizontal = AppSpace.l, vertical = AppSpace.m).pointerInput(Unit) {
-            awaitEachGesture {
-                touch = awaitFirstDown().position.x
-                do {
-                    val e = awaitPointerEvent()
-                    e.changes.firstOrNull()?.let { touch = it.position.x }
-                } while (e.changes.any { it.pressed })
-                touch = null
-            }
-        },
-    ) {
-        val laneH = lane.toPx()
-        val top = laneH * lanes.size
-        val left = (lanes.map { it.first } + "Heart").maxOf { measurer.measure(it, label).size.width } + 10.dp.toPx()
-        val span = (endS - startS).coerceAtLeast(1.0)
-        fun x(s: Double) = left + ((s - startS) / span * (size.width - left)).toFloat()
-        lanes.forEachIndexed { i, (name, _) ->
-            val cy = laneH * i + laneH / 2
-            drawLine(line, Offset(left, cy), Offset(size.width, cy), 0.5.dp.toPx())
-            val m = measurer.measure(name, label)
-            drawText(m, topLeft = Offset(0f, cy - m.size.height / 2f))
-        }
-        val barH = 10.dp.toPx()
-        segs.forEach { s ->
-            val i = lanes.indexOfFirst { it.second == s.stage }
-            val cy = laneH * i + laneH / 2
-            val x0 = x(s.startS)
-            val w = (x(s.endS) - x0).coerceAtLeast(3.dp.toPx())
-            drawRoundRect(colors.getValue(s.stage), Offset(x0, cy - barH / 2), Size(w, barH), CornerRadius(barH / 2))
-        }
-        // Heart-rate lane under the stages, same x-axis, min–max scaled.
-        if (hr.size > 1) {
-            val y0 = top + 8.dp.toPx()
-            val y1 = top + hrH.toPx() - 30.dp.toPx()
-            val lo = hr.minOf { it.bpm }
-            val hi = hr.maxOf { it.bpm }.coerceAtLeast(lo + 1)
-            fun y(b: Double) = y1 - ((b - lo) / (hi - lo) * (y1 - y0)).toFloat()
-            val m = measurer.measure("Heart", label)
-            drawText(m, topLeft = Offset(0f, (y0 + y1) / 2 - m.size.height / 2f))
-            val path = Path()
-            hr.forEachIndexed { i, p ->  // ring samples every 15 min; a gap over 30 min (ring off) breaks the line
-                if (i == 0 || p.t - hr[i - 1].t > 1800) path.moveTo(x(p.t), y(p.bpm)) else path.lineTo(x(p.t), y(p.bpm))
-            }
-            drawPath(path, c.heart, style = Stroke(1.5.dp.toPx()))
-            low?.let { p ->
-                val o = Offset(x(p.t), y(p.bpm))
-                drawCircle(c.card, 5.dp.toPx(), o)
-                drawCircle(c.heart, 3.5.dp.toPx(), o)
-                val lm = measurer.measure("${p.bpm.roundToInt()} bpm at ${clock(p.t)}", label.copy(color = c.label, fontWeight = FontWeight.SemiBold))
-                drawText(lm, topLeft = Offset((o.x - lm.size.width / 2f).coerceAtMost(size.width - lm.size.width).coerceAtLeast(left), y1 + 7.dp.toPx()))
-            }
-        }
-        val step = if (span > 6 * 3600) 2 else 1
-        var t = ceil(startS / 3600).toLong() * 3600
-        var n = 0
-        while (t <= endS) {
-            if (n++ % step == 0) {
-                val m = measurer.measure(clock(t.toDouble()).replace(":00 ", " "), label)
-                val tx = (x(t.toDouble()) - m.size.width / 2f).coerceAtMost(size.width - m.size.width).coerceAtLeast(left)
-                drawText(m, topLeft = Offset(tx, size.height - m.size.height))
-            }
-            t += 3600
-        }
-        // Touch: hairline guide + floating "time · stage · bpm" label.
-        touch?.let { tx ->
-            val px = tx.coerceAtMost(size.width).coerceAtLeast(left)
-            val at = startS + (px - left) / (size.width - left) * span
-            val stage = segs.firstOrNull { at >= it.startS && at < it.endS }?.let { STAGE_NAME[it.stage] }
-            val bpm = hr.minByOrNull { abs(it.t - at) }?.takeIf { abs(it.t - at) <= 600 }
-            val text = listOfNotNull(clock(at), stage, bpm?.let { "${it.bpm.roundToInt()} bpm" }).joinToString(" · ")
-            drawLine(c.secondaryLabel, Offset(px, 0f), Offset(px, top + hrH.toPx()), 1.dp.toPx())
-            val m = measurer.measure(text, label.copy(color = c.label))
-            val pad = 6.dp.toPx()
-            val w = m.size.width + pad * 2
-            val bx = (px - w / 2).coerceAtMost(size.width - w).coerceAtLeast(0f)
-            drawRoundRect(c.background, Offset(bx, 0f), Size(w, m.size.height + pad), CornerRadius(8.dp.toPx()))
-            drawText(m, topLeft = Offset(bx + pad, pad / 2))
-        }
+    if (endS <= startS) return
+    fun part(t: Double) = ((t - startS) / (endS - startS)).toFloat()
+    val lowest = hr.minByOrNull { it.bpm }
+    val settled = lowest?.let { "Heart rate ${if (low != null) "settled by ${clock(low.t)}, " else ""}lowest ${whole(it.bpm)}" }
+    val panels = remember(segs, hr, startS, endS, lane) {
+        val blocks = segs.map { s -> STAGES.indexOfFirst { it.id == s.stage }.let { Block(part(s.startS), part(s.endS), STAGES[it].tone, lane = it) } }
+        // Over 5 minutes without a stage: the ring was off or did not measure.
+        val gaps = (listOf(startS) + segs.map { it.endS }).zip(segs.map { it.startS } + endS).filter { (a, b) -> b - a > 300 }
+            .map { (a, b) -> Block(part(a), part(b), Tone.OFF, "not measured", 0, STAGES.size) }
+        val line = points(hr.map { it.t to it.bpm }, startS, endS, 1800)
+        listOfNotNull(
+            if (segs.isEmpty()) null else Panel(lane * STAGES.size, laneScale(STAGES.map { it.name }, under = gaps.isNotEmpty())) { blocks(gaps); blocks(blocks, 14.dp, joined = true) },
+            lowest?.let {
+                Panel(80.dp, valueScale(hr.map { it.bpm })) {
+                    label("Heart rate, bpm", area.left, area.top)
+                    line(line, width = 2.dp)
+                    drawCircle(colors.primary, 4.dp.toPx(), Offset(x(part(it.t)), y(it.bpm)))
+                    label("lowest ${whole(it.bpm)}", x(part(it.t)), y(it.bpm), 6.dp, below = true)
+                }
+            },
+        )
     }
+    val spoken = remember(segs, startS, endS, settled) {
+        val night = nightSentence(segs, startS, endS).replaceFirstChar { it.lowercase() }
+        listOfNotNull("Asleep ${clock(startS)} to ${clock(endS)}" + if (night.isEmpty()) "" else ", $night", settled).joinToString(". ")
+    }
+    Plot(
+        spoken, panels, remember(startS, endS) { nightAxis(startS, endS) }, Modifier.padding(AppSpace.l), rest = if (hr.isNotEmpty() && low != null) "Heart rate settled by ${clock(low.t)}" else "Tap or drag to read a time",
+        read = { x, _ ->
+            val t = startS + x * (endS - startS)
+            val seg = segs.firstOrNull { t >= it.startS && t < it.endS }
+            val stage = seg?.let { s -> "${STAGES.first { it.id == s.stage }.name}, ${duration(((s.endS - s.startS) / 60).roundToInt())}" }
+            val bpm = hr.minByOrNull { abs(it.t - t) }?.takeIf { abs(it.t - t) <= 600 }?.let { "${whole(it.bpm)} bpm" }
+            Reading(x, listOfNotNull(clock(t), stage ?: "not measured".takeIf { segs.isNotEmpty() || bpm == null }, bpm).joinToString(", "))
+        },
+    )
 }
 
-/** The shared usual band laid on an hour axis: its thick middle third runs [from]..[to], measured from the left edge of the box. */
+/** Bed and wake of the seven nights as bars, the last in full colour, with the usual times as two lines through them all. */
 @Composable
-private fun BandOnAxis(from: Dp, to: Dp, top: Dp) = UsualBand(
-    null, 0.0..1.0, Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset(from - (to - from) - 7.5.dp, top).width((to - from) * 3 + 15.dp),
-)
-
-/** 7 nights from bed to wake, the last in full colour, the usual night lying under them. [framed] false: the strip alone (inside a report card). */
-@Composable
-internal fun Regularity(score: Double?, week: List<Pair<LocalDate, JsonObject?>>, reg: JsonObject?, accent: Color = AppTheme.colors.sleep, framed: Boolean = true) {
+internal fun Regularity(score: Double?, week: List<Pair<LocalDate, JsonObject?>>, reg: JsonObject?) = InsetCard {
     val c = AppTheme.colors
-    val rows = week.map { (day, s) ->
-        day to s?.let {
-            val a = afterNoon(it["start"].num() ?: 0.0)
-            val b = afterNoon(it["end"].num() ?: 0.0)
-            a to if (b < a) 1440 else b // up after noon: the axis ends there
+    val rows = remember(week) {
+        week.map { (day, s) ->
+            day to s?.let {
+                val a = afterNoon(it["start"].num() ?: 0.0)
+                val b = afterNoon(it["end"].num() ?: 0.0)
+                a to if (b < a) b + 1440 else b // up after noon
+            }
         }
     }
     val have = rows.mapNotNull { it.second }
-    if (have.isEmpty()) return
+    CardHead("Regularity", score?.let { circa("${it.roundToInt()}") })
+    if (have.isEmpty()) return@InsetCard EmptyPlot("Needs 4 of the last 7 nights", Modifier.padding(AppSpace.l))
     // Medians and learning are the backend's (sleep_extra.regularity); the local median is only a fallback for older rows.
     val bed = reg?.get("bed_start_median").num() ?: median(have.map { it.first })
-    val up = reg?.get("bed_end_median").num() ?: median(have.map { it.second })
+    val up = (reg?.get("bed_end_median").num() ?: median(have.map { it.second })).let { if (it < bed) it + 1440 else it }
     val nights = reg?.get("nights").num()?.toInt() ?: have.size
     val learning = if (reg != null) reg["sd_min"].num() == null else have.size < 4
-    val measurer = rememberTextMeasurer()
-    val label = AppType.footnote.copy(color = c.secondaryLabel)
-    val strip = @Composable {
-        val lo = floor(minOf(bed, have.minOf { it.first }.toDouble()) / 60) * 60
-        val hi = ceil(maxOf(up, have.maxOf { it.second }.toDouble()) / 60) * 60
-        val left = 44.dp
-        val rowH = 18.dp
-        val bandTop = rowH * rows.size
-        fun part(m: Double) = ((m - lo) / (hi - lo)).toFloat()
-        val spoken = "Bed and wake times: " + rows.joinToString { (day, n) ->
-            day.dayOfWeek.getDisplayName(DayStyle.FULL, Locale.getDefault()) + " " + (n?.let { (a, b) -> "${noonClock(a.toDouble())} to ${noonClock(b.toDouble())}" } ?: "none")
+    Text(
+        if (learning) "Learning your rhythm · $nights/4 nights. Regularity needs 4 of the last 7. So far bed around ${noonClock(bed)}, up around ${noonClock(up)}."
+        else "Bed within 30 min of ${noonClock(bed)} on ${have.count { abs(it.first - bed) <= 30 }} of ${have.size} nights",
+        style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.xs, end = AppSpace.l),
+    )
+    fun said(n: Pair<Int, Int>?) = n?.let { (a, b) -> "${noonClock(a.toDouble())}–${noonClock(b.toDouble())}" } ?: "no sleep recorded"
+    val lo = floor(minOf(bed, have.minOf { it.first }.toDouble()) / 120) * 120
+    val hi = ceil(maxOf(up, have.maxOf { it.second }.toDouble()) / 120) * 120
+    fun part(m: Double) = ((m - lo) / (hi - lo)).toFloat()
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f) // the word of a night stands in its bar
+    val panels = remember(rows, bed, up, scale) {
+        val blocks = rows.mapIndexed { i, (_, n) ->
+            val last = i == rows.lastIndex
+            if (n == null) Block(part(bed), part(up), Tone.OFF, "not recorded", i)
+            else Block(part(n.first.toDouble()), part(n.second.toDouble()), if (last) Tone.PRIMARY else Tone.PALE, if (last) said(n) else "", i)
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = AppSpace.l, vertical = AppSpace.m).height(bandTop + 44.dp).semantics { contentDescription = spoken }) {
-            val plot = maxWidth - left
-            if (!learning && up > bed) Box(Modifier.padding(start = left).fillMaxSize().clipToBounds()) { BandOnAxis(plot * part(bed), plot * part(up), bandTop) }
-            Canvas(Modifier.fillMaxSize()) {
-                val barH = 8.dp.toPx()
-                fun x(m: Double) = left.toPx() + part(m) * plot.toPx()
-                // While learning there is no usual night to name: the ends of the axis say its scale.
-                (if (learning) listOf(lo, hi) else listOf(bed, up)).forEach { m ->
-                    val lm = measurer.measure(noonClock(m), label.copy(color = c.label))
-                    drawText(lm, topLeft = Offset((x(m) - lm.size.width / 2f).coerceAtMost(size.width - lm.size.width).coerceAtLeast(left.toPx()), size.height - lm.size.height))
-                }
-                rows.forEachIndexed { i, (day, n) ->
-                    val cy = rowH.toPx() * (i + 0.5f)
-                    val shown = i == rows.lastIndex
-                    val dm = measurer.measure(day.dayOfWeek.getDisplayName(DayStyle.SHORT, Locale.getDefault()), if (shown) label.copy(color = c.label, fontWeight = FontWeight.SemiBold) else label)
-                    drawText(dm, topLeft = Offset(0f, cy - dm.size.height / 2f))
-                    drawLine(c.separator, Offset(left.toPx(), cy), Offset(size.width, cy), 1.dp.toPx())
-                    n?.let { (a, b) ->
-                        val x0 = x(a.toDouble())
-                        drawRoundRect(if (shown) accent else lerp(c.emptySegment, accent, 0.5f), Offset(x0, cy - barH / 2), Size((x(b.toDouble()) - x0).coerceAtLeast(barH), barH), CornerRadius(barH / 2))
-                    }
-                }
-            }
-        }
+        listOf(Panel(24.dp * scale * rows.size, laneScale(rows.map { shortDay(it.first) })) { blocks(blocks) })
     }
-    if (!framed) return strip()
-    InsetCard {
-        CardHead("Regularity", score?.let { circa("${it.roundToInt()}") })
-        if (learning) Text(
-            "Learning your rhythm · $nights/4 nights. Regularity needs 4 of the last 7.",
-            style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.xs, end = AppSpace.l),
-        )
-        strip()
-        Text(
-            "Bed around ${noonClock(bed)}, up around ${noonClock(up)}." + if (learning) "" else " The band is your usual night.",
-            style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l),
-        )
-    }
+    Plot(
+        "Bed and wake times: " + rows.joinToString { (day, n) -> "${dayName(day)} ${said(n).replace("–", " to ")}" },
+        panels, noonTicks(lo, hi), Modifier.padding(AppSpace.l),
+        lines = if (learning) emptyList() else listOf(VLine(part(bed), "usually ${noonClock(bed)}"), VLine(part(up), noonClock(up))),
+        rest = "Tap a night for its times",
+        read = { _, y -> rows[(y * rows.size).toInt().coerceAtMost(rows.lastIndex)].let { (day, n) -> Reading(null, "${dayName(day)}, ${said(n)}") } },
+    )
 }
 
 /**
- * Tonight: the best-bedtime window (from today) on an 8 PM–2 AM line, the time to be in bed as its dot, this week's bedtimes as small dots above.
- * [framed] false: the strip alone, drawn only when the window is known.
+ * Tonight: the time to be in bed as a dot on an evening line, this week's bedtimes as a bracket under it; the best-bedtime window opens as a sentence.
+ * [framed] false (a report's card, until PLAN19 C9): the line alone, which then names the window.
  */
 @Composable
-internal fun Bedtime(b: JsonObject, week: List<Pair<LocalDate, JsonObject?>>, plan: JsonObject?, accent: Color = AppTheme.colors.sleep, framed: Boolean = true) {
+internal fun Bedtime(
+    b: JsonObject, week: List<Pair<LocalDate, JsonObject?>>, plan: JsonObject?, @Suppress("UNUSED_PARAMETER") accent: Color = Color.Unspecified, framed: Boolean = true,
+) {
     val c = AppTheme.colors
     val nights = b["nights"].num()?.roundToInt() ?: 0
     val start = b["start_min"].num()
     val end = b["end_min"].num()
     val status = (b["status"] as? JsonPrimitive)?.contentOrNull
-    val ok = status == "ok" && start != null && end != null
+    val window = if (status == "ok" && start != null && end != null) "${noonClock(start)}–${noonClock(end)}" else null
     val inBed = plan?.get("in_bed_by_min").num()
-    val measurer = rememberTextMeasurer()
-    val card = if (framed) MaterialTheme.colorScheme.primaryContainer else c.card
-    val outline = MaterialTheme.colorScheme.outline
+    val scheme = MaterialTheme.colorScheme
+    val card = if (framed) scheme.primaryContainer else scheme.surfaceContainer
     val strip = @Composable {
-        val label = AppType.footnote.copy(color = c.secondaryLabel)
-        val dots = week.mapNotNull { (_, s) -> s?.get("start").num()?.let { afterNoon(it).toDouble() } }
-        // 8 PM–2 AM, stretched to whole hours when the window or a bedtime falls outside.
-        val lo = (listOf(480.0, start!!) + dots + listOfNotNull(inBed)).min().let { floor(it / 60) * 60 }
-        val hi = (listOf(840.0, end!!) + dots + listOfNotNull(inBed)).max().let { ceil(it / 60) * 60 }
+        val beds = remember(week) { week.mapNotNull { (_, s) -> s?.get("start").num()?.let { afterNoon(it).toDouble() } } }
+        val all = beds + listOfNotNull(inBed)
+        // 8 PM–2 AM, stretched to whole hours when a time falls outside.
+        val lo = floor(minOf(480.0, all.minOrNull() ?: 480.0) / 60) * 60
+        val hi = ceil(maxOf(840.0, all.maxOrNull() ?: 840.0) / 60) * 60
         fun part(m: Double) = ((m - lo) / (hi - lo)).toFloat()
-        val spoken = "Best window ${noonClock(start)} to ${noonClock(end)}" + (inBed?.let { ", in bed by about ${noonClock(it)}" } ?: "")
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().padding(top = AppSpace.s).height(54.dp).clipToBounds().semantics { contentDescription = spoken }
-                .drawBehind { drawLine(outline, Offset(0f, 20.dp.toPx()), Offset(size.width, 20.dp.toPx()), 2.dp.toPx()) },
-        ) {
-            BandOnAxis(maxWidth * part(start), maxWidth * part(end), 10.dp)
-            Canvas(Modifier.fillMaxSize()) {
-                fun x(m: Double, r: Dp) = (part(m) * size.width).coerceAtMost(size.width - r.toPx()).coerceAtLeast(r.toPx())
-                dots.forEach { m -> drawCircle(accent.copy(alpha = 0.6f), 2.5.dp.toPx(), Offset(x(m, 2.5.dp), 5.dp.toPx())) }
-                inBed?.let {
-                    val o = Offset(x(it, 7.dp), 20.dp.toPx())
-                    drawCircle(card, 7.dp.toPx(), o)
-                    drawCircle(accent, 4.5.dp.toPx(), o)
-                }
-                listOf(lo, (lo + hi) / 2, hi).forEachIndexed { i, m ->
-                    val lm = measurer.measure(noonClock(m).replace(":00 ", " "), label)
-                    val lx = when (i) { 0 -> 0f; 1 -> (size.width - lm.size.width) / 2f; else -> size.width - lm.size.width }
-                    drawText(lm, topLeft = Offset(lx, size.height - lm.size.height))
-                }
-            }
+        val from = beds.minOrNull()
+        val to = beds.maxOrNull()
+        val span = if (from == null || to == null) null else noonClock(from) + if (from == to) "" else "–${noonClock(to)}"
+        val against = when {
+            inBed == null || from == null || to == null -> null
+            inBed < from -> "earlier than every night this week"
+            inBed > to -> "later than every night this week"
+            else -> "among this week's bedtimes"
+        }
+        val spoken = listOfNotNull(
+            inBed?.let { "In bed by about ${noonClock(it)}" }, against, span?.let { "this week in bed ${it.replace("–", " to ")}" }, window?.takeIf { !framed }?.let { "best window ${it.replace("–", " to ")}" },
+        ).joinToString()
+        // The kit cuts its dots out of `surfaceContainer`; here the card has another tone.
+        MaterialTheme(scheme.copy(surfaceContainer = card)) {
+            Plot(
+                spoken, listOf(Panel(28.dp, Scale()) {
+                    rail(listOfNotNull(inBed?.let { Mark(part(it), "tonight ${noonClock(it)}") }), bracket = span?.let { Block(part(from!!), part(to!!), Tone.OUTLINE, "this week $it") })
+                }), noonTicks(lo, hi), Modifier.padding(top = AppSpace.s), rest = if (framed) "" else "Best window $window",
+            )
         }
     }
-    if (!framed) { if (ok) strip(); return }
+    if (!framed) { if (window != null) strip(); return }
     InsetCard(color = card) {
         Column(Modifier.padding(AppSpace.l)) {
             Text("Tonight", style = AppType.footnote, color = c.secondaryLabel)
             // The time is the headline: when to be in bed, else the best window; the state is the small line.
-            val time = if (inBed != null) buildAnnotatedString { append("In bed by "); append(circa(noonClock(inBed))) }
-            else if (ok) circa("${noonClock(start!!)}–${noonClock(end!!)}") else null
-            val sub = if (inBed != null) "Up at ${noonClock(plan?.get("wake_min").num() ?: 0.0)}" else if (ok) "Your best nights start in this window" else null
+            val time = if (inBed != null) buildAnnotatedString { append("In bed by "); append(circa(noonClock(inBed))) } else window?.let { circa(it) }
+            val sub = if (inBed != null) "Up at ${noonClock(plan?.get("wake_min").num() ?: 0.0)}" else if (window != null) "Your best nights start in this window" else null
             val line = when {
-                ok -> (if (inBed != null) "Thick is your best window, ${noonClock(start!!)}–${noonClock(end!!)}. " else "") +
-                    "Sleep quality ${b["score_in"].num()?.roundToInt()} in that window · ${b["score_out"].num()?.roundToInt()} outside · $nights nights. Small dots are this week's bedtimes."
+                window != null -> "Your best nights started between ${window.replace("–", " and ")}: sleep quality ${b["score_in"].num()?.roundToInt()}, against ${b["score_out"].num()?.roundToInt()} at other times, over $nights nights."
                 status == "flat" -> "No clear best bedtime yet · similar at every bedtime over $nights nights"
                 else -> "Learning your best bedtime · $nights/14 nights"
             }
             time?.let { Text(it, style = AppType.title) }
             sub?.let { Text(it, style = AppType.subhead) }
-            if (ok) strip()
-            if (time == null) Text(line, style = AppType.headline)
-            else Text(line, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.s))
+            if (inBed != null) strip()
+            if (time == null) return@Column Text(line, style = AppType.headline)
+            var open by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Your best bedtime", style = AppType.subhead, modifier = Modifier.weight(1f))
+                ExpandChevron(open)
+            }
+            AnimatedVisibility(open) { Text(line, style = AppType.footnote, color = c.secondaryLabel) }
         }
     }
 }
@@ -795,128 +710,52 @@ internal fun Bedtime(b: JsonObject, week: List<Pair<LocalDate, JsonObject?>>, pl
 // Time-zone simile by whole hours of shift (1 to 5 or more).
 private val CITIES = listOf("Athens", "Istanbul", "Dubai", "Delhi", "Bangkok")
 
-/** `/sleep.jetlag` (28 days), drawn only when shifted 30 min or more: weekday and weekend sleep midpoints (minutes after noon) as two dots on a night band, the shift as a flight arc. */
+/** `/sleep.jetlag` (28 days), drawn only when shifted 30 min or more: the middle of the sleep on weekdays and at weekends (minutes after noon) as two dots on one hour line. */
 @Composable
-private fun BodyClock(j: JsonObject) {
-    val c = AppTheme.colors
+internal fun BodyClock(j: JsonObject) {
     val wd = j["weekday_min"].num() ?: return
     val we = j["weekend_min"].num() ?: return
     val delta = j["delta_min"].num()?.roundToInt() ?: return
     val shift = abs(delta)
-    val weekend = MaterialTheme.colorScheme.tertiary
-    val city = CITIES[(shift / 60.0).roundToInt().coerceIn(1, 5) - 1]
-    val reduce = LocalReduceMotion.current
-    // One 600 ms ease: the weekend dot flies the arc while the number counts up.
-    val fly = remember(wd, we) { Animatable(if (reduce) 1f else 0f) }
-    LaunchedEffect(fly) { fly.animateTo(1f, tween(600)) }
-    val measurer = rememberTextMeasurer()
-    val label = AppType.footnote.copy(color = c.secondaryLabel)
-    val fs = LocalDensity.current.fontScale
+    val lo = floor((minOf(wd, we) - 90) / 60) * 60
+    val hi = ceil((maxOf(wd, we) + 90) / 60) * 60
+    fun part(m: Double) = ((m - lo) / (hi - lo)).toFloat()
     Section("Body clock") {
         Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            Text(duration((shift * fly.value).roundToInt()), style = AppType.title)
-            // Two footnote lines (flight label, hours) scale with the system font; the band and the arc do not.
-            Canvas(
-                Modifier.fillMaxWidth().height((36 * fs + 42).dp)
-                    .semantics { contentDescription = "Middle of your sleep: ${noonClock(wd)} on weekdays, ${noonClock(we)} on weekends." },
-            ) {
-                val lo = floor((minOf(wd, we) - 90) / 60) * 60
-                val hi = ceil((maxOf(wd, we) + 90) / 60) * 60
-                fun x(m: Double) = ((m - lo) / (hi - lo) * size.width).toFloat()
-                val bandH = 20.dp.toPx()
-                val hours = listOf(lo, (lo + hi) / 2, hi).map { measurer.measure(noonClock(it).replace(":00 ", " "), label) }
-                val cy = size.height - hours[0].size.height - 4.dp.toPx() - bandH / 2
-                drawRoundRect(c.emptySegment, Offset(0f, cy - bandH / 2), Size(size.width, bandH), CornerRadius(bandH / 2))
-                hours.forEachIndexed { i, m ->
-                    drawText(m, topLeft = Offset(listOf(0f, (size.width - m.size.width) / 2f, size.width - m.size.width)[i], size.height - m.size.height))
-                }
-                val a = Offset(x(wd), cy)
-                val b = Offset(x(we), cy)
-                val to = measurer.measure("to $city", label)
-                val top = Offset((a.x + b.x) / 2, 2 * (to.size.height + 4.dp.toPx()) - cy) // control point: the arc peaks just under the label
-                fun at(t: Float) = a * ((1 - t) * (1 - t)) + top * (2 * (1 - t) * t) + b * (t * t)
-                val head = at(fly.value)
-                val arc = Path().apply { moveTo(a.x, a.y); for (i in 1..24) at(fly.value * i / 24).let { lineTo(it.x, it.y) } }
-                drawPath(arc, weekend, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))))
-                drawText(to, topLeft = Offset((top.x - to.size.width / 2f).coerceAtMost(size.width - to.size.width).coerceAtLeast(0f), 0f), alpha = fly.value)
-                listOf(a to c.sleep, head to weekend).forEach { (o, col) ->
-                    drawCircle(c.card, 7.dp.toPx(), o)
-                    drawCircle(col, 5.dp.toPx(), o)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
-                listOf("Weekdays" to c.sleep, "Weekends" to weekend).forEach { (name, col) ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                        Box(Modifier.size(8.dp).background(col, CircleShape))
-                        Text(name, style = AppType.footnote, color = c.secondaryLabel)
-                    }
-                }
-            }
-            Text(
-                "Your weekends run ${duration(shift)} ${if (delta > 0) "later" else "earlier"}, like flying to $city every Friday.",
-                style = AppType.subhead,
+            Text("${duration(shift)} ${if (delta > 0) "later" else "earlier"} at weekends", style = AppType.title)
+            Plot(
+                "Middle of your sleep: ${noonClock(wd)} on weekdays, ${noonClock(we)} at weekends",
+                listOf(Panel(20.dp, Scale()) { rail(listOf(Mark(part(wd), "Weekdays ${noonClock(wd)}"), Mark(part(we), "Weekends ${noonClock(we)}")), join = true) }),
+                noonTicks(lo, hi), rest = "The middle of your sleep",
             )
+            Text("Like flying to ${CITIES[(shift / 60.0).roundToInt().coerceIn(1, 5) - 1]} every Friday.", style = AppType.subhead)
         }
     }
 }
 
-/** The line under a night's skin temperature: the difference from usual, or how far learning has got; null with neither (older days). */
+/** A night's skin temperature in words: the difference from usual, or how far learning has got; null with neither (older days). */
 internal fun tempCaption(t: JsonObject): String? {
     val median = t["median"].num() ?: return null
     if ((t["status"] as? JsonPrimitive)?.contentOrNull == "learning")
         return "Learning your usual: ${t["nights"].num()?.roundToInt() ?: 0} of ${t["need"].num()?.roundToInt() ?: 7} nights"
-    return t["usual"].num()?.let { "%.1f".format(kotlin.math.abs(median - it)).let { s -> if (s.trimStart('0', '.', ',').isEmpty()) "same as your usual" else "${if (median < it) "−" else "+"}$s °C from your usual" } }
+    return t["usual"].num()?.let { "%.1f".format(abs(median - it)).let { s -> if (s.trimStart('0', '.', ',').isEmpty()) "Same as your usual" else "$s °C ${if (median < it) "below" else "above"} your usual" } }
 }
 
-/** [xy]: `/sleep`'s half-hour `temp` points (epoch s, °C); the curve draws from 2 of them, with your usual (one figure, not a range) standing at its end. */
+/** [xy]: `/sleep`'s half-hour `temp` points (epoch s, °C) on the clock of the night, with [usual] as a dashed line. */
 @Composable
-private fun SkinTemp(t: JsonObject, xy: List<Pair<Double, Double>>) {
-    val median = t["median"].num() ?: return
-    val c = AppTheme.colors
-    Column {
-        Column(Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.xs)) {
-            Text("Skin temperature · ${"%.1f".format(median)} °C", style = AppType.subhead)
-            tempCaption(t)?.let { Text(it, style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(top = AppSpace.xs)) }
-        }
-        if (xy.size >= 2) {
-            val t0 = xy.first().first
-            // x = half hours since the first point, snapped: Vico rejects x finer than 4 decimals.
-            val byX = xy.associate { ((it.first - t0) / 1800).roundToInt().toDouble() to it.second }
-            val line = byX.toList()
-            val end = maxOf(line.last().first, 1.0)
-            val usual = t["usual"].num()
-            Chart(
-                listOf(line), c.zoneEngaged, 4, 0, x = 0.0..end, usual = usual?.let { it..it }, format = { "%.1f".format(it) },
-                marker = { x -> "${byX[x]?.let { "%.1f".format(it) } ?: "—"} °C · ${clock(t0 + x * 1800)}" },
-            ) { x -> clock(t0 + x * 1800).replace(":00 ", " ") }
-        }
+internal fun SkinTemp(usual: Double?, xy: List<Pair<Double, Double>>, startS: Double, endS: Double) {
+    if (xy.size < 2 || endS <= startS) return EmptyPlot("Too few readings", Modifier.padding(AppSpace.l))
+    fun said(p: Pair<Double, Double>) = "${clock(p.first)}, ${"%.1f".format(p.second)} °C"
+    val line = remember(xy, startS, endS) { points(xy, startS, endS, 5400) }
+    val panels = remember(line, usual) {
+        listOf(Panel(100.dp, valueScale(xy.map { it.second }, refs = listOfNotNull(usual?.let { YLabel(it, "your\nusual\n${"%.1f".format(it)}") }))) {
+            label("°C", area.left, area.top)
+            line(line)
+        })
     }
-}
-
-/** One dot per hourly reading of the night; those under 90 % settle below the dashed line. `/sleep` gives counts, not hours, so the dips sit last, not at their time. */
-@Composable
-private fun Spo2Dots(n: Int, low: Int) {
-    val c = AppTheme.colors
-    val reduce = LocalReduceMotion.current
-    // One 600 ms ease: the dips drop under the line.
-    val drop = remember(n, low) { Animatable(if (reduce) 1f else 0f) }
-    LaunchedEffect(drop) { drop.animateTo(1f, tween(600)) }
-    val measurer = rememberTextMeasurer()
-    val label = AppType.footnote.copy(color = c.secondaryLabel)
-    Canvas(
-        Modifier.padding(top = AppSpace.m).fillMaxWidth().height(36.dp)
-            .semantics { contentDescription = "$n hourly readings, $low below 90 percent." },
-    ) {
-        val mark = measurer.measure("90 %", label)
-        val r = 4.dp.toPx()
-        val mid = size.height / 2
-        val end = size.width - mark.size.width - 8.dp.toPx()
-        val slot = minOf(end / n, 20.dp.toPx())
-        drawLine(c.secondaryLabel.copy(alpha = 0.45f), Offset(0f, mid), Offset(end, mid), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
-        drawText(mark, topLeft = Offset(size.width - mark.size.width, mid - mark.size.height / 2f))
-        for (i in 0 until n) {
-            val dip = i >= n - low
-            drawCircle(if (dip) c.signalElevated else c.sleep, r, Offset(slot * (i + 0.5f), mid + r * 2.2f * if (dip) 2 * drop.value - 1 else -1f))
-        }
-    }
+    Plot(
+        "Skin temperature from ${"%.1f".format(xy.minOf { it.second })} to ${"%.1f".format(xy.maxOf { it.second })} °C" + usual?.let { ", your usual ${"%.1f".format(it)}" }.orEmpty(),
+        panels, remember(startS, endS) { nightAxis(startS, endS) }, Modifier.padding(AppSpace.l), rest = "Tap or drag to read a time",
+        read = { x, _ -> nearest(line, x)?.let { i -> Reading(line[i].x, said(xy.minBy { abs(it.first - startS - line[i].x * (endS - startS)) })) } },
+    )
 }

@@ -45,6 +45,8 @@ import java.util.concurrent.CountDownLatch
 import kotlin.math.sin
 
 class SleepTextTest {
+    @Before fun clock12() { is24h = false }
+
     @Test fun aNightIsNamedByItsTwoDates() {
         assertEquals("Night of 21 to 22 December", nightLabel(LocalDate.of(2026, 12, 22)))
         assertEquals("Night of 30 November to 1 December", nightLabel(LocalDate.of(2026, 12, 1)))
@@ -52,6 +54,48 @@ class SleepTextTest {
 
     @Test fun estimatesGoToFiveMinutesButAShortWakeStays() {
         assertEquals(listOf(0, 3, 5, 430, 435), listOf(0.2, 3.0, 6.0, 432.0, 433.0).map(::rough))
+    }
+
+    private fun epoch(time: String) = java.time.LocalDateTime.parse(time).atZone(ZoneId.systemDefault()).toEpochSecond().toDouble()
+
+    @Test fun aNightIsSaidInOneSentence() {
+        val s = epoch("2026-12-21T23:30")
+        fun seg(from: Int, to: Int, stage: Int) = Seg(s + from * 60, s + to * 60, stage)
+        fun say(vararg segs: Seg) = nightSentence(segs.toList(), s, s + 420 * 60)
+        assertEquals("", say())
+        assertEquals("Awake once", say(seg(0, 100, 1), seg(100, 110, 4)))
+        assertEquals("Awake 2 times, most deep sleep before 1:00 AM", say(seg(0, 5, 4), seg(20, 80, 2), seg(100, 110, 4), seg(300, 320, 2)))
+        assertEquals("deep sleep late in the night is not called early", "", say(seg(20, 60, 2), seg(300, 380, 2)))
+    }
+
+    @Test fun theAxisOfANightKeepsToTheClockWhenItChanges() {
+        val zone = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/London"))
+        try {
+            for ((from, to, hours) in listOf(Triple("2026-03-28T23:00", "2026-03-29T07:00", 7), Triple("2026-10-24T23:00", "2026-10-25T07:00", 9))) {
+                val ticks = nightAxis(epoch(from), epoch(to))
+                assertEquals(listOf("11:00 PM", "12 AM", "2 AM", "4 AM", "6 AM", "7:00 AM"), ticks.map { it.text })
+                assertEquals((hours - 1f) / hours, ticks[4].x, 0.001f)
+            }
+        } finally {
+            java.util.TimeZone.setDefault(zone)
+        }
+    }
+
+    private fun json(text: String) = kotlinx.serialization.json.Json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
+
+    @Test fun dipsAreCountedInWords() {
+        assertEquals("1 of 7 hourly readings was under 90 %", dipText(json("""{"n":7,"low_count":1}""")))
+        assertEquals("2 of 2 hourly readings were under 90 %", dipText(json("""{"n":2,"low_count":5}""")))
+        assertEquals(null, dipText(json("""{"n":7,"low_count":0}""")))
+        assertEquals(null, dipText(json("{}")))
+    }
+
+    @Test fun theTemperatureOfANightIsSaidAgainstTheUsual() {
+        assertEquals("0.1 °C below your usual", tempCaption(json("""{"median":34.6,"usual":34.7}""")))
+        assertEquals("0.4 °C above your usual", tempCaption(json("""{"median":35.1,"usual":34.7}""")))
+        assertEquals("Same as your usual", tempCaption(json("""{"median":34.71,"usual":34.7}""")))
+        assertEquals("Learning your usual: 3 of 7 nights", tempCaption(json("""{"median":34.7,"status":"learning","nights":3,"need":7}""")))
     }
 }
 
@@ -178,6 +222,11 @@ class SleepScreenTest {
         rule.onNodeWithText("Use the ring's times").performClick()
         rule.waitUntil(20_000) { ShadowToast.getTextOfLatestToast() == "Could not go back to the ring's times" }
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [34], qualifiers = "en-w412dp-h2900dp-420dpi")
+    fun theWholeScreen() = rule.shot("c2", "screen", act = { wait("Hours asleep") }) { SleepScreen(true, today) }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
