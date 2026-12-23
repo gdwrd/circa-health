@@ -48,9 +48,9 @@ NAS, Raspberry Pi or homelab, and your data never leaves your network.
 <td width="33%" valign="top"><img src="docs/screenshots/sleep.png" alt="Sleep screen"><br><b>Sleep</b><br>Time asleep, stages and heart rate through the night. Fix the bed and wake times if the ring got them wrong.</td>
 </tr>
 <tr>
-<td valign="top"><img src="docs/screenshots/sleep-stages.png" alt="Sleep regularity"><br><b>Regularity and bedtime</b><br>See how consistent your nights are and which bedtime window gives you your best sleep.</td>
+<td valign="top"><img src="docs/screenshots/sleep-stages.png" alt="Sleep regularity"><br><b>Regularity and bedtime</b><br>See how consistent your nights are and when to be in bed tonight.</td>
 <td valign="top"><img src="docs/screenshots/activity.png" alt="Activity screen"><br><b>Activity</b><br>Steps hour by hour, calories, distance, and the walks, rides and runs it detects, which you can relabel.</td>
-<td valign="top"><img src="docs/screenshots/heart.png" alt="Heart screen"><br><b>Heart</b><br>Heart rate through the day, with resting HR and HRV over 30 days against your baseline.</td>
+<td valign="top"><img src="docs/screenshots/heart.png" alt="Heart screen"><br><b>Heart</b><br>Heart rate through the day, with resting heart rate and HRV against your usual range.</td>
 </tr>
 <tr>
 <td valign="top"><img src="docs/screenshots/stress.png" alt="Stress screen"><br><b>Stress</b><br>Time restored, relaxed, engaged or stressed through the day, plus load, recovery and resilience.</td>
