@@ -14,8 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -39,7 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,9 +61,9 @@ import com.patrykandpatrick.vico.core.cartesian.decoration.Decoration
 import com.patrykandpatrick.vico.core.cartesian.layer.CartesianLayer
 import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -73,7 +71,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -110,15 +108,15 @@ private val METRICS = listOf(
 /** The rows of "Last 7 days", in this order. */
 private val WEEK = listOf("sleep", "readiness", "activity", "rhr", "hrv", "sleep_min", "steps").map { k -> METRICS.first { it.key == k } }
 
-/** x = days since [first]; null values are already dropped. */
-private class Pts(val first: LocalDate, val last: LocalDate, val v: List<Pair<Double, Double>>)
+/** x = days since [first]; null values are already dropped, and there is at least one other. */
+private data class Pts(val first: LocalDate, val last: LocalDate, val v: List<Pair<Double, Double>>, val avg: Double, val usual: ClosedFloatingPointRange<Double>?)
 
-private fun parse(json: JsonElement?, div: Double): Pts? {
+private fun parse(json: JsonElement?, m: Metric): Pts? {
     val pts = (json.obj()?.get("points") as? JsonArray)?.mapNotNull { e -> e.obj()?.let { o -> day(o["date"])?.let { it to o } } } ?: return null
     // From the first day with a value, as trend() in Charts.kt.
     val first = pts.firstOrNull { it.second["value"].num() != null }?.first ?: return null
-    fun col(k: String) = pts.filter { it.first >= first }.mapNotNull { (d, o) -> o[k].num()?.let { (d.toEpochDay() - first.toEpochDay()).toDouble() to it / div } }
-    return Pts(first, pts.last().first, col("value"))
+    val v = pts.mapNotNull { (d, o) -> o["value"].num()?.let { (d.toEpochDay() - first.toEpochDay()).toDouble() to it / m.div } }
+    return Pts(first, pts.last().first, v, v.map { it.second }.average(), usualRange(v.map { m.shown(it.second) }))
 }
 
 private fun Metric.format(v: Double) = when (key) {
@@ -152,71 +150,86 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
     val header = @Composable { Segmented(listOf("Charts", "Insights"), seg) { seg = it } }
     if (seg == 1) return InsightsScreen(header)
     val ctx = LocalContext.current
-    var month by remember { mutableStateOf<JsonObject?>(null) }
-    var monthLoaded by remember { mutableStateOf(false) }
-    LaunchedEffect(ym) { month = runCatching { Api.month(ctx, ym).obj() }.getOrNull(); monthLoaded = true }
-    // The temperature chip only once a ring has sent a night of it.
-    var hasTemp by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { hasTemp = runCatching { parse(Api.trends(ctx, "temp", 365), 1.0)?.v?.isNotEmpty() == true }.getOrDefault(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var overview by remember { mutableStateOf<Overview?>(null) }
+    var month by remember { mutableStateOf<Month?>(null) }
+    var explored by remember { mutableStateOf<Explored?>(null) }
     var days by remember { mutableIntStateOf(30) }
-    var data by remember { mutableStateOf<Pts?>(null) }
-    var loaded by remember { mutableStateOf(false) }
-    var journal by remember { mutableStateOf<List<Pair<LocalDate, String>>>(emptyList()) }
-    var week by remember { mutableStateOf<JsonObject?>(null) }
-    val scope = rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
-    var weekLoaded by remember { mutableStateOf(false) }
-    var weekPts by remember { mutableStateOf<Map<String, Pts>>(emptyMap()) }
-    suspend fun loadWeek() = coroutineScope {
-        // A month of each: the usual range needs the last 14 values. Side by side, so that a server that is down costs one timeout.
-        val rows = WEEK.map { w -> async { runCatching { parse(Api.trends(ctx, w.key, 30), w.div) }.getOrNull()?.let { w.key to it } } }
-        Api.week(ctx).obj()?.let { week = it }
-        weekPts = weekPts + rows.awaitAll().filterNotNull()
-    }
-    suspend fun load() {
-        runCatching {
-            (Api.journal(ctx, days).obj()?.get("entries") as JsonArray).mapNotNull { it.obj() }.map {
-                LocalDate.parse((it["date"] as JsonPrimitive).content) to (it["kind"] as JsonPrimitive).content
-            }
-        }.getOrNull()?.let { journal = it }
-        runCatching { parse(Api.trends(ctx, m.key, days), m.div) }.getOrNull()?.let { data = it }
-    }
-    LaunchedEffect(Unit) { loadWeek(); weekLoaded = true }
-    LaunchedEffect(m, days) {
-        loaded = false
-        data = null // another metric/range: never show the previous one's chart under the new label
-        load()
-        loaded = true
-    }
-    val explorer = remember { BringIntoViewRequester() }
+    // The last refresh each part has answered; the indicator shows until all three have.
+    var overviewAt by remember { mutableIntStateOf(0) }
+    var monthAt by remember { mutableIntStateOf(0) }
+    var exploredAt by remember { mutableIntStateOf(0) }
+    LoadWhenShown(refresh) { val at = refresh; overview = loadOverview(ctx); overviewAt = at }
+    LoadWhenShown(ym, refresh) { val at = refresh; val asked = ym; month = Month(asked, Api.month(ctx, asked).obj()); monthAt = at }
+    LoadWhenShown(m, days, refresh) { val at = refresh; explored = loadExplored(ctx, m, days); exploredAt = at }
+    val monthNow = month?.takeIf { it.ym == ym }
+    val exploredNow = explored?.takeIf { it.m == m && it.days == days }
+    val list = rememberLazyListState()
     LaunchedEffect(door) {
         if (!door) return@LaunchedEffect
         // Cards that arrive above would push the explorer down again, so all of them come first.
-        snapshotFlow { loaded && weekLoaded && monthLoaded }.first { it }
+        snapshotFlow { overview != null && month?.ym == ym && explored?.let { it.m == m && it.days == days } == true }.first { it }
         repeat(2) { withFrameNanos {} } // composed, then laid out
-        explorer.bringIntoView()
+        list.scrollToItem(list.layoutInfo.totalItemsCount - 1) // the explorer is the last item
         door = false
     }
 
-    LargeTitleScaffold("Trends", refreshing = refreshing, onRefresh = {
-        scope.launch {
-            refreshing = true
-            try { loadWeek(); load(); Api.month(ctx, ym).obj()?.let { month = it } } finally { refreshing = false }
-        }
-    }, subtitle = trendsSubtitle(ctx)) {
+    LargeTitleScaffold("Trends", refreshing = refresh > minOf(overviewAt, monthAt, exploredAt), onRefresh = { refresh++ }, subtitle = trendsSubtitle(ctx), listState = list) {
         item { header() }
-        // One item, so that the explorer exists, and can be scrolled to, while it is still off the screen.
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpace.xl)) {
-                week?.let { WeekCard(it, weekPts) }
-                month?.let { MonthCard(it, YearMonth.parse(ym), monthOpen, { monthOpen = !monthOpen }) { to -> ym = to.toString() } }
-                Box(Modifier.bringIntoViewRequester(explorer)) {
-                    Explorer(m, { m = it }, days, { days = it }, hasTemp, data.takeIf { loaded }, loaded, journal)
-                }
-            }
-        }
+        val o = overview
+        if (o == null) loading() else if (o.week == null) loadFailed() else item(key = "week") { WeekCard(o.week) }
+        item(key = "month") { MonthCard(monthNow?.json, monthNow != null, YearMonth.parse(ym), monthOpen, { monthOpen = !monthOpen }) { to -> ym = to.toString() } }
+        item(key = "explore") { Explorer(m, { m = it }, days, { days = it }, o?.hasTemp == true, exploredNow) }
     }
 }
+
+/** "Last 7 days" ([week] null: it could not be loaded), and whether a ring has sent a night of temperature, which gives that metric its chip. */
+private data class Overview(val week: Week?, val hasTemp: Boolean)
+private data class Week(val json: JsonObject, val start: LocalDate, val rows: List<WeekLine>)
+
+/** One row of the week: the seven days, their average (from three days on) and the usual range. */
+private data class WeekLine(val m: Metric, val days: List<Double?>, val mean: Double?, val usual: ClosedFloatingPointRange<Double>?)
+
+/** The answer for the month [ym]; [json] null: it could not be loaded. */
+private data class Month(val ym: String, val json: JsonObject?)
+
+/** The answer for [m] over [days]; [d] null: no values yet, or not loaded when [failed]. [tags]: what was logged, with its days. */
+private data class Explored(val m: Metric, val days: Int, val failed: Boolean, val d: Pts?, val tags: List<Pair<String, List<LocalDate>>>)
+
+private suspend fun loadOverview(ctx: Context): Overview = withContext(Dispatchers.Default) {
+    // Side by side, so that a server that is down costs one timeout. A month of each: the usual range needs the last 14 values.
+    val week = async { Api.week(ctx).obj() }
+    val temp = async { Api.trends(ctx, "temp", 365) }
+    val answers = WEEK.map { async { Api.trends(ctx, it.key, 30) } }.awaitAll()
+    val json = week.await()
+    val start = day(json?.get("start"))
+    val rows = if (start == null) emptyList() else WEEK.zip(answers).mapNotNull { (m, a) -> parse(a, m)?.let { weekLine(m, it, start) } }
+    Overview(if (json == null || start == null) null else Week(json, start, rows), parse(temp.await(), METRICS.first { it.key == "temp" }) != null)
+}
+
+private fun weekLine(m: Metric, t: Pts, start: LocalDate): WeekLine {
+    val byDay = t.v.associate { (x, v) -> t.first.plusDays(x.toLong()) to m.shown(v) }
+    val days = (0L..6).map { byDay[start.plusDays(it)] }
+    return WeekLine(m, days, days.filterNotNull().takeIf { it.size >= 3 }?.average()?.let { m.shown(it) }, t.usual)
+}
+
+private suspend fun loadExplored(ctx: Context, m: Metric, days: Int): Explored = withContext(Dispatchers.Default) {
+    val journal = async { Api.journal(ctx, days).obj() }
+    val answer = Api.trends(ctx, m.key, days)
+    val d = parse(answer, m)
+    val tags = (journal.await()?.get("entries") as? JsonArray).orEmpty().mapNotNull { e ->
+        val kind = (e.obj()?.get("kind") as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        day(e.obj()?.get("date"))?.let { kind to tagDay(it, kind, m.key) }
+    }.filter { d != null && it.second >= d.first && it.second <= d.last }
+        .groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }.toList().sortedByDescending { it.second.size }
+    Explored(m, days, answer == null, d, tags)
+}
+
+/** Metrics dated by the morning a night ended. */
+private val OF_THE_NIGHT = setOf("sleep", "sleep_min", "readiness", "rhr", "hrv", "temp", "fitness")
+
+/** The day of [metric] that a thing logged on [date] belongs to: the night after it is dated a day later. Feeling unwell is about the day itself, as in the backend's insights.py. */
+internal fun tagDay(date: LocalDate, kind: String, metric: String): LocalDate = if (metric in OF_THE_NIGHT && kind != "sick") date.plusDays(1) else date
 
 /** "16 Dec – 22 Dec · synced 19:32": the week Trends starts with. */
 internal fun trendsSubtitle(ctx: Context): String {
@@ -231,7 +244,7 @@ private val RANGES = listOf(30, 90, 365)
 /** One metric over time: its chip, the range, the chart with its usual band standing at the end, and what was logged on those days. */
 @Composable
 private fun Explorer(
-    m: Metric, onMetric: (Metric) -> Unit, days: Int, onDays: (Int) -> Unit, hasTemp: Boolean, d: Pts?, loaded: Boolean, journal: List<Pair<LocalDate, String>>,
+    m: Metric, onMetric: (Metric) -> Unit, days: Int, onDays: (Int) -> Unit, hasTemp: Boolean, now: Explored?,
 ) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
@@ -245,25 +258,22 @@ private fun Explorer(
             }
             Box(Modifier.padding(top = AppSpace.s)) { Segmented(listOf("30 D", "90 D", "1 Y"), RANGES.indexOf(days)) { onDays(RANGES[it]) } }
         }
-        if (!loaded) return@Section Box(Modifier.height(300.dp), contentAlignment = Alignment.Center) { Loading() }
-        if (d == null || d.v.isEmpty()) return@Section Text(
-            "Not enough data yet", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(AppSpace.l),
+        if (now == null) return@Section Box(Modifier.height(300.dp), contentAlignment = Alignment.Center) { Loading() }
+        val d = now.d ?: return@Section Text(
+            if (now.failed) "Could not load this metric. Pull down to try again." else "Not enough data yet", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(AppSpace.l),
         )
         val dateFmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
         Row(Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             Text(m.label, style = AppType.headline, modifier = Modifier.weight(1f).alignByBaseline())
             Text("${d.first.format(dateFmt)} – ${d.last.format(dateFmt)}", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
         }
-        val avg = d.v.map { it.second }.average()
-        val usual = usualRange(d.v.map { m.shown(it.second) })
+        val avg = d.avg
+        val usual = d.usual
         var plot by remember(m, days) { mutableStateOf<Pair<Float, Float>?>(null) }
         androidx.compose.runtime.key(m, days) { TrendChart(d, m, c.tint, avg, usual) { plot = it } }
         Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             val span = maxOf(d.last.toEpochDay() - d.first.toEpochDay(), 1L)
-            journal.filter { it.first >= d.first && it.first <= d.last }.groupBy({ it.second }, { it.first }).mapValues { it.value.distinct() }
-                .entries.sortedByDescending { it.value.size }.forEach { (kind, on) ->
-                    NotchRow(KIND_LABEL[kind] ?: kind, on.map { (it.toEpochDay() - d.first.toEpochDay()).toFloat() / span }, plot)
-                }
+            now.tags.forEach { (kind, on) -> NotchRow(KIND_LABEL[kind] ?: kind, on.map { (it.toEpochDay() - d.first.toEpochDay()).toFloat() / span }, plot) }
             val latest = m.shown(d.v.last().second)
             val figure = "${m.format(latest)} ${m.unit}".trim()
             val about = if (m.estimate) "about " else ""
@@ -307,22 +317,23 @@ private fun NotchRow(name: String, at: List<Float>, plot: Pair<Float, Float>?) {
     }
 }
 
-private fun day(e: JsonElement?) = (e as? JsonPrimitive)?.contentOrNull?.let(LocalDate::parse)
+private fun day(e: JsonElement?) = (e as? JsonPrimitive)?.contentOrNull?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
 /** Each metric of [WEEK] as its average and seven days on its usual band, the change against the week before, best and worst night; "Read the week" opens Reports. */
 @Composable
-private fun WeekCard(w: JsonObject, pts: Map<String, Pts>) {
+private fun WeekCard(week: Week) {
+    val w = week.json
+    val start = week.start
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val openReports = LocalOpenReports.current
-    val start = day(w["start"]) ?: return
     val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     val dow = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
     val scored = w["scored_days"].num()?.toInt() ?: 0
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         SectionTitle("Last 7 days", "average · ${start.format(dow)} to ${start.plusDays(6).format(dow)}")
         Group {
-            WEEK.forEach { m -> pts[m.key]?.let { WeekRow(m, it, start) } }
+            week.rows.forEach { WeekRow(it, start) }
             Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                 if (scored < 3) return@Column Text(
                     "Learning your week · $scored/3 days scored. Your summary appears after 3.", style = AppType.subhead, color = c.secondaryLabel,
@@ -345,12 +356,9 @@ private fun WeekCard(w: JsonObject, pts: Map<String, Pts>) {
 
 /** The seven days from [start]: their average (from three days on) with its word, and the days themselves beside the usual band. */
 @Composable
-private fun WeekRow(m: Metric, t: Pts, start: LocalDate) {
+private fun WeekRow(line: WeekLine, start: LocalDate) {
     val c = AppTheme.colors
-    val byDay = t.v.associate { (x, v) -> t.first.plusDays(x.toLong()) to m.shown(v) }
-    val days = (0L..6).map { byDay[start.plusDays(it)] }
-    val usual = usualRange(t.v.map { m.shown(it.second) })
-    val mean = days.filterNotNull().takeIf { it.size >= 3 }?.average()?.let { m.shown(it) }
+    val (m, days, mean, usual) = line
     val title = m.chip.removeSuffix(" score")
     // Today's steps are still being counted, so they get the range without a word.
     val word = if (m.key == "steps" && usual != null) "Usual ${rangeText(usual, m::format)}" else usualText(mean, usual, m::format)
@@ -383,15 +391,15 @@ internal fun changes(w: JsonObject): String? = SCORES.mapNotNull { (k, label) ->
 
 internal fun count(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
 
-/** Closed: the month's three score means and their change (or learning). Open: MonthPicker, best week, totals, workouts, journal effects. */
+/** [mo] null: still on its way, or not loaded when [loaded]. Closed: the month's three score means and their change (or learning). Open: MonthPicker, best week, totals, workouts, journal effects. */
 @Composable
-private fun MonthCard(mo: JsonObject, ym: YearMonth, open: Boolean, onToggle: () -> Unit, onMonth: (YearMonth) -> Unit) {
+private fun MonthCard(mo: JsonObject?, loaded: Boolean, ym: YearMonth, open: Boolean, onToggle: () -> Unit, onMonth: (YearMonth) -> Unit) {
     val c = AppTheme.colors
-    val scored = mo["scored_days"].num()?.toInt() ?: 0
+    val scored = mo?.get("scored_days").num()?.toInt() ?: 0
     val now = ym == YearMonth.now()
     fun name(m: YearMonth) = m.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, Locale.getDefault())
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        SectionTitle(if (now) "This month" else "Month", "$scored of ${ym.lengthOfMonth()} days")
+        SectionTitle(if (now) "This month" else "Month", mo?.let { "$scored of ${ym.lengthOfMonth()} days" })
         Group {
             Column(
                 Modifier.clickable(role = Role.Button, onClick = onToggle).padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m),
@@ -401,6 +409,7 @@ private fun MonthCard(mo: JsonObject, ym: YearMonth, open: Boolean, onToggle: ()
                     Text(if (now) "averages so far" else "averages", style = AppType.footnote, color = c.secondaryLabel)
                     ExpandChevron(open)
                 }
+                if (mo == null) return@Column if (loaded) Text("Could not load this month. Pull down to try again.", style = AppType.subhead, color = c.secondaryLabel) else Loading()
                 if (scored >= 10 || open && scored > 0) {
                     Row(Modifier.fillMaxWidth()) {
                         SCORES.forEach { (k, label) ->
@@ -421,7 +430,7 @@ private fun MonthCard(mo: JsonObject, ym: YearMonth, open: Boolean, onToggle: ()
             }
             if (!open) return@Group
             Box(Modifier.padding(horizontal = AppSpace.s)) { MonthPicker(ym, onMonth) }
-            if (scored < 10) return@Group
+            if (mo == null || scored < 10) return@Group
             mo["best_week"].obj()?.let { b ->
                 val s = day(b["start"]); val e = day(b["end"])
                 if (s != null && e != null) GroupRow(
@@ -481,7 +490,6 @@ private fun MonthPicker(ym: YearMonth, onChange: (YearMonth) -> Unit) {
 /** Line (scores, rhr, hrv) or columns (steps, time asleep) in [color] with the [usual] band standing at the end; the average is a dashed line until there is a band. [onPlot] gets where the first and the last day stand, in px. */
 @Composable
 private fun TrendChart(p: Pts, m: Metric, color: Color, avg: Double, usual: ClosedFloatingPointRange<Double>?, onPlot: (Pair<Float, Float>) -> Unit) {
-    if (p.v.isEmpty()) return
     val producer = remember { CartesianChartModelProducer() }
     LaunchedEffect(p) {
         producer.runTransaction {

@@ -1,5 +1,7 @@
 package com.nsheremet.circa.ui
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -49,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,7 +70,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -88,55 +94,79 @@ private fun JsonElement?.obj() = this as? JsonObject
 private fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
 private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
 
+/** One load of Insights; a part that did not come is null. */
+private data class InsightsPage(
+    val felt: Boolean, // Guess first is on (from /today)
+    val kinds: List<Pair<String, JsonObject>>?, // logged at least once; never-logged kinds would all read "log 3 more days"
+    val experiments: JsonObject?, // `/experiments`
+    val things: List<JsonObject>?, // `/marks.things` that have marks
+)
+
+private suspend fun loadInsights(ctx: Context): InsightsPage = withContext(Dispatchers.Default) {
+    val today = async { Api.today(ctx).obj() }
+    val insights = async { Api.insights(ctx).obj() }
+    val experiments = async { Api.experiments(ctx).obj() }
+    val marks = Api.marks(ctx).obj()
+    val kinds = insights.await()?.get("kinds").obj()
+    InsightsPage(
+        today.await()?.get("guess").obj()?.get("on").str() == "true",
+        kinds?.let { k -> AFFECT_KINDS.mapNotNull { kind -> k[kind].obj()?.takeIf { it["status"].str() == "ok" || (it["n_with"].num() ?: 0.0) > 0 }?.let { kind to it } } },
+        experiments.await(),
+        (marks?.get("things") as? JsonArray)?.mapNotNull { it.obj() }?.filter { (it["n"].num() ?: 0.0) > 0 },
+    )
+}
+
 /** Trends › Insights: the experiment, What affects you and what comes before each thing you mark. */
 @Composable
 fun InsightsScreen(header: @Composable () -> Unit) {
     val ctx = LocalContext.current
-    var insights by remember { mutableStateOf<JsonObject?>(null) }
-    var exp by remember { mutableStateOf<JsonObject?>(null) } // `/experiments.active`
-    var felt by remember { mutableStateOf(false) } // Guess first is on (from /today)
+    var page by remember { mutableStateOf<InsightsPage?>(null) }
     var testing by remember { mutableStateOf(false) }
-    var things by remember { mutableStateOf<List<JsonObject>>(emptyList()) } // `/marks.things` that have marks
-    var loaded by remember { mutableStateOf(false) } // a first load that is still running is not an empty screen
+    var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
-    suspend fun load() {
-        Api.today(ctx).obj()?.let { felt = it["guess"].obj()?.get("on").str() == "true" }
-        Api.insights(ctx).obj()?.let { insights = it["kinds"].obj() }
-        Api.experiments(ctx).obj()?.let { exp = it["active"].obj() }
-        (Api.marks(ctx).obj()?.get("things") as? JsonArray)?.let { a -> things = a.mapNotNull { it.obj() }.filter { (it["n"].num() ?: 0.0) > 0 } }
+    var refresh by remember { mutableIntStateOf(0) }
+    var loadedAt by remember { mutableIntStateOf(0) }
+    var saves by remember { mutableIntStateOf(0) } // a load that began before a save would bring the old experiment back
+    LoadWhenShown(refresh, saves) { val at = refresh; page = loadInsights(ctx); loadedAt = at }
+    /** Runs [call] unless one still runs: its reply is the new `/experiments`, no reply says [failed]. */
+    fun save(failed: String, call: suspend () -> JsonObject?) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                val reply = call() ?: return@launch Toast.makeText(ctx, failed, Toast.LENGTH_SHORT).show()
+                page = page?.copy(experiments = reply)
+                testing = false
+                saves++
+            } finally { saving = false }
+        }
     }
-    LaunchedEffect(Unit) { load(); loaded = true }
-    LargeTitleScaffold("Trends", refreshing = refreshing, onRefresh = {
-        scope.launch { refreshing = true; try { load() } finally { refreshing = false } }
-    }, subtitle = trendsSubtitle(ctx)) {
+    fun start(kind: String, metric: String) = save("Could not start the test") { Api.startExperiment(ctx, kind, metric) }
+    LargeTitleScaffold("Trends", refreshing = refresh > loadedAt, onRefresh = { refresh++ }, subtitle = trendsSubtitle(ctx)) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
-        if (!loaded && insights == null) loading()
+        val p = page ?: return@LargeTitleScaffold loading()
+        val exp = p.experiments?.get("active").obj()
         exp?.let { x ->
             item {
                 ExperimentCard(
                     x,
-                    onAgain = { scope.launch { Api.startExperiment(ctx, x["kind"].str().orEmpty(), x["metric"].str().orEmpty())?.let { exp = it["active"].obj() } } },
-                    onDone = { scope.launch { Api.stopExperiment(ctx, x["id"].num()?.toInt() ?: return@launch)?.let { exp = it["active"].obj() } } },
+                    onAgain = { start(x["kind"].str().orEmpty(), x["metric"].str().orEmpty()) },
+                    onDone = { x["id"].num()?.toInt()?.let { id -> save("Could not end the test") { Api.stopExperiment(ctx, id) } } },
                 )
             }
         }
-        // Kinds the user has logged at least once; never-logged kinds would all read "log 3 more days".
-        val kinds = insights?.let { k -> AFFECT_KINDS.mapNotNull { kind -> k[kind].obj()?.takeIf { it["status"].str() == "ok" || (it["n_with"].num() ?: 0.0) > 0 }?.let { kind to it } } }
-        // One experiment at a time: the entry row hides while one is on the card.
-        if (!kinds.isNullOrEmpty()) item { WhatAffectsYou(kinds, if (exp == null) ({ testing = true }) else null) }
-        if (things.isNotEmpty()) item {
+        // One experiment at a time: the entry row hides while one is on the card, or may be.
+        if (!p.kinds.isNullOrEmpty()) item { WhatAffectsYou(p.kinds, if (p.experiments != null && exp == null) ({ testing = true }) else null) }
+        if (!p.things.isNullOrEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 SectionTitle("Things you mark", "last 90 days")
-                things.forEach { MarkInsight(it) }
+                p.things.forEach { MarkInsight(it) }
             }
         }
-        if (loaded && kinds?.isEmpty() == true && things.isEmpty()) item { InsetCard { NothingYet() } }
+        if (p.kinds == null || p.kinds.isEmpty() && p.things == null) loadFailed()
+        else if (p.kinds.isEmpty() && p.things?.isEmpty() == true) item { InsetCard { NothingYet() } }
     }
-    if (testing) TestDialog(felt, { testing = false }) { kind, metric ->
-        testing = false
-        scope.launch { Api.startExperiment(ctx, kind, metric)?.let { exp = it["active"].obj() } }
-    }
+    if (testing && LocalTabShown.current()) TestDialog(page?.felt == true, { testing = false }, ::start)
 }
 
 /** What will stand here and what it needs: the server compares from 3 days with a thing and 3 without it. */
@@ -400,7 +430,8 @@ internal fun ExperimentCard(x: JsonObject, onAgain: () -> Unit, onDone: () -> Un
                     (if (strong) AppType.display else AppType.title).let { Text(circa(metricDelta(metric, d, e["pct"].num()), it), style = it) }
                     sentence(kind, e)?.let { Text(it, style = AppType.subhead) }
                 }
-                if (!strong) Text("No clear difference in this test.", style = AppType.subhead)
+                // Under three counted days a side the server sends no comparison.
+                if (!strong) Text(if (d == null) "Too few days counted to compare." else "No clear difference in this test.", style = AppType.subhead)
             }
             PlanStrip(
                 plan, kept, crossed, today,

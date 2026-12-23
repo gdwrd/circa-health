@@ -5,6 +5,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -12,11 +14,16 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.core.app.ApplicationProvider
 import com.nsheremet.circa.Prefs.vmUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -24,9 +31,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /** Trends, Charts on invented answers of the backend, read from the client's own cache; no network. */
 @RunWith(RobolectricTestRunner::class)
@@ -66,14 +79,13 @@ class TrendsScreenTest {
         rule.setContent {
             AppTheme(dark = false) { CompositionLocalProvider(LocalOpenReports provides { opened += it }) { TrendsScreen(true, month, openMetric = metric) {} } }
         }
-        rule.waitUntil(20_000) { listOf("Read the week", "averages so far", "Late meal").all { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+        // The list builds only what is on the screen: the explorer's rows are there once the door has scrolled to them.
+        rule.waitUntil(20_000) { listOf(if (metric == null) "Read the week" else "Late meal").all { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
         rule.waitForIdle()
     }
 
     @Test fun aMetricFromAnotherTabIsChosenAndScrolledTo() {
         show("steps")
-        // The week's rows come last and push the explorer down; the page scrolls to it only after them.
-        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("Resting heart rate, last 7 days", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(10_000) { runCatching { rule.onNodeWithText("30 D").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithText("one metric over time").assertIsDisplayed()
         rule.onNodeWithText("30 D").assertIsDisplayed().assertIsSelected()
@@ -100,6 +112,7 @@ class TrendsScreenTest {
 
     @Test fun theMonthOpensInPlace() {
         show(month = true)
+        rule.waitUntil(20_000) { runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What held up")) }.isSuccess }
         rule.onNodeWithContentDescription("Previous month").assertExists()
         rule.onNodeWithText("Alcohol: sleep score −6 over 9 nights").assertExists()
         rule.onNodeWithText("averages so far").performScrollTo().performClick()
@@ -110,5 +123,123 @@ class TrendsScreenTest {
         assertEquals("7 h 10", hoursText(7.2))
         assertEquals("7 h 00", hoursText(6.98))
         assertNull(changes(Json.parseToJsonElement("""{"means":{"sleep":80},"previous":{"means":{"sleep":null}}}""").jsonObject))
+    }
+}
+
+/** A tiny local server: [reply] gets "GET /week" and gives the body, or null for an error; it may wait, as every request has its own thread. */
+internal class FakeServer(private val reply: (String) -> String?) {
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+
+    init {
+        ApplicationProvider.getApplicationContext<Context>().vmUrl = "http://127.0.0.1:${socket.localPort}"
+        thread(isDaemon = true) {
+            while (true) {
+                val s = runCatching { socket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) { runCatching { s.use(::answer) } }
+            }
+        }
+    }
+
+    private fun answer(s: Socket) {
+        val input = s.getInputStream().bufferedReader()
+        val line = input.readLine() ?: return
+        val length = generateSequence { input.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+            .firstOrNull { it.startsWith("Content-Length:", true) }?.substringAfter(':')?.trim()?.toInt() ?: 0
+        repeat(length) { input.read() }
+        val body = reply(line.substringBeforeLast(' '))
+        s.getOutputStream().write("HTTP/1.1 ${if (body == null) "500 Error" else "200 OK"}\r\nContent-Length: ${body.orEmpty().toByteArray().size}\r\nConnection: close\r\n\r\n${body.orEmpty()}".toByteArray())
+    }
+
+    fun close() = socket.close()
+}
+
+/** How Trends loads: slow, failing and overtaken answers. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "en-w412dp-h2900dp")
+class TrendsLoadingTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val today = LocalDate.now()
+    private val gate = CountDownLatch(1)
+    private val asked = CopyOnWriteArrayList<String>()
+    private var server: FakeServer? = null
+
+    /** [special] answers first; its null means the usual answer, "" an error. */
+    private fun show(month: Boolean = false, special: (String) -> String?) {
+        server = FakeServer { line ->
+            asked += line
+            val body = special(line) ?: when {
+                "/trends" in line -> trend(50)
+                "/week" in line -> """{"start":"${today.minusDays(6)}","scored_days":7,"means":{},"previous":{}}"""
+                "/month" in line -> """{"scored_days":22,"means":{"sleep":78,"readiness":74,"activity":69}}"""
+                else -> """{"entries":[]}"""
+            }
+            body.ifEmpty { null }
+        }
+        rule.setContent { AppTheme(dark = false) { TrendsScreen(true, month) {} } }
+        appears("Sleep score, average about 50")
+    }
+
+    private fun trend(v: Int) = """{"points":[${(29 downTo 0).joinToString { """{"date":"${today.minusDays(it.toLong())}","value":$v}""" }}]}"""
+    private fun has(description: String) = rule.onAllNodesWithContentDescription(description, substring = true).fetchSemanticsNodes().isNotEmpty()
+    private fun appears(description: String) = rule.waitUntil(20_000) { has(description) }
+    private fun says(text: String) = rule.waitUntil(20_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun asked(part: String, times: Int = 1) = rule.waitUntil(20_000) { asked.count { part in it } >= times }
+
+    @After fun stop() { gate.countDown(); server?.close() }
+
+    @Test fun aMonthShowsOnlyItsOwnFiguresAndKeepsItsPicker() {
+        val now = YearMonth.now()
+        show(month = true) { if ("/month" in it && "$now" !in it) { gate.await(); "" } else null }
+        appears("Sleep, about 78")
+        rule.onNodeWithContentDescription("Previous month").performClick()
+        asked("month=${now.minusMonths(1)}")
+        rule.waitForIdle()
+        assertFalse(has("Sleep, about 78"))
+        gate.countDown()
+        says("Could not load this month. Pull down to try again.")
+        rule.onNodeWithContentDescription("Next month").performClick()
+        appears("Sleep, about 78")
+    }
+
+    @Test fun anAnswerThatIsLateIsNotDrawnAsTheNextMetric() {
+        show { line -> if ("cardio_load" in line) { if (asked.count { "cardio_load" in it } > 1) gate.await(); trend(33) } else null }
+        rule.onNodeWithText("Load").performClick()
+        appears("Cardio load, average 33")
+        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeDown(startY = 10f, endY = 1500f) }
+        asked("cardio_load", 2)
+        rule.onNodeWithText("Mindful minutes").performClick()
+        appears("Mindful minutes, average 50")
+        gate.countDown()
+        repeat(10) { Thread.sleep(50); rule.waitForIdle(); assertFalse(has("Mindful minutes, average 33")) }
+        appears("Mindful minutes, average 50")
+    }
+
+    @Test fun aMetricOnItsWayIsNotCalledEmpty() {
+        val first = CountDownLatch(1)
+        show { line -> if ("cardio_load" in line) { first.await(); null } else if ("breath_min" in line) { gate.await(); null } else null }
+        rule.onNodeWithText("Load").performClick()
+        asked("cardio_load")
+        rule.onNodeWithText("Mindful minutes").performClick()
+        rule.waitForIdle()
+        first.countDown()
+        repeat(10) { Thread.sleep(50); rule.waitForIdle(); rule.onNodeWithText("Not enough data yet").assertDoesNotExist() }
+        gate.countDown()
+        appears("Mindful minutes, average 50")
+    }
+
+    @Test fun aFailedMetricSaysSoAndAnEmptyOneIsEmpty() {
+        show { if ("cardio_load" in it) "" else if ("breath_min" in it) """{"points":[]}""" else null }
+        rule.onNodeWithText("Load").performClick()
+        says("Could not load this metric. Pull down to try again.")
+        rule.onNodeWithText("Mindful minutes").performClick()
+        says("Not enough data yet")
+    }
+
+    @Test fun aThingLoggedInTheDayStandsOnTheNightAfterIt() {
+        val d = LocalDate.of(2026, 12, 20)
+        assertEquals(d.plusDays(1), tagDay(d, "alcohol", "hrv"))
+        assertEquals(d, tagDay(d, "alcohol", "steps"))
+        assertEquals(d, tagDay(d, "sick", "hrv"))
     }
 }

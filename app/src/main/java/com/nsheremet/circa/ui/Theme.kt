@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -357,6 +358,7 @@ fun LargeTitleScaffold(
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     subtitle: String? = null,
+    listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     val c = AppTheme.colors
@@ -366,7 +368,7 @@ fun LargeTitleScaffold(
     val list = @Composable {
         LazyColumn(
             // Inside the pull box, so a pull first opens the title and only then refreshes.
-            Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+            Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection), listState,
             contentPadding = PaddingValues(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.xl + LocalBottomBar.current),
             verticalArrangement = Arrangement.spacedBy(AppSpace.xl),
         ) {
