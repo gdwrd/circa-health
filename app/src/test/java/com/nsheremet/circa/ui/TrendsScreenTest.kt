@@ -5,6 +5,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -80,7 +82,7 @@ class TrendsScreenTest {
             AppTheme(dark = false) { CompositionLocalProvider(LocalOpenReports provides { opened += it }) { TrendsScreen(true, month, openMetric = metric) {} } }
         }
         // The list builds only what is on the screen: the explorer's rows are there once the door has scrolled to them.
-        rule.waitUntil(20_000) { listOf(if (metric == null) "Read the week" else "Late meal").all { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+        rule.waitUntil(20_000) { listOf(if (metric == null) "Read the week" else "Compare with").all { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
         rule.waitForIdle()
     }
 
@@ -89,17 +91,16 @@ class TrendsScreenTest {
         rule.waitUntil(10_000) { runCatching { rule.onNodeWithText("30 D").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithText("one metric over time").assertIsDisplayed()
         rule.onNodeWithText("30 D").assertIsDisplayed().assertIsSelected()
-        rule.onNodeWithText("Late meal").assertExists()
-        rule.onNodeWithText("2 days").assertExists() // two entries on one day are one notch
+        rule.onNodeWithText("Too few days to compare yet: Late meal (2 days with, 26 without).").assertExists() // two entries on one day are one day
         rule.onNodeWithContentDescription("Steps, average", substring = true).assertExists()
     }
 
     @Test fun theWeekComesFirstAndOpensItsReport() {
         show()
-        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("Resting heart rate, last 7 days", substring = true).fetchSemanticsNodes().isNotEmpty() } // the rows come last
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("Resting heart rate, 5", substring = true).fetchSemanticsNodes().isNotEmpty() } // the rows come last
         rule.onNodeWithText("one metric over time").assertIsNotDisplayed()
-        rule.onNodeWithContentDescription("Resting heart rate, last 7 days, average", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("Against the week before: Sleep up 2 · Readiness down 1 · Activity the same").assertExists()
+        rule.onNodeWithContentDescription("Resting heart rate, 5", substring = true).assertIsDisplayed()
+        listOf("Sleep, about", "Readiness, about", "Activity, about").forEach { rule.onNodeWithContentDescription(it, substring = true).assert(hasContentDescription("the week before", substring = true)) }
         rule.onNodeWithText("Read the week").performScrollTo().performClick()
         assertEquals(listOf(true), opened)
     }
@@ -107,12 +108,12 @@ class TrendsScreenTest {
     @Test fun aWeekWithoutThreeScoredDaysIsLearning() {
         show(scored = 2)
         rule.onNodeWithText("Learning your week · 2/3 days scored. Your summary appears after 3.").assertExists()
-        rule.onNodeWithText("Against the week before", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Best night", substring = true).assertDoesNotExist()
     }
 
     @Test fun theMonthOpensInPlace() {
         show(month = true)
-        rule.waitUntil(20_000) { runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What held up")) }.isSuccess }
+        rule.waitUntil(20_000) { runCatching { rule.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(hasText("What held up")) }.isSuccess }
         rule.onNodeWithContentDescription("Previous month").assertExists()
         rule.onNodeWithText("Alcohol: sleep score −6 over 9 nights").assertExists()
         rule.onNodeWithText("averages so far").performScrollTo().performClick()
@@ -122,7 +123,9 @@ class TrendsScreenTest {
     @Test fun figures() {
         assertEquals("7 h 10", hoursText(7.2))
         assertEquals("7 h 00", hoursText(6.98))
-        assertNull(changes(Json.parseToJsonElement("""{"means":{"sleep":80},"previous":{"means":{"sleep":null}}}""").jsonObject))
+        assertNull(change(Json.parseToJsonElement("""{"means":{"sleep":80},"previous":{"means":{"sleep":null}}}""").jsonObject, "sleep"))
+        val w = Json.parseToJsonElement("""{"means":{"sleep":80.4,"readiness":76,"activity":66},"previous":{"means":{"sleep":78,"readiness":77,"activity":66}}}""").jsonObject
+        assertEquals(listOf("up 2", "down 1", "the same"), listOf("sleep", "readiness", "activity").map { change(w, it) })
     }
 }
 
@@ -184,6 +187,10 @@ class TrendsLoadingTest {
     private fun has(description: String) = rule.onAllNodesWithContentDescription(description, substring = true).fetchSemanticsNodes().isNotEmpty()
     private fun appears(description: String) = rule.waitUntil(20_000) { has(description) }
     private fun says(text: String) = rule.waitUntil(20_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun pick(chip: String) { // the chips are a row of their own that scrolls sideways
+        rule.onAllNodes(hasScrollToNodeAction())[1].performScrollToNode(hasText(chip))
+        rule.onNodeWithText(chip).performClick()
+    }
     private fun asked(part: String, times: Int = 1) = rule.waitUntil(20_000) { asked.count { part in it } >= times }
 
     @After fun stop() { gate.countDown(); server?.close() }
@@ -204,11 +211,11 @@ class TrendsLoadingTest {
 
     @Test fun anAnswerThatIsLateIsNotDrawnAsTheNextMetric() {
         show { line -> if ("cardio_load" in line) { if (asked.count { "cardio_load" in it } > 1) gate.await(); trend(33) } else null }
-        rule.onNodeWithText("Load").performClick()
+        pick("Load")
         appears("Cardio load, average 33")
-        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeDown(startY = 10f, endY = 1500f) }
+        rule.onAllNodes(hasScrollToNodeAction())[0].performTouchInput { swipeDown(startY = 10f, endY = 1500f) }
         asked("cardio_load", 2)
-        rule.onNodeWithText("Mindful minutes").performClick()
+        pick("Mindful minutes")
         appears("Mindful minutes, average 50")
         gate.countDown()
         repeat(10) { Thread.sleep(50); rule.waitForIdle(); assertFalse(has("Mindful minutes, average 33")) }
@@ -218,9 +225,9 @@ class TrendsLoadingTest {
     @Test fun aMetricOnItsWayIsNotCalledEmpty() {
         val first = CountDownLatch(1)
         show { line -> if ("cardio_load" in line) { first.await(); null } else if ("breath_min" in line) { gate.await(); null } else null }
-        rule.onNodeWithText("Load").performClick()
+        pick("Load")
         asked("cardio_load")
-        rule.onNodeWithText("Mindful minutes").performClick()
+        pick("Mindful minutes")
         rule.waitForIdle()
         first.countDown()
         repeat(10) { Thread.sleep(50); rule.waitForIdle(); rule.onNodeWithText("Not enough data yet").assertDoesNotExist() }
@@ -230,9 +237,9 @@ class TrendsLoadingTest {
 
     @Test fun aFailedMetricSaysSoAndAnEmptyOneIsEmpty() {
         show { if ("cardio_load" in it) "" else if ("breath_min" in it) """{"points":[]}""" else null }
-        rule.onNodeWithText("Load").performClick()
+        pick("Load")
         says("Could not load this metric. Pull down to try again.")
-        rule.onNodeWithText("Mindful minutes").performClick()
+        pick("Mindful minutes")
         says("Not enough data yet")
     }
 

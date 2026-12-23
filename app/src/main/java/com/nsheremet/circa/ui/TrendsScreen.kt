@@ -2,7 +2,6 @@ package com.nsheremet.circa.ui
 
 import android.content.Context
 import android.text.format.DateUtils
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,9 +10,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -27,7 +28,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -42,25 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.nsheremet.circa.Prefs.lastSyncMs
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
-import com.patrykandpatrick.vico.core.cartesian.CartesianDrawingContext
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
-import com.patrykandpatrick.vico.core.cartesian.data.columnSeries
-import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
-import com.patrykandpatrick.vico.core.cartesian.decoration.Decoration
-import com.patrykandpatrick.vico.core.cartesian.layer.CartesianLayer
-import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
-import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -72,13 +57,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.coroutines.withContext
-import java.text.DecimalFormat
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private fun JsonElement?.obj() = this as? JsonObject
@@ -108,15 +93,15 @@ private val METRICS = listOf(
 /** The rows of "Last 7 days", in this order. */
 private val WEEK = listOf("sleep", "readiness", "activity", "rhr", "hrv", "sleep_min", "steps").map { k -> METRICS.first { it.key == k } }
 
-/** x = days since [first]; null values are already dropped, and there is at least one other. */
-private data class Pts(val first: LocalDate, val last: LocalDate, val v: List<Pair<Double, Double>>, val avg: Double, val usual: ClosedFloatingPointRange<Double>?)
+/** The values of a metric by their day, as precise as they are shown; [usual] is where the last 14 of them usually fall. */
+private class Series(val byDay: Map<LocalDate, Double>, val usual: ClosedFloatingPointRange<Double>?)
 
-private fun parse(json: JsonElement?, m: Metric): Pts? {
-    val pts = (json.obj()?.get("points") as? JsonArray)?.mapNotNull { e -> e.obj()?.let { o -> day(o["date"])?.let { it to o } } } ?: return null
-    // From the first day with a value, as trend() in Charts.kt.
-    val first = pts.firstOrNull { it.second["value"].num() != null }?.first ?: return null
-    val v = pts.mapNotNull { (d, o) -> o["value"].num()?.let { (d.toEpochDay() - first.toEpochDay()).toDouble() to it / m.div } }
-    return Pts(first, pts.last().first, v, v.map { it.second }.average(), usualRange(v.map { m.shown(it.second) }))
+/** Null without any value. */
+private fun parse(json: JsonElement?, m: Metric): Series? {
+    val v = (json.obj()?.get("points") as? JsonArray)?.mapNotNull { e ->
+        e.obj()?.let { o -> day(o["date"])?.let { d -> o["value"].num()?.let { d to m.shown(it / m.div) } } }
+    }.orEmpty()
+    return if (v.isEmpty()) null else Series(v.toMap(), usualRange(v.map { it.second }))
 }
 
 private fun Metric.format(v: Double) = when (key) {
@@ -177,7 +162,7 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
     LargeTitleScaffold("Trends", refreshing = refresh > minOf(overviewAt, monthAt, exploredAt), onRefresh = { refresh++ }, subtitle = trendsSubtitle(ctx), listState = list) {
         item { header() }
         val o = overview
-        if (o == null) loading() else if (o.week == null) loadFailed() else item(key = "week") { WeekCard(o.week) }
+        if (o == null) loading() else if (o.week == null) loadFailed() else item(key = "week") { WeekCard(o.week) { m = it; days = 30; door = true } }
         item(key = "month") { MonthCard(monthNow?.json, monthNow != null, YearMonth.parse(ym), monthOpen, { monthOpen = !monthOpen }) { to -> ym = to.toString() } }
         item(key = "explore") { Explorer(m, { m = it }, days, { days = it }, o?.hasTemp == true, exploredNow) }
     }
@@ -187,14 +172,14 @@ fun TrendsScreen(backend: Boolean?, openMonth: Boolean, openInsights: Boolean = 
 private data class Overview(val week: Week?, val hasTemp: Boolean)
 private data class Week(val json: JsonObject, val start: LocalDate, val rows: List<WeekLine>)
 
-/** One row of the week: the seven days, their average (from three days on) and the usual range. */
-private data class WeekLine(val m: Metric, val days: List<Double?>, val mean: Double?, val usual: ClosedFloatingPointRange<Double>?)
+/** One row of the week: the average of its days (from three on), the usual range and the change against the seven days before. */
+private data class WeekLine(val m: Metric, val mean: Double?, val usual: ClosedFloatingPointRange<Double>?, val change: String?)
 
 /** The answer for the month [ym]; [json] null: it could not be loaded. */
 private data class Month(val ym: String, val json: JsonObject?)
 
-/** The answer for [m] over [days]; [d] null: no values yet, or not loaded when [failed]. [tags]: what was logged, with its days. */
-private data class Explored(val m: Metric, val days: Int, val failed: Boolean, val d: Pts?, val tags: List<Pair<String, List<LocalDate>>>)
+/** The answer for [m] over [days]; [view] null: no values yet, or not loaded when [failed]. */
+private class Explored(val m: Metric, val days: Int, val failed: Boolean, val view: View?)
 
 private suspend fun loadOverview(ctx: Context): Overview = withContext(Dispatchers.Default) {
     // Side by side, so that a server that is down costs one timeout. A month of each: the usual range needs the last 14 values.
@@ -207,22 +192,119 @@ private suspend fun loadOverview(ctx: Context): Overview = withContext(Dispatche
     Overview(if (json == null || start == null) null else Week(json, start, rows), parse(temp.await(), METRICS.first { it.key == "temp" }) != null)
 }
 
-private fun weekLine(m: Metric, t: Pts, start: LocalDate): WeekLine {
-    val byDay = t.v.associate { (x, v) -> t.first.plusDays(x.toLong()) to m.shown(v) }
-    val days = (0L..6).map { byDay[start.plusDays(it)] }
-    return WeekLine(m, days, days.filterNotNull().takeIf { it.size >= 3 }?.average()?.let { m.shown(it) }, t.usual)
+private fun weekLine(m: Metric, t: Series, start: LocalDate): WeekLine {
+    // Today's steps are still being counted, so a week of them is its finished days.
+    val end = if (m.key in OF_THE_NIGHT) start.plusDays(6) else minOf(start.plusDays(6), LocalDate.now().minusDays(1))
+    fun mean(from: LocalDate, to: LocalDate) = t.byDay.filterKeys { it in from..to }.values.takeIf { it.size >= 3 }?.average()?.let { m.shown(it) }
+    val now = mean(start, end)
+    val before = mean(start.minusDays(7), start.minusDays(1))
+    return WeekLine(m, now, t.usual, if (now == null || before == null) null else m.change(now - before))
 }
+
+/** "Up 2 on the week before"; both averages are already as precise as they are shown. */
+private fun Metric.change(d: Double): String {
+    val by = if (key == "sleep_min") duration((abs(d) * 60).roundToInt()) else if (key == "steps") format(abs(d)) else "${format(abs(d))} $unit".trim()
+    return if (abs(d) < 1e-6) "The same as the week before" else "${if (d > 0) "Up" else "Down"} $by on the week before"
+}
+
+/** One place on the x axis: a day, seven days or a month. [n] of its days have a value; [value] is their average, null when they are too few. */
+internal class TrendSpan(val from: LocalDate, val to: LocalDate, val n: Int, val value: Double?)
+
+/** [byDay] from [first] to [last] for the range [days]: each day of 30, the average of every seven days up to [last] for 90 (from 4 values on), of each calendar month for a year (from 10). */
+internal fun stretches(byDay: Map<LocalDate, Double>, first: LocalDate, last: LocalDate, days: Int): List<TrendSpan> {
+    val starts = when (days) {
+        30 -> generateSequence(last) { it.minusDays(1) }
+        90 -> generateSequence(last.minusDays(6)) { it.minusDays(7) }
+        else -> generateSequence(last.withDayOfMonth(1)) { it.minusMonths(1) }
+    }
+    val least = if (days == 30) 1 else if (days == 90) 4 else 10
+    val out = mutableListOf<TrendSpan>()
+    var to = last
+    for (from in starts) {
+        val v = byDay.filterKeys { it in from..to }.values
+        out += TrendSpan(from, to, v.size, v.takeIf { it.size >= least }?.average())
+        to = from.minusDays(1)
+        if (from <= first) break
+    }
+    return out.reversed()
+}
+
+/** Where [date] stands on the axis of [this], 0 to 1; each stretch is equally wide. */
+internal fun List<TrendSpan>.place(date: LocalDate): Float {
+    val i = indexOfFirst { date <= it.to }.coerceAtLeast(0)
+    val s = this[i]
+    val long = s.to.toEpochDay() - s.from.toEpochDay() + 1
+    return (i + (date.toEpochDay() - s.from.toEpochDay() + 0.5f) / long) / size
+}
+
+/** Whether [line] rose or fell between its ends by more than a quarter of the width of [usual] (averages move less than single days); null while the ends are less than [apart] places from each other. */
+internal fun direction(line: List<Double?>, usual: ClosedFloatingPointRange<Double>?, apart: Int): String? {
+    val a = line.indexOfFirst { it != null }
+    val b = line.indexOfLast { it != null }
+    if (usual == null || a < 0 || b - a < apart) return null
+    val d = line[b]!! - line[a]!!
+    return if (abs(d) <= (usual.endInclusive - usual.start) / 4) "Steady" else if (d > 0) "Going up" else "Going down"
+}
+
+/** A logged [kind] with 3 days or more on both sides: the days of the metric it could affect ([on]), their average and that of the [others] days without it. */
+private class Compared(val kind: String, val on: List<LocalDate>, val with: Double, val without: Double, val others: Int)
+
+/**
+ * The days of [values] with and without [kind], split as the backend's insights.py does it: a thing [logged] on a day from [since] to yesterday
+ * belongs to [tagDay], and the days beside one of feeling unwell are on neither side.
+ */
+internal fun splitDays(kind: String, metric: String, logged: Set<LocalDate>, values: Set<LocalDate>, since: LocalDate, today: LocalDate): Pair<List<LocalDate>, List<LocalDate>> {
+    val (with, without) = generateSequence(since) { it.plusDays(1) }.takeWhile { it < today }.partition { it in logged }
+    fun near(d: LocalDate) = kind == "sick" && (d.minusDays(1) in logged || d.plusDays(1) in logged)
+    fun List<LocalDate>.valued() = map { tagDay(it, kind, metric) }.filter { it in values }
+    return with.valued() to without.filterNot(::near).valued()
+}
+
+/** What the explorer draws. [average] leaves out a today that is still being counted; [line] is the 7-day average of the 30 days. */
+private class View(
+    val places: List<TrendSpan>, val line: List<Double?>, val today: Int?, val running: Boolean, val average: Double?, val count: String,
+    val latest: Pair<LocalDate, Double>?, val usual: ClosedFloatingPointRange<Double>?, val direction: String?, val tags: List<Compared>, val few: String?,
+)
 
 private suspend fun loadExplored(ctx: Context, m: Metric, days: Int): Explored = withContext(Dispatchers.Default) {
     val journal = async { Api.journal(ctx, days).obj() }
     val answer = Api.trends(ctx, m.key, days)
-    val d = parse(answer, m)
-    val tags = (journal.await()?.get("entries") as? JsonArray).orEmpty().mapNotNull { e ->
-        val kind = (e.obj()?.get("kind") as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-        day(e.obj()?.get("date"))?.let { kind to tagDay(it, kind, m.key) }
-    }.filter { d != null && it.second >= d.first && it.second <= d.last }
-        .groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }.toList().sortedByDescending { it.second.size }
-    Explored(m, days, answer == null, d, tags)
+    val series = parse(answer, m) ?: return@withContext Explored(m, days, answer == null, null)
+    val now = LocalDate.now()
+    val today = maxOf(now, series.byDay.keys.max())
+    // A year is twelve calendar months, so what is left of the thirteenth goes.
+    val all = if (days == 365) series.byDay.filterKeys { it >= today.withDayOfMonth(1).minusMonths(11) } else series.byDay
+    val first = all.keys.minOrNull() ?: return@withContext Explored(m, days, false, null)
+    val running = m.key !in OF_THE_NIGHT && today in all
+    val done = if (running) all - today else all
+    val places = stretches(if (days == 30) all else done, first, today, days)
+    val line = if (days == 30) average7(places.map { done[it.from] }) else places.map { it.value }
+
+    // A quick look at the phone in bed and a dose without a time are not counted, as in insights.py.
+    val logged = (journal.await()?.get("entries") as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { e ->
+        val kind = e["kind"].text() ?: return@mapNotNull null
+        val value = e["value"].text().orEmpty()
+        if (kind == "bp" || kind == "note" || kind == "medication" && value.isEmpty() || kind == "phone_in_bed" && (value.toIntOrNull() ?: 0) < 20) null
+        else day(e["date"])?.let { kind to it }
+    }.groupBy({ it.first }, { it.second })
+    val since = now.minusDays(days - 1L)
+    // Days before the medication began are another baseline.
+    val started = if ("medication" in logged) day(Api.settings(ctx)?.get("medication_started")) else null
+    val split = logged.map { (kind, on) ->
+        kind to splitDays(kind, m.key, on.toSet(), done.keys, if (kind == "medication" && started != null) maxOf(since, started) else since, now)
+    }.filter { it.second.first.isNotEmpty() }.sortedByDescending { it.second.first.size }
+    val (enough, few) = split.partition { (_, d) -> d.first.size >= 3 && d.second.size >= 3 }
+    fun mean(d: List<LocalDate>) = m.shown(d.map { done.getValue(it) }.average())
+    Explored(
+        m, days, false,
+        View(
+            places, line, places.lastIndex.takeIf { days == 30 && today in all }, running, done.values.takeIf { it.isNotEmpty() }?.average(),
+            "${done.size} of ${count((today.toEpochDay() - first.toEpochDay()).toInt() + if (running) 0 else 1, "day")}",
+            done.maxByOrNull { it.key }?.toPair(), series.usual, direction(line, series.usual, if (days == 30) 7 else 1),
+            enough.map { (kind, d) -> Compared(kind, d.first, mean(d.first), mean(d.second), d.second.size) },
+            few.joinToString { (kind, d) -> "${KIND_LABEL[kind] ?: kind} (${count(d.first.size, "day")} with, ${d.second.size} without)" }.ifEmpty { null },
+        ),
+    )
 }
 
 /** Metrics dated by the morning a night ended. */
@@ -241,87 +323,178 @@ internal fun trendsSubtitle(ctx: Context): String {
 
 private val RANGES = listOf(30, 90, 365)
 
-/** One metric over time: its chip, the range, the chart with its usual band standing at the end, and what was logged on those days. */
+/** One metric over time: its chip, the range, the answer in words, the plot, and one logged thing at a time to compare with. */
 @Composable
 private fun Explorer(
     m: Metric, onMetric: (Metric) -> Unit, days: Int, onDays: (Int) -> Unit, hasTemp: Boolean, now: Explored?,
 ) {
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
+    var compare by rememberSaveable { mutableStateOf<String?>(null) }
+    val metrics = remember(hasTemp) { METRICS.filter { it.key != "temp" || hasTemp } }
+    val chips = rememberLazyListState(metrics.indexOf(m).coerceAtLeast(0))
+    LaunchedEffect(m, metrics) { // a metric from another tab or from the week: its chip comes into view
+        val i = metrics.indexOf(m)
+        val l = chips.layoutInfo
+        if (i >= 0 && l.visibleItemsInfo.none { it.index == i && it.offset >= 0 && it.offset + it.size <= l.viewportEndOffset }) chips.scrollToItem(i)
+    }
     Section("Explore", "one metric over time") {
-        Column(Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l)) {
-            METRICS.filter { it.key != "temp" || hasTemp }.groupBy { it.group }.forEach { (group, metrics) ->
-                Text(group, style = AppType.footnote, color = c.secondaryLabel)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                    metrics.forEach { x -> Chip(x.chip, x == m, { haptic.tick(); onMetric(x) }) }
-                }
-            }
-            Box(Modifier.padding(top = AppSpace.s)) { Segmented(listOf("30 D", "90 D", "1 Y"), RANGES.indexOf(days)) { onDays(RANGES[it]) } }
+        LazyRow(Modifier.padding(top = AppSpace.s), chips, PaddingValues(horizontal = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+            items(metrics, { it.key }) { x -> Chip(x.chip, x == m, { haptic.tick(); onMetric(x) }) }
         }
+        Box(Modifier.padding(horizontal = AppSpace.l)) { Segmented(listOf("30 D", "90 D", "1 Y"), RANGES.indexOf(days)) { onDays(RANGES[it]) } }
         if (now == null) return@Section Box(Modifier.height(300.dp), contentAlignment = Alignment.Center) { Loading() }
-        val d = now.d ?: return@Section Text(
-            if (now.failed) "Could not load this metric. Pull down to try again." else "Not enough data yet", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(AppSpace.l),
-        )
-        val dateFmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-        Row(Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            Text(m.label, style = AppType.headline, modifier = Modifier.weight(1f).alignByBaseline())
-            Text("${d.first.format(dateFmt)} – ${d.last.format(dateFmt)}", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-        }
-        val avg = d.avg
-        val usual = d.usual
-        var plot by remember(m, days) { mutableStateOf<Pair<Float, Float>?>(null) }
-        androidx.compose.runtime.key(m, days) { TrendChart(d, m, c.tint, avg, usual) { plot = it } }
-        Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            val span = maxOf(d.last.toEpochDay() - d.first.toEpochDay(), 1L)
-            now.tags.forEach { (kind, on) -> NotchRow(KIND_LABEL[kind] ?: kind, on.map { (it.toEpochDay() - d.first.toEpochDay()).toFloat() / span }, plot) }
-            val latest = m.shown(d.v.last().second)
-            val figure = "${m.format(latest)} ${m.unit}".trim()
-            val about = if (m.estimate) "about " else ""
-            // Columns are counts and today's is not finished, so they get the range without a word.
-            val word = if (usual == null) "Learning your usual" else if (m.columns) "Usual ${rangeText(usual, m::format)} ${m.unit}".trim()
-            else "Latest ${if (m.estimate) "c. " else ""}$figure · ${usualText(latest, usual, m::format).replaceFirstChar { it.lowercase() }}"
-            val count = "${d.v.size} of ${d.last.toEpochDay() - d.first.toEpochDay() + 1} days"
-            val spoken = "${m.label}, average $about${m.format(avg)} ${m.unit}".trim() + ". " +
-                (if (usual == null || m.columns) word.replace("–", " to ") else usualSpoken("Latest", "$about$figure", latest, usual, m::format)) + ". $count"
-            Row(
-                Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
-                horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    Text(m.figure(avg, AppType.largeTitle), style = AppType.largeTitle, modifier = Modifier.alignByBaseline())
-                    if (m.unit.isNotEmpty()) Text(m.unit, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-                }
-                Text("Average of $count\n$word", style = AppType.footnote, color = c.secondaryLabel)
+        val v = now.view ?: return@Section EmptyPlot(if (now.failed) "Could not load this metric. Pull down to try again." else "Not enough data yet", Modifier.padding(AppSpace.l))
+        Column(Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+            val dates = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                Text(m.label, style = AppType.headline, modifier = Modifier.weight(1f).alignByBaseline())
+                Text("${v.places.first().from.format(dates)} – ${v.places.last().to.format(dates)}", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
             }
+            v.average?.let { Average(m, it, v) }
+        }
+        // A day that is still being counted has no word yet, so this is the last finished one.
+        v.latest?.let { (on, value) -> BandRow("Latest · ${dayLabel(on)}", value, m.format(value), m.unit, v.usual, estimate = m.estimate, limits = true, format = m::format) }
+        Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+            val chosen = v.tags.firstOrNull { it.kind == compare }
+            TrendPlot(m, days, v, chosen)
+            if (v.tags.isNotEmpty()) Column {
+                Text("Compare with", style = AppType.subhead)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                    v.tags.forEach { t -> Chip(KIND_LABEL[t.kind] ?: t.kind, t == chosen, { haptic.tick(); compare = if (t == chosen) null else t.kind }) }
+                }
+            }
+            if (chosen != null) Text(m.sentence(chosen, days), style = AppType.body)
+            v.few?.let { Text("Too few days to compare yet: $it.", style = AppType.footnote, color = c.secondaryLabel) }
             m.note?.let { Text(it, style = AppType.footnote, color = c.secondaryLabel) }
         }
     }
 }
 
+/** The average of the whole range as the figure, and beside it whether it is going up or down. */
 @Composable
-private fun Metric.figure(v: Double, style: TextStyle? = null) = format(v).let { if (estimate) circa(it, style) else AnnotatedString(it) }
-
-/** What was logged as [name], on a hairline of its own under the plot: a notch at each of [at] (0..1) along [plot], where the chart has its first and last day in px (null until it is drawn). */
-@Composable
-private fun NotchRow(name: String, at: List<Float>, plot: Pair<Float, Float>?) {
+private fun Average(m: Metric, value: Double, v: View) {
     val c = AppTheme.colors
-    Column(Modifier.semantics(mergeDescendants = true) {}) {
-        Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-            Text(name, style = AppType.footnote.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
-            Text(count(at.size, "day"), style = AppType.footnote, color = c.secondaryLabel)
+    val spoken = "Average ${if (m.estimate) "about " else ""}${m.format(value)} ${m.unit}".trim() + listOfNotNull(v.count, v.direction?.lowercase()).joinToString("") { ", $it" }
+    Row(
+        Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+            Text(m.figure(value, AppType.largeTitle), style = AppType.largeTitle, modifier = Modifier.alignByBaseline())
+            if (m.unit.isNotEmpty()) Text(m.unit, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
         }
-        Box(Modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.separator))
-            plot?.let { (from, to) -> at.forEach { f -> Notch(Modifier.offset { IntOffset((from + f * (to - from) - 1.dp.toPx()).roundToInt(), 0) }.height(14.dp)) } }
+        Column {
+            v.direction?.let { Text(it, style = AppType.headline) }
+            Text("Average · ${v.count}", style = AppType.footnote, color = c.secondaryLabel)
         }
     }
 }
 
-private fun day(e: JsonElement?) = (e as? JsonPrimitive)?.contentOrNull?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+/** What was logged, as it reads after "after" and "on days with". */
+private val TAG_WORDS = mapOf("late_meal" to "a late meal", "workout" to "a workout", "medication" to "a dose", "breathe" to "guided breathing")
 
-/** Each metric of [WEEK] as its average and seven days on its usual band, the change against the week before, best and worst night; "Read the week" opens Reports. */
+/** "after alcohol", or "on days with alcohol" for what is measured on the same day. */
+private fun Metric.tagWords(kind: String): String = when {
+    kind == "sick" -> "on days you felt unwell"
+    else -> (if (key in OF_THE_NIGHT) "after " else "on days with ") + (TAG_WORDS[kind] ?: (KIND_LABEL[kind] ?: kind).lowercase())
+}
+
+/** "Sleep score in the last 30 days: c. 74 after alcohol (5 days), c. 89 otherwise (22 days)." "What affects you" counts 90 days, so the range is named. */
+private fun Metric.sentence(t: Compared, days: Int): String {
+    fun figure(v: Double) = "${if (estimate) "c. " else ""}${format(v)} $unit".trim()
+    return "$label in the last ${if (days == 365) "12 months" else "$days days"}: ${figure(t.with)} ${tagWords(t.kind)} (${count(t.on.size, "day")}), ${figure(t.without)} otherwise (${count(t.others, "day")})."
+}
+
+/** 30 days as dots with their 7-day average, or as columns; 90 days and a year as weekly and monthly averages. [tag] puts a dot under each day it could affect. */
 @Composable
-private fun WeekCard(week: Week) {
+private fun TrendPlot(m: Metric, days: Int, v: View, tag: Compared?) {
+    val daily = days == 30
+    val known = v.places.count { it.value != null }
+    if (known == 0) return EmptyPlot(if (days == 90) "No week has the 4 days an average needs. 30 D shows each day." else "No month has the 10 days an average needs. 30 D shows each day.")
+    if (m.columns && v.places.all { (it.value ?: 0.0) == 0.0 }) return EmptyPlot("0 ${m.unit}".trim() + " on every day shown.")
+    val finished = v.places.filterIndexed { i, p -> p.value != null && !(v.running && i == v.today) }
+    val outside = if (daily && v.usual != null) finished.filter { m.shown(it.value!!) !in v.usual }.toSet() else emptySet()
+    val points = remember(v) { slots(v.places.map { it.value }) }
+    val words = tag?.let { m.tagWords(it.kind).replaceFirstChar { x -> x.uppercase() } }
+    val panels = remember(m, v, tag) {
+        val scale = valueScale(points.map { it.y }, zero = m.columns, minutes = m.unit == "min", format = { if (m.key == "sleep_min") "${whole(it)} h" else whole(it) })
+            // Columns keep room for the dot and the word over the highest one.
+            .let { if (m.columns) Scale(it.lo, it.hi * 1.1, it.left, grid = true, under = false) else it }
+        listOfNotNull(
+            Panel(160.dp, scale) {
+                if (m.columns) {
+                    val top = points.indices.filter { points[it].y != null }.maxBy { points[it].y!! }
+                    columns(points.map { it.y }, if (daily) v.today else points.lastIndex, outside = v.places.indices.filter { v.places[it] in outside }.toSet()) { i ->
+                        if (i == top) m.format(points[i].y!!) else null
+                    }
+                } else if (daily) {
+                    // An unfinished today gets its ring, and no verdict.
+                    if (v.running) { days(points.dropLast(1), v.usual); days(points.takeLast(1), today = 0) } else days(points, v.usual, v.today)
+                    line(slots(v.line))
+                    highLow(points, v.today) { m.format(it.y!!) }
+                } else {
+                    line(points, dots = true)
+                    highLow(points) { m.format(it.y!!) }
+                }
+            },
+            if (tag == null) null else Panel(8.dp, Scale(under = false)) {
+                val r = (area.width / (v.places.last().to.toEpochDay() - v.places.first().from.toEpochDay() + 1) / 2).coerceIn(1.5.dp.toPx(), 3.dp.toPx())
+                tag.on.forEach { drawCircle(colors.tertiary, r, Offset(x(v.places.place(it)), area.center.y)) }
+                label(words.orEmpty(), area.left, area.top, 4.dp)
+            },
+        )
+    }
+    val key = listOfNotNull(
+        "Line: 7-day average.".takeIf { daily && !m.columns && v.line.any { it != null } },
+        if (daily && m.columns && v.running) "Today so far: ${m.format(v.places.last().value!!)} ${m.unit}".trim() + "." else null,
+        "● outside your usual".takeIf { outside.isNotEmpty() },
+        if (daily) null else "Each ${if (m.columns) "column" else "point"}: the average of ${if (days == 90) "7 days" else "a month"}",
+    ).joinToString(" ").ifEmpty { "Tap or drag to read a day" }
+    val spoken = listOfNotNull(
+        "${m.label}, average ${v.average?.let { "${if (m.estimate) "about " else ""}${m.format(it)} ${m.unit}".trim() } ?: "not known yet"}",
+        if (daily) count(v.places.size, "day") else count(known, if (days == 90) "weekly average" else "monthly average"), v.direction?.lowercase(),
+        if (daily && v.usual != null) "${count(outside.size, "day")} outside your usual" else null,
+        tag?.let { "${count(it.on.size, "day")} marked: $words" },
+    ).joinToString(", ")
+    Plot(
+        spoken, panels, trendTicks(v.places, days), rest = key,
+        read = { x, _ -> (x * v.places.size).toInt().coerceAtMost(v.places.lastIndex).let { i -> Reading(points[i].x, m.reading(v, i, days)) } },
+    )
+}
+
+/** Dates under days and weeks (the last day of each), names under months. */
+private fun trendTicks(places: List<TrendSpan>, days: Int): List<Tick> {
+    if (days == 30) return dateTicks(places.first().from, places.size)
+    val format = DateTimeFormatter.ofPattern(if (days == 90) "d MMM" else "LLL", Locale.getDefault())
+    val last = places.lastIndex
+    return listOf(0, last / 3, last * 2 / 3, last).distinct().map { Tick(slot(it, places.size), places[it].to.format(format)) }
+}
+
+/** "Fri 27 Nov, 85, in your usual", "17 Dec – 23 Dec, average 86 of 6 days" or "November 2026, average 86 of 28 days". */
+private fun Metric.reading(v: View, i: Int, days: Int): String {
+    val p = v.places[i]
+    val figure = p.value?.let { "${format(it)} $unit".trim() }
+    if (days == 30) return "${dayLabel(p.from)}, " + when {
+        figure == null -> "no value"
+        v.running && i == v.today -> "$figure so far"
+        v.usual == null -> figure
+        else -> "$figure, ${usualWord(shown(p.value), v.usual)}"
+    }
+    val dates = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+    val name = if (days == 90) "${p.from.format(dates)} – ${p.to.format(dates)}" else p.to.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale.getDefault()))
+    return "$name, " + if (figure != null) "average $figure of ${count(p.n, "day")}" else if (p.n == 0) "no values" else "only ${count(p.n, "day")}, no average"
+}
+
+@Composable
+private fun Metric.figure(v: Double, style: TextStyle? = null) = format(v).let { if (estimate) circa(it, style) else AnnotatedString(it) }
+
+private fun JsonElement?.text() = (this as? JsonPrimitive)?.contentOrNull
+private fun day(e: JsonElement?) = e.text()?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+/** Each metric of [WEEK] as its average on its usual band with the change against the week before (a tap opens its days in the explorer), best and worst night; "Read the week" opens Reports. */
+@Composable
+private fun WeekCard(week: Week, onMetric: (Metric) -> Unit) {
     val w = week.json
     val start = week.start
     val c = AppTheme.colors
@@ -333,12 +506,16 @@ private fun WeekCard(week: Week) {
     Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
         SectionTitle("Last 7 days", "average · ${start.format(dow)} to ${start.plusDays(6).format(dow)}")
         Group {
-            week.rows.forEach { WeekRow(it, start) }
+            week.rows.forEachIndexed { i, (m, mean, usual, change) ->
+                BandRow(
+                    m.chip.removeSuffix(" score"), mean, mean?.let(m::format) ?: "too few days", if (mean == null || m.key == "steps") "" else m.unit, usual,
+                    estimate = m.estimate && mean != null, limits = i == 0, remark = change, format = m::format,
+                ) { haptic.tick(); onMetric(m) }
+            }
             Column(Modifier.padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                 if (scored < 3) return@Column Text(
                     "Learning your week · $scored/3 days scored. Your summary appears after 3.", style = AppType.subhead, color = c.secondaryLabel,
                 )
-                changes(w)?.let { Text("Against the week before: $it", style = AppType.subhead) }
                 val best = day(w["best_night"].obj()?.get("date"))
                 val worst = day(w["worst_night"].obj()?.get("date"))?.takeIf { it != best }
                 val line = listOfNotNull(
@@ -354,44 +531,20 @@ private fun WeekCard(week: Week) {
     }
 }
 
-/** The seven days from [start]: their average (from three days on) with its word, and the days themselves beside the usual band. */
-@Composable
-private fun WeekRow(line: WeekLine, start: LocalDate) {
-    val c = AppTheme.colors
-    val (m, days, mean, usual) = line
-    val title = m.chip.removeSuffix(" score")
-    // Today's steps are still being counted, so they get the range without a word.
-    val word = if (m.key == "steps" && usual != null) "Usual ${rangeText(usual, m::format)}" else usualText(mean, usual, m::format)
-    val dow = DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())
-    val spoken = "$title, last 7 days, average " + (mean?.let { "${if (m.estimate) "about " else ""}${m.format(it)} ${m.unit}".trim() } ?: "not known yet") + ". " +
-        word.replace("–", " to ") + ". " + days.mapIndexed { i, v -> "${start.plusDays(i.toLong()).format(dow)} ${v?.let(m::format) ?: "no value"}" }.joinToString(", ")
-    Box(Modifier.clearAndSetSemantics { contentDescription = spoken }) {
-        GroupRow(title, word, trailing = {
-            Column(horizontalAlignment = Alignment.End) {
-                Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    Text(mean?.let { m.figure(it) } ?: AnnotatedString("–"), style = AppType.headline, modifier = Modifier.alignByBaseline())
-                    if (mean != null && m.unit.isNotEmpty() && m.key != "steps") Text(m.unit, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-                }
-                Sparkline(days, usual)
-            }
-        })
-    }
-}
-
 private fun stepsText(v: Double) = if (v >= 10_000) "${(v / 1000).roundToInt()} k" else "%,d".format(v.roundToInt())
 
 private val SCORES = listOf("sleep" to "Sleep", "readiness" to "Readiness", "activity" to "Activity")
 
-/** "Sleep up 2 · Readiness down 1 · Activity the same": the score means of [w] against its `previous` block (week and month); null without one to compare. */
-internal fun changes(w: JsonObject): String? = SCORES.mapNotNull { (k, label) ->
-    val v = w["means"].obj()?.get(k).num()?.roundToInt() ?: return@mapNotNull null
-    val p = w["previous"].obj()?.get("means").obj()?.get(k).num()?.roundToInt() ?: return@mapNotNull null
-    label + if (v > p) " up ${v - p}" else if (v < p) " down ${p - v}" else " the same"
-}.joinToString(" · ").ifEmpty { null }
+/** "up 2", "down 1" or "the same": the mean of [score] in [w] against its `previous` block; null without one to compare. */
+internal fun change(w: JsonObject, score: String): String? {
+    val v = w["means"].obj()?.get(score).num()?.roundToInt() ?: return null
+    val p = w["previous"].obj()?.get("means").obj()?.get(score).num()?.roundToInt() ?: return null
+    return if (v > p) "up ${v - p}" else if (v < p) "down ${p - v}" else "the same"
+}
 
 internal fun count(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
 
-/** [mo] null: still on its way, or not loaded when [loaded]. Closed: the month's three score means and their change (or learning). Open: MonthPicker, best week, totals, workouts, journal effects. */
+/** [mo] null: still on its way, or not loaded when [loaded]. Closed: the month's three score means, each with its change (or learning). Open: MonthPicker, best week, totals, workouts, journal effects. */
 @Composable
 private fun MonthCard(mo: JsonObject?, loaded: Boolean, ym: YearMonth, open: Boolean, onToggle: () -> Unit, onMonth: (YearMonth) -> Unit) {
     val c = AppTheme.colors
@@ -414,15 +567,20 @@ private fun MonthCard(mo: JsonObject?, loaded: Boolean, ym: YearMonth, open: Boo
                     Row(Modifier.fillMaxWidth()) {
                         SCORES.forEach { (k, label) ->
                             val v = mo["means"].obj()?.get(k).num()?.roundToInt()
+                            val before = ym.minusMonths(1)
+                            val change = change(mo, k)?.let { if (it == "the same") "$it as" else "$it on" }
                             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                                ScoreRing((v ?: 0) / 100f, Modifier.size(64.dp), if (v == null) RingState.EMPTY else RingState.PROGRESS, label = "$label, ${spokenScore(v)}") {
+                                ScoreRing((v ?: 0) / 100f, Modifier.size(64.dp), if (v == null) RingState.EMPTY else RingState.PROGRESS, label = "$label, ${spokenScore(v)}" + change?.let { ", $it ${name(before)}" }.orEmpty()) {
                                     Text(v?.let { circa("$it") } ?: AnnotatedString("–"), style = AppType.headline)
                                 }
-                                Text(label, Modifier.clearAndSetSemantics {}, style = AppType.footnote, color = c.secondaryLabel)
+                                Text(label, Modifier.clearAndSetSemantics {}, style = AppType.subhead)
+                                if (change != null) Text(
+                                    "$change ${before.month.getDisplayName(java.time.format.TextStyle.SHORT_STANDALONE, Locale.getDefault())}",
+                                    Modifier.clearAndSetSemantics {}, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }
-                    changes(mo)?.let { Text("Against ${name(ym.minusMonths(1))}: $it", style = AppType.subhead) }
                 }
                 if (scored < 10) Text(
                     "Learning your month · $scored/10 days scored. Your summary appears after 10.", style = AppType.subhead, color = c.secondaryLabel,
@@ -485,49 +643,4 @@ private fun MonthPicker(ym: YearMonth, onChange: (YearMonth) -> Unit) {
         Text(ym.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())), style = AppType.headline, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
         Chevron(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next month", ym.plusMonths(1), ym.isBefore(now))
     }
-}
-
-/** Line (scores, rhr, hrv) or columns (steps, time asleep) in [color] with the [usual] band standing at the end; the average is a dashed line until there is a band. [onPlot] gets where the first and the last day stand, in px. */
-@Composable
-private fun TrendChart(p: Pts, m: Metric, color: Color, avg: Double, usual: ClosedFloatingPointRange<Double>?, onPlot: (Pair<Float, Float>) -> Unit) {
-    val producer = remember { CartesianChartModelProducer() }
-    LaunchedEffect(p) {
-        producer.runTransaction {
-            if (m.columns) columnSeries { series(p.v.map { it.first }, p.v.map { it.second }) }
-            else lineSeries { series(p.v.map { it.first }, p.v.map { it.second }) }
-        }
-    }
-    val (lo, hi, step) = roundTicks(p.v.map { it.second } + listOfNotNull(usual?.start, usual?.endInclusive), zero = m.columns, minutes = m.unit == "min")
-    val span = maxOf(p.last.toEpochDay() - p.first.toEpochDay(), 1L).toDouble()
-    // Fixed x span from the first day with data; keeps a lone column column-sized instead of chart-wide.
-    val range = CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = span, minY = lo, maxY = hi)
-    val layer: CartesianLayer<*> = if (m.columns) {
-        rememberColumnCartesianLayer(
-            ColumnCartesianLayer.ColumnProvider.series(dayColumns(color)),
-            columnCollectionSpacing = 1.dp,
-            rangeProvider = range,
-        )
-    } else rememberLineCartesianLayer(LineCartesianLayer.LineProvider.series(pointLine(color)), rangeProvider = range)
-    val last = p.v.last()
-    val band = usual?.let { rememberStandingBand(last.first.takeIf { !m.columns }, last.second, it, span >= MONTH, m::format) }
-    val kFmt = DecimalFormat("0.#")
-    val dateFmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-    val byX = p.v.toMap()
-    val unit = if (m.unit.isEmpty()) "" else " ${m.unit}"
-    ScrubChartHost(
-        rememberCartesianChart(
-            layer,
-            startAxis = startAxis(step, CartesianValueFormatter { _, y, _ -> if (y >= 1000) kFmt.format(y / 1000) + "k" else kFmt.format(y) }),
-            endAxis = usual?.let { bandAxis(bandRoom(it, m::format, m.columns)) },
-            bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> p.first.plusDays(x.toLong()).format(dateFmt) }, daySpacing(span)),
-            marker = rememberScrubMarker(color) { x -> "${byX[x]?.let { m.format(it) + unit } ?: "—"} · ${p.first.plusDays(x.toLong()).format(dateFmt)}" },
-            decorations = listOf(band ?: dashedLine(avg, AppTheme.colors.secondaryLabel), remember { PlotEnds(onPlot) }),
-        ),
-        producer, 220.dp,
-    )
-}
-
-/** Draws nothing: it tells where the chart has its first and last day, so that the notch rows under it line up. */
-private class PlotEnds(private val onPlot: (Pair<Float, Float>) -> Unit) : Decoration {
-    override fun drawUnderLayers(context: CartesianDrawingContext) = with(context) { onPlot(px(ranges.minX) to px(ranges.maxX)) }
 }
