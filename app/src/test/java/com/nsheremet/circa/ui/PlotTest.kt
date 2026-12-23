@@ -54,6 +54,15 @@ class PlotTest {
         assertEquals(150f, r.center.x, 0f)
     }
 
+    @Test fun aGridlineStopsForTheLowest() {
+        val line = noisy(50f).toMutableList().also { it[150] = Offset(150f, 54f) }
+        val grid = 68f // through the word under the lowest
+        val r = marked(line[150], line, below = true)!!
+        assertTrue("$r", r.top == 63f && r.center.x == 150f && grid in r.top..r.bottom)
+        assertEquals(listOf(0f to r.left - 4f, r.right + 4f to 300f), besideWords(grid, 0f, 300f, listOf(r), 4f))
+        assertEquals(listOf(0f to 300f), besideWords(r.bottom + 1, 0f, 300f, listOf(r), 4f)) // a line that misses the word is whole
+    }
+
     @Test fun theHighestBesideNow() {
         val line = noisy(60f).take(200).toMutableList().also { it[195] = Offset(195f, 40f) }
         val now = Rect(199.5f, 0f, 200.5f, 100f)

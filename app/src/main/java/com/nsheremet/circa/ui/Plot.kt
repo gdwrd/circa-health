@@ -25,10 +25,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -249,6 +251,10 @@ internal fun pieces(from: Float, to: Float, stops: List<Pair<Float, Float>>): Li
     }
 }
 
+/** What is left of a level line at [y] from [from] to [to] that stops [margin] px short of each of [words] it would run through. */
+internal fun besideWords(y: Float, from: Float, to: Float, words: List<Rect>, margin: Float) =
+    pieces(from, to, words.filter { y in it.top..it.bottom }.map { it.left - margin to it.right + margin })
+
 // ---- The plot ----
 
 /** The words of a panel with the place each got; they are placed once for the data and the size, never on every frame. */
@@ -352,15 +358,21 @@ internal fun Plot(
                     fitRow(words.map { (x, t) -> px(x) to t.size.width.toFloat() }, size.width, 6.dp.toPx())
                         .mapIndexedNotNull { i, left -> left?.let { words[i].second to Rect(Offset(it, y), words[i].second.size.toSize()) } }
                 val names = row(lines.map { it.x to text.axis(it.text) }, 0f)
-                val old = placed[size]
-                val upright = if (old != null) emptyList() else names.map { it.second } + lines.map { l -> px(l.x).let { Rect(it - 0.5.dp.toPx(), 0f, it + 0.5.dp.toPx(), frame.height) } } // down past the words under a strip: none reaches into the time ahead
-                val scopes = panels.mapIndexed { i, p ->
+                fun DrawScope.panels(upright: List<Rect>, kept: List<Placed>?) = panels.mapIndexed { i, p ->
                     val (top, bottom) = frame.areas[i]
                     val area = Rect(frame.left, top, right, bottom)
                     val bounds = Rect(area.left, if (p.scale.above) top - frame.line else top, right, if (p.scale.under) bottom + frame.line else bottom)
-                    PanelScope(this, area, bounds, p.scale, scheme, text, upright, old?.get(i)).apply { frame(p.draw) }
+                    PanelScope(this, area, bounds, p.scale, scheme, text, upright, kept?.get(i)).apply { frame(p.draw) }
                 }
-                if (old == null) { placed.clear(); placed[size] = scopes.map { it.words } }
+                // The gridlines lie under the data and stop for words that are known only after it, so new data or a new size is drawn once to nowhere.
+                val kept = placed[size] ?: run {
+                    val upright = names.map { it.second } + lines.map { l -> px(l.x).let { Rect(it - 0.5.dp.toPx(), 0f, it + 0.5.dp.toPx(), frame.height) } } // down past the words under a strip: none reaches into the time ahead
+                    lateinit var found: List<Placed>
+                    CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(ImageBitmap(1, 1)), size) { found = panels(upright, null).map { it.words } }
+                    placed.clear()
+                    found.also { placed[size] = it }
+                }
+                val scopes = panels(emptyList(), kept)
                 val words = scopes.flatMap { it.inside + it.words.map { w -> w.second } }
                 lines.forEach { l ->
                     val x = px(l.x)
@@ -398,7 +410,8 @@ private class Ask(val text: TextLayoutResult, val at: Offset, val gap: Float, va
 
 /**
  * A [DrawScope] that knows its panel: [x] and [y] turn data into px inside [area]. [label] and [mark] only ask for a word: it is placed by [place] once
- * all of the panel is drawn, clear of everything the marks of this kit drew. [kept] are the words placed before for the same data and size.
+ * all of the panel is drawn, clear of everything the marks of this kit drew. [kept] are the words placed for the same data and size: null in the pass
+ * that finds them.
  */
 internal class PanelScope(
     draw: DrawScope, val area: Rect, private val bounds: Rect, val scale: Scale, val colors: ColorScheme, private val texts: PlotText,
@@ -433,10 +446,13 @@ internal class PanelScope(
         label(word, x, y, 5.dp, below)
     }
 
-    /** Gridlines and margins, then the data, then the reference lines, which stop at each word. */
+    /** Gridlines and margins, then the data, then the reference lines. Both kinds of line are no obstacle to a word and stop for it. */
     internal fun frame(draw: PanelScope.() -> Unit) {
         val gap = 6.dp.toPx()
-        if (scale.grid) scale.left.forEach { drawLine(colors.outlineVariant, Offset(area.left, y(it.y)), Offset(area.right, y(it.y)), 0.5.dp.toPx()) }
+        fun level(l: YLabel, color: Color, width: Dp, effect: PathEffect? = null) = y(l.y).let { at ->
+            besideWords(at, area.left, area.right, words.map { it.second }, CLEAR.toPx()).forEach { (a, b) -> drawLine(color, Offset(a, at), Offset(b, at), width.toPx(), pathEffect = effect) }
+        }
+        if (scale.grid) scale.left.forEach { level(it, colors.outlineVariant, 0.5.dp) }
         fun beside(l: YLabel, right: Boolean) {
             val t = texts.axis(l.text)
             val top = (y(l.y) - t.size.height / 2f).coerceIn(0f, maxOf(0f, size.height - t.size.height))
@@ -445,13 +461,10 @@ internal class PanelScope(
         scale.left.forEach { beside(it, false) }
         (scale.right + scale.refs).forEach { beside(it, true) }
         draw()
-        val across = (scale.refs + if (scale.grid) scale.left else emptyList()).map { Rect(area.left, y(it.y) - 0.5.dp.toPx(), area.right, y(it.y) + 0.5.dp.toPx()) }
         if (kept == null) words = buildList {
             asks.forEach { a ->
                 val size = a.text.size.toSize()
-                fun at(boxes: List<Rect>) = place(size, a.at, a.gap, CLEAR.toPx(), a.bounds, boxes, traces, a.below, a.reach ?: (size.width / 2 + a.gap))
-                // Off the gridlines and reference lines where there is such a place; on one a word still says more than no word.
-                (at(boxes + across) ?: at(boxes))?.let {
+                place(size, a.at, a.gap, CLEAR.toPx(), a.bounds, boxes, traces, a.below, a.reach ?: (size.width / 2 + a.gap))?.let {
                     add(a.text to it)
                     // Two names in one row under a strip stand further apart than two words of a sentence.
                     boxes += if (a.reach == null) it else Rect(it.left - CLEAR.toPx(), it.top, it.right + CLEAR.toPx(), it.bottom)
@@ -459,11 +472,7 @@ internal class PanelScope(
             }
         }
         words.forEach { (t, r) -> drawText(t, topLeft = r.topLeft) }
-        scale.refs.forEach { r ->
-            val at = y(r.y)
-            val stops = words.map { it.second }.filter { at in it.top..it.bottom }.map { it.left - CLEAR.toPx() to it.right + CLEAR.toPx() }
-            pieces(area.left, area.right, stops).forEach { (a, b) -> drawLine(colors.outline, Offset(a, at), Offset(b, at), 1.dp.toPx(), pathEffect = dashes()) }
-        }
+        scale.refs.forEach { level(it, colors.outline, 1.dp, dashes()) }
     }
 
     /**

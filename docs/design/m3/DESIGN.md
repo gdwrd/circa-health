@@ -123,9 +123,9 @@ are in `docs/PLAN19.md`, section 3; the shared pieces are in `ui/Plot.kt`.
 12. No line is smoothed through values that were not measured.
 13. A mark's label is its number alone. What the number is stands in the sentence above; the time is read with a tap.
 14. A label touches nothing: no line, bar, mark, other label, axis word, line at now, and not the edge. One function
-    (`place` in `ui/Plot.kt`) finds its place: above or below the mark, moved sideways, then beside it. It prefers a place
-    off the gridlines and reference lines; where there is none it may stand on one, and a dashed reference line then stops
-    for it. With no place at all the label is left out, and the tap still reads the value.
+    (`place` in `ui/Plot.kt`) finds its place: above a highest and under a lowest value, moved sideways if it must, then the
+    other side, then beside it. Gridlines and dashed reference lines do not push a label away: they stop for it. With no
+    place at all the label is left out, and the tap still reads the value.
 15. A word under a strip stands under its own block. When two would touch, the shorter block loses its word.
 
 - **`tertiary` on a chart** means "outside your usual" or "your own entry", which includes walks, workouts and mood.
