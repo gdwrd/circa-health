@@ -30,7 +30,7 @@ numbers and leaves it there.
 - 🌙 **How did I sleep?** A Sleep score, a stage-by-stage hypnogram and your best bedtime window.
 - 🔋 **Am I recovered?** A Readiness score built on resting heart rate, HRV and sleep debt.
 - 🏃 **Did I move enough?** Activity, workouts it detects on its own, and time in heart-rate zones.
-- 🧠 **Why do I feel like this?** One-tap tags for coffee, alcohol, meals and doses, matched against what the ring saw.
+- 🧠 **Why do I feel like this?** Log coffee, alcohol, meals and doses with the chips of **Fill in** on Today, matched against what the ring saw.
 
 All of it runs on **your own hardware**. You get no vendor cloud, no account, no
 subscription and no telemetry. The app talks to a small Docker backend on your
@@ -131,7 +131,7 @@ or build it yourself (see **For Developers**).
 2. Tap **Scan for ring** and pick your Colmi R02.
 3. Enter your backend URL, e.g. `http://<server-ip>:8429`, and the `API_TOKEN`
    from `infra/.env`.
-4. Save the settings, then tap **Sync now**.
+4. Settings are stored as you type. Go back to the main Settings page and tap **Sync now**.
 
 ### 4. Check it works
 

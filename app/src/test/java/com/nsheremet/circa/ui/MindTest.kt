@@ -23,12 +23,6 @@ import java.time.ZoneId
 class MindTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun aNotchLabelStandsRightOfItsNotchOrLeftOrNotAtAll() {
-        assertEquals(listOf(15f, 55f), labelSpots(listOf(10f, 50f), listOf(20f, 20f), 5f, 0f, 100f))
-        assertEquals(listOf<Float?>(65f), labelSpots(listOf(90f), listOf(20f), 5f, 0f, 100f)) // no room before the edge
-        assertEquals(listOf(null, 25f), labelSpots(listOf(10f, 20f), listOf(20f, 20f), 5f, 0f, 100f)) // the next notch and the edge are too near
-    }
-
     @Test fun theWeekMeanTakesTheLastSevenDays() {
         val days = listOf(1, null, 4, 4, null, 4, 5, null).map { Json.parseToJsonElement("""{"valence": $it}""").jsonObject }
         assertEquals(4.3, weekMean(days, "valence")!!, 1e-9) // 4, 4, 4, 5

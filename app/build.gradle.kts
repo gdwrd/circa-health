@@ -71,7 +71,6 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.vico.compose.m3)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.play.services.location)

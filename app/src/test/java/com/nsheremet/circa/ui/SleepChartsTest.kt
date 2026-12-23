@@ -71,6 +71,7 @@ class SleepChartsTest {
     }
     @Test fun timeInStagesWhileLearning() {
         rule.shot("c2", "time-in-stages-learning", 1.3f) { StageRows(listOf(0.0, null, 380.0, 65.0), List(4) { null }) }
+        spoken("Awake, 0 min, learning your usual")
         spoken("REM, —, learning your usual")
         spoken("Deep, about 1 h 05, learning your usual")
     }

@@ -281,16 +281,6 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
     }
 }
 
-/** The lanes of a past day of 24 hours from [samples] (half hour, stress), for a report: its nights are not known here, so nothing is totalled. */
-@Composable
-internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double>, accent: Color? = null, height: Dp = 160.dp) {
-    val day = remember(samples, starts) {
-        val t0 = midnight(LocalDate.EPOCH)
-        StressDay(LocalDate.EPOCH, samples.map { t0 + it.first * SLOT_S to it.second }, null, starts.map { t0 + it * SLOT_S }, Double.MAX_VALUE)
-    }
-    if (!day.empty) StressLanes(day, height)
-}
-
 /** The level [idx] of [LEVELS] by name, on five steps with both ends named, and what it means. */
 @Composable
 private fun Level(idx: Int) {

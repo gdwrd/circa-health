@@ -123,11 +123,14 @@ class BodyPagesTest {
     }
 
     @Test fun theStressChartTakesAnySlot() {
+        val d = LocalDate.of(2026, 11, 27)
+        fun day(vararg slots: Pair<Int, Double>) = StressDay(d, slots.map { midnight(d) + it.first * 1800 to it.second }, emptyList(), emptyList(), Double.MAX_VALUE)
         show {
-            ThroughTheDay(listOf(2 to 10.0, 48 to 90.0, 49 to 95.0), emptyList())
-            ThroughTheDay(listOf(48 to 90.0), emptyList())
+            DayZones(d, day(2 to 10.0, 48 to 90.0, 49 to 95.0), emptyList())
+            DayZones(d, day(48 to 90.0), emptyList())
         }
         rule.onNodeWithContentDescription("highest 10 of 100 at 1:00 AM", substring = true).assertExists()
+        assertEquals(1, count("No readings on this day."))
     }
 
     @Test fun heartLeavesOutTheNextMidnight() {

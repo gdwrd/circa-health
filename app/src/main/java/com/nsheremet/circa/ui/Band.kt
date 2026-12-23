@@ -1,6 +1,5 @@
 package com.nsheremet.circa.ui
 
-import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,18 +15,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -35,13 +29,9 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.patrykandpatrick.vico.core.cartesian.CartesianDrawingContext
-import com.patrykandpatrick.vico.core.cartesian.decoration.Decoration
-import com.patrykandpatrick.vico.core.common.Position
-import com.patrykandpatrick.vico.core.common.component.TextComponent
 import kotlin.math.roundToInt
 
-/** The usual band (DESIGN.md, "2. The usual band"): its range and word, then lying in a row, small on a sparkline and standing on a chart. */
+/** The usual band (DESIGN.md, "2. The usual band"): its range and word, then lying in a row. */
 
 /** Where the last 14 [values] usually fall: without the two lowest and the two highest; null under 7 values (7 still leave three). */
 internal fun usualRange(values: List<Double>): ClosedFloatingPointRange<Double>? =
@@ -83,10 +73,10 @@ internal fun usualSpoken(title: String, figure: String, value: Double?, usual: C
     "$title, $figure, " + usualText(value, usual, format).replaceFirstChar { it.lowercase() }.replace(" · ", ", ").replace("–", " to ")
 
 /**
- * The swell of docs/design/m3/kit.js: a 2 dp hairline that thickens to [thick] dp between [a] and [b], along y = [c],
- * or standing at x = [c] when [up]. [dp] is one dp in px.
+ * The swell of docs/design/m3/kit.js: a 2 dp hairline that thickens to [thick] dp between [a] and [b], along y = [c].
+ * [dp] is one dp in px.
  */
-internal fun swell(a: Float, b: Float, c: Float, thick: Float, dp: Float, up: Boolean = false): Path {
+internal fun swell(a: Float, b: Float, c: Float, thick: Float, dp: Float): Path {
     val taper = maxOf(6f, thick * 1.3f) * dp
     fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
     val from = a - taper / 2
@@ -96,9 +86,7 @@ internal fun swell(a: Float, b: Float, c: Float, thick: Float, dp: Float, up: Bo
     val half = along.map { dp * (1 + (thick / 2 - 1) * smooth((it - from) / taper) * smooth((to - it) / taper)) }
     return Path().apply {
         fun point(s: Float, off: Float, first: Boolean = false) {
-            val x = if (up) c + off else s
-            val y = if (up) s else c + off
-            if (first) moveTo(x, y) else lineTo(x, y)
+            if (first) moveTo(s, c + off) else lineTo(s, c + off)
         }
         along.forEachIndexed { i, s -> point(s, -half[i], i == 0) }
         along.indices.reversed().forEach { point(along[it], half[it]) }
@@ -145,13 +133,14 @@ internal fun UsualBand(value: Double?, usual: ClosedFloatingPointRange<Double>, 
 }
 
 /**
- * A row of a vitals list: title and figure, then the word with the range and the band. [estimate] puts "c." before the figure,
+ * A row of a vitals list: title and figure, then the word with the range and the band. [estimate] puts "c." before the figure, or with
+ * [quiet] only says "about" to a screen reader: for a list of like rows.
  * [limits] writes the two limits under the band (the first row of a list, as its key), [remark] is a last line such as "up 2 on last week".
  */
 @Composable
 internal fun BandRow(
     title: String, value: Double?, text: String, unit: String, usual: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier,
-    estimate: Boolean = false, limits: Boolean = false, remark: String? = null, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
+    estimate: Boolean = false, quiet: Boolean = false, limits: Boolean = false, remark: String? = null, format: (Double) -> String = ::whole, onClick: (() -> Unit)? = null,
 ) {
     val c = AppTheme.colors
     val spoken = usualSpoken(title, "${if (estimate) "about " else ""}$text $unit".trim(), value, usual, format) + remark?.let { ", $it" }.orEmpty()
@@ -165,7 +154,7 @@ internal fun BandRow(
             Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 Text(title, style = AppType.body, modifier = Modifier.weight(1f).alignByBaseline())
                 Row(Modifier.alignByBaseline(), horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                    if (estimate) Text("c.", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
+                    if (estimate && !quiet) Text("c.", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                     Text(text, style = AppType.headline, modifier = Modifier.alignByBaseline())
                     if (unit.isNotEmpty()) Text(unit, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
                 }
@@ -181,110 +170,5 @@ internal fun BandRow(
         if (onClick != null) Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.s).size(20.dp),
         )
-    }
-}
-
-// Goes when the last screen has left it (PLAN19).
-/** 64 dp line with a small standing band at its last value; a null is a gap. Its row says the word, so it is silent itself. */
-@Composable
-internal fun Sparkline(values: List<Double?>, usual: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier) {
-    val s = MaterialTheme.colorScheme
-    Canvas(modifier.size(64.dp, 24.dp)) {
-        val last = values.indexOfLast { it != null }
-        if (last < 0) return@Canvas
-        val all = values.filterNotNull() + listOfNotNull(usual?.start, usual?.endInclusive)
-        val lo = all.min()
-        val span = (all.max() - lo).takeIf { it > 0 } ?: 1.0
-        val pad = 5.dp.toPx()
-        fun x(i: Int) = 3.dp.toPx() + i * (size.width - 10.dp.toPx()) / maxOf(1, values.size - 1)
-        fun y(v: Double) = pad + (1 - (v - lo) / span).toFloat() * (size.height - 2 * pad)
-        val end = Offset(x(last), y(values[last]!!))
-        if (usual != null) {
-            drawLine(s.outline, Offset(end.x, 1.dp.toPx()), Offset(end.x, size.height - 1.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
-            drawPath(swell(y(usual.endInclusive), y(usual.start), end.x, 7f, density, up = true), s.outline)
-        }
-        val line = Path()
-        values.forEachIndexed { i, v ->
-            if (v != null) { if (i > 0 && values[i - 1] != null) line.lineTo(x(i), y(v)) else line.moveTo(x(i), y(v)) }
-        }
-        drawPath(line, s.primary, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        dot(end, 2.25.dp, 1.dp, s.primary, s.surfaceContainer)
-    }
-}
-
-// Goes when the last screen has left it (PLAN19).
-/** From the standing band's axis to its figures. */
-private val FIGURE_GAP = 11.dp
-// Goes when the last screen has left it (PLAN19).
-/** From the plot's edge to a band that stands outside it, beside columns. */
-private val OUTSIDE = 12.dp
-
-// Goes when the last screen has left it (PLAN19).
-/** The room a [StandingBand] needs to the right of the plot; [outside] when it stands beside columns. */
-@Composable
-internal fun bandRoom(usual: ClosedFloatingPointRange<Double>, format: (Double) -> String, outside: Boolean): Dp {
-    val measurer = rememberTextMeasurer()
-    val px = listOf(usual.start, usual.endInclusive).maxOf { measurer.measure(format(it), AppType.tab).size.width }
-    return with(LocalDensity.current) { px.toDp() } + FIGURE_GAP + 2.dp + if (outside) OUTSIDE else 0.dp
-}
-
-// Goes when the last screen has left it (PLAN19).
-/** [x] is the last point's place on the chart, or null to stand just outside the plot; [hairlines] run back from the limits (a month or longer). */
-@Composable
-internal fun rememberStandingBand(
-    x: Double?, value: Double, usual: ClosedFloatingPointRange<Double>, hairlines: Boolean, format: (Double) -> String,
-): Decoration {
-    val s = MaterialTheme.colorScheme
-    val text = chartText()
-    return remember(x, value, usual, hairlines, s, text) {
-        StandingBand(
-            x, value, usual, format(usual.start), format(usual.endInclusive), hairlines, text,
-            s.outline.toArgb(), s.outlineVariant.toArgb(), s.primary.toArgb(), s.surfaceContainer.toArgb(),
-        )
-    }
-}
-
-// Goes when the last screen has left it (PLAN19).
-private class StandingBand(
-    private val x: Double?, private val value: Double, private val usual: ClosedFloatingPointRange<Double>,
-    private val low: String, private val high: String, private val hairlines: Boolean, private val text: TextComponent,
-    private val band: Int, private val hair: Int, private val dot: Int, private val card: Int,
-) : Decoration {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-
-    private fun CartesianDrawingContext.at() = x?.let { px(it) } ?: (layerBounds.right + dpToPx(OUTSIDE.value))
-    private fun CartesianDrawingContext.py(v: Double) =
-        ranges.getYRange(null).let { layerBounds.bottom - ((v - it.minY) / it.length).toFloat() * layerBounds.height() }
-
-    override fun drawUnderLayers(context: CartesianDrawingContext) = with(context) {
-        val b = layerBounds
-        val at = at()
-        val top = py(usual.endInclusive)
-        val bottom = py(usual.start)
-        if (hairlines) {
-            paint.color = hair
-            paint.strokeWidth = dpToPx(1f)
-            listOf(top, bottom).forEach { canvas.drawLine(b.left, it, at - dpToPx(8f), it, paint) }
-        }
-        paint.color = band
-        paint.strokeWidth = dpToPx(2f)
-        canvas.drawLine(at, b.top, at, b.bottom, paint)
-        canvas.drawPath(swell(top, bottom, at, 9f, dpToPx(1f), up = true).asAndroidPath(), paint)
-    }
-
-    override fun drawOverLayers(context: CartesianDrawingContext) = with(context) {
-        val at = at()
-        val y = py(value)
-        paint.color = card
-        canvas.drawCircle(at, y, dpToPx(7f), paint)
-        paint.color = dot
-        canvas.drawCircle(at, y, dpToPx(4.5f), paint)
-        val top = py(usual.endInclusive)
-        val bottom = py(usual.start)
-        val mid = (top + bottom) / 2
-        val apart = if (low == high) 0f else spToPx(7f) // the two figures never overlap
-        val left = at + dpToPx(FIGURE_GAP.value)
-        text.draw(this, high, left, minOf(top, mid - apart), Position.Horizontal.End, Position.Vertical.Center)
-        if (low != high) text.draw(this, low, left, maxOf(bottom, mid + apart), Position.Horizontal.End, Position.Vertical.Center)
     }
 }

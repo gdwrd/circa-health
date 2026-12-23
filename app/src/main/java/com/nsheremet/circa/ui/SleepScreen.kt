@@ -406,7 +406,7 @@ internal fun StageRows(minutes: List<Double?>, usual: List<ClosedFloatingPointRa
         Column(Modifier.fillMaxWidth().clickable { expanded = if (expanded == s.name) null else s.name }) {
             Row(Modifier.padding(horizontal = AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.of(s.tone), RoundedCornerShape(2.dp)))
-                BandRow(s.name, v?.toDouble(), v?.let(::hm) ?: "—", "", usual[i], Modifier.weight(1f), estimate = v != null, format = { hm(it.roundToInt()).replace(' ', '\u00A0') }) // a figure never breaks over two lines
+                BandRow(s.name, v?.toDouble(), v?.let(::hm) ?: "—", "", usual[i], Modifier.weight(1f), estimate = v != null && v > 0, quiet = true, format = { hm(it.roundToInt()).replace(' ', '\u00A0') }) // a figure never breaks over two lines
                 ExpandChevron(expanded == s.name)
             }
             AnimatedVisibility(expanded == s.name) {

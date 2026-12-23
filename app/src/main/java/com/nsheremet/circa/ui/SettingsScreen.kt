@@ -809,8 +809,15 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
         item {
             SettingsGroup("Theme") {
                 val modes = listOf("system", "light", "dark")
-                ChoiceRow("Theme", "System follows the phone", Icons.Rounded.Contrast, listOf("System", "Light", "Dark"), modes.indexOf(ctx.themeMode)) { ctx.themeMode = modes[it] }
-                SwitchRow("Pure black", ctx.pureBlack, supporting = "A black page in the dark theme", icon = Icons.Rounded.DarkMode) { haptic.tick(); ctx.pureBlack = it }
+                ChoiceRow("Theme", "System follows the phone", Icons.Rounded.Contrast, listOf("System", "Light", "Dark"), modes.indexOf(ctx.themeMode)) {
+                    ctx.themeMode = modes[it]
+                    activity.lifecycleScope.launch { recolourWidgets(ctx) }
+                }
+                SwitchRow("Pure black", ctx.pureBlack, supporting = "A black page in the dark theme", icon = Icons.Rounded.DarkMode) {
+                    haptic.tick()
+                    ctx.pureBlack = it
+                    activity.lifecycleScope.launch { recolourWidgets(ctx) }
+                }
             }
         }
         item { SettingsGroup("Background") { BackdropRow() } }

@@ -17,7 +17,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.nsheremet.circa.Prefs.vmUrl
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import androidx.compose.ui.unit.dp
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -146,7 +145,6 @@ class StressScreenTest {
         val d = LocalDate.now()
         rule.shot("c5", "stress-today") { DayZones(d, StressDay(d, readings(d, to = 14.0), nights(d).take(1), emptyList(), at(d, 14.9)), emptyList()) }
     }
-    @Test fun report() = rule.shot("c5", "report-stress") { ThroughTheDay(readings(friday).map { ((it.first - midnight(friday)) / 1800).toInt() to it.second }, emptyList(), height = 120.dp) }
     @Test fun resilienceLevel() = rule.shot("c5", "resilience-level") { Resilience(level("solid")) {} }
 
     private fun screen(name: String, date: LocalDate, open: Boolean) {

@@ -364,20 +364,6 @@ internal fun MoodCard(days: List<JsonObject>) {
     }
 }
 
-/**
- * Left edge of the label of each notch at [xs] (ascending), or null where it has no room: right of the notch when it ends
- * before the next one, else left of it when nothing stands there. The mood chart no longer draws notches, so only its test calls this.
- */
-internal fun labelSpots(xs: List<Float>, widths: List<Float>, gap: Float, left: Float, right: Float): List<Float?> {
-    var free = left
-    return xs.mapIndexed { i, x ->
-        val w = widths[i]
-        val spot = if (x + gap + w <= xs.getOrElse(i + 1) { right }) x + gap else (x - gap - w).takeIf { it >= free }
-        free = maxOf(x, (spot ?: x) + w) + gap
-        spot
-    }
-}
-
 private val MED_ROWS = listOf("day_hr", "rhr", "hrv", "bed_start", "total_min")
 
 /** Times asleep and bedtimes are estimates. */
