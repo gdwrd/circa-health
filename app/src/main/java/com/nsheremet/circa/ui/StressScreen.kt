@@ -24,9 +24,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +53,8 @@ import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
 import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -62,7 +63,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.ceil
@@ -80,72 +80,82 @@ private val LEVELS = listOf(
     "exceptional" to "Recovery is consistently well ahead of your daily load.",
 )
 
+private const val SLOT_S = 1800.0
+
+/** How many of the answers of [StressPage] belong to its day; the others are the same for every day. */
+private const val DAY_ANSWERS = 3
+
+/** The answers for [date] ([raw], in the order StressScreen asks for them) and all that the page draws from them. Chart x = 30-min slots since midnight. */
+private class StressPage(val date: LocalDate, val raw: List<JsonElement?>) {
+    private val t0 = midnight(date)
+    private val t1 = midnight(date.plusDays(1))
+    val day = raw[0].obj()
+
+    /** The server adds the reading of the next midnight, which is not this day's. */
+    val samples = (raw[1].obj()?.get("points") as? JsonArray)?.mapNotNull { o ->
+        o.obj()?.let { p -> p["t"].num()?.takeIf { it < t1 }?.let { t -> p["v"].num()?.let { ((t - t0) / SLOT_S).toInt() to it } } }
+    }.orEmpty()
+
+    /** Breathing session starts on the same x. */
+    val starts = (raw[2].obj()?.get("breaths") as? JsonArray)?.mapNotNull { it.obj()?.get("start").num()?.let { t -> (t - t0) / SLOT_S } }.orEmpty()
+    val latest = raw[3].obj() // resilience is 14-day: never follows the picker
+    /** Where the stress load, in minutes, usually falls. */
+    val usual = usualOn(trend(raw[4])?.let { t -> Trend(t.first, t.value.map { it.first to it.second * 60 }, emptyList()) }, date, today = false).second
+}
+
 @Composable
 fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit, header: @Composable () -> Unit) {
     if (backend != true) return NoBackendTab("Body", backend)
     val ctx = LocalContext.current
     var detail by remember { mutableStateOf(false) }
-    if (detail) return ResilienceDetail { detail = false }
-    var data by remember { mutableStateOf<JsonObject?>(null) }
-    var today by remember { mutableStateOf<JsonObject?>(null) } // resilience is 14-day: never follows the picker
-    var samples by remember { mutableStateOf<List<Pair<Int, Double>>>(emptyList()) }
-    var starts by remember { mutableStateOf<List<Double>>(emptyList()) }
-    var loads by remember { mutableStateOf<Trend?>(null) } // stress load in minutes
-    val scope = rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<StressPage?>(null) }
+    var again by remember { mutableIntStateOf(0) } // raised by a pull; [done] follows when that load has ended
+    var done by remember { mutableIntStateOf(0) }
+    val refreshing = done < again
     val scores = dayScores("readiness", refreshing)
-    suspend fun load() {
-        Api.today(ctx, date).obj()?.let { data = it }
-        val midnight = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
-        // 30-min slot since midnight (0..47) and the stress value.
-        Api.stress(ctx, date).obj()?.let { s ->
-            samples = (s["points"] as? JsonArray)?.mapNotNull { o ->
-                o.obj()?.let { p -> p["t"].num()?.let { t -> p["v"].num()?.let { ((t - midnight) / 1800).roundToInt() to it } } }
-            }.orEmpty()
-        }
-        // Breathing session starts in the same 30-min slot x.
-        Api.hr(ctx, date).obj()?.let { h ->
-            starts = (h["breaths"] as? JsonArray)?.mapNotNull { it.obj()?.get("start").num()?.let { t -> (t - midnight) / 1800 } }.orEmpty()
-        }
+    LoadWhenShown(date, again) {
+        val old = page
+        val raw = answers(
+            old?.let { if (it.date == date) it.raw else List(DAY_ANSWERS) { null } + it.raw.drop(DAY_ANSWERS) },
+            { Api.today(ctx, date) }, { Api.stress(ctx, date) }, { Api.hr(ctx, date) }, { Api.today(ctx) }, { Api.trends(ctx, "stress_load", 105) },
+        )
+        page = withContext(Dispatchers.Default) { if (old?.date == date && old.raw == raw) old else StressPage(date, raw) }
+        done = again
     }
-    LaunchedEffect(date) { data = null; samples = emptyList(); starts = emptyList(); load() }
-    suspend fun loadLong() {
-        Api.today(ctx).obj()?.let { today = it }
-        trend(Api.trends(ctx, "stress_load", 105))?.let { t -> loads = Trend(t.first, t.value.map { it.first to it.second * 60 }, emptyList()) }
-    }
-    LaunchedEffect(Unit) { loadLong() }
+    if (detail) return ResilienceDetail { detail = false }
 
     val c = AppTheme.colors
-    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = {
-        scope.launch { refreshing = true; try { load(); loadLong() } finally { refreshing = false } }
-    }) {
+    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = { again++ }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
         item { DayPicker(date, scores, "readiness", onChange = onDate) }
-        val d = data ?: return@LargeTitleScaffold loading()
-        val st = d["stress"].obj()
-        val zones = c.zones().map { (name, col) -> Triple(name, (st?.get(name.lowercase()).num() ?: 0.0).roundToInt() * 30, col) }
-        item { DayZones(date, zones, samples, starts) }
-        val stressed = st?.get("stressed_hours").num()?.let { it * 60 }?.takeIf { it > 0 }
-        val restorative = d["inputs"].obj()?.get("restorative_min").num()?.takeIf { it > 0 }
-        val mindful = d["breathe"].obj()?.takeIf { (it["today_min"].num() ?: 0.0) > 0 }
-        if (stressed != null || restorative != null || mindful != null) item {
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                SectionTitle("Load and recovery")
-                Group {
-                    if (stressed != null) {
-                        val isToday = date == LocalDate.now()
-                        // Today's load is still being counted, so it gets the range without a word.
-                        BandRow(
-                            "Daytime stress load", stressed.takeIf { !isToday }, duration(stressed.roundToInt()), "", usualOn(loads, date, today = false).second,
-                            estimate = true, format = { duration(it.roundToInt()) },
-                        )
+        val p = page?.takeIf { it.date == date }
+        val d = p?.day
+        if (p == null) loading() else if (d == null) loadFailed() else {
+            val st = d["stress"].obj()
+            val zones = c.zones().map { (name, col) -> Triple(name, (st?.get(name.lowercase()).num() ?: 0.0).roundToInt() * 30, col) }
+            item { DayZones(date, zones, p.samples, p.starts) }
+            val stressed = st?.get("stressed_hours").num()?.let { it * 60 }?.takeIf { it > 0 }
+            val restorative = d["inputs"].obj()?.get("restorative_min").num()?.takeIf { it > 0 }
+            val mindful = d["breathe"].obj()?.takeIf { (it["today_min"].num() ?: 0.0) > 0 }
+            if (stressed != null || restorative != null || mindful != null) item {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                    SectionTitle("Load and recovery")
+                    Group {
+                        if (stressed != null) {
+                            val isToday = date == LocalDate.now()
+                            // Today's load is still being counted, so it gets the range without a word.
+                            BandRow(
+                                "Daytime stress load", stressed.takeIf { !isToday }, duration(stressed.roundToInt()), "", p.usual,
+                                estimate = true, format = { duration(it.roundToInt()) },
+                            )
+                        }
+                        if (restorative != null) GroupRow("Calm and still", "Calm heart rate, little movement", trailing = { Text(circa(duration(restorative.roundToInt())), style = AppType.headline) })
+                        if (mindful != null) GroupRow("Mindful minutes", "${mindful["week_min"].num()?.roundToInt() ?: 0} min this week", value = duration(mindful["today_min"].num()!!.roundToInt()))
                     }
-                    if (restorative != null) GroupRow("Calm and still", "Calm heart rate, little movement", trailing = { Text(circa(duration(restorative.roundToInt())), style = AppType.headline) })
-                    if (mindful != null) GroupRow("Mindful minutes", "${mindful["week_min"].num()?.roundToInt() ?: 0} min this week", value = duration(mindful["today_min"].num()!!.roundToInt()))
                 }
             }
         }
-        today?.let { t -> item { Resilience(t) { detail = true } } }
+        page?.latest?.let { t -> item { Resilience(t) { detail = true } } }
     }
 }
 
@@ -179,7 +189,10 @@ internal fun DayZones(date: LocalDate, zones: List<Triple<String, Int, Color>>, 
                     }
                 }
             }
-            if (samples.isNotEmpty()) ThroughTheDay(samples, starts)
+            if (samples.isNotEmpty()) {
+                val t0 = midnight(date)
+                StressColumns(samples, starts, null, 160.dp, ((midnight(date.plusDays(1)) - t0) / SLOT_S).toInt()) { x -> clock(t0 + x * SLOT_S) }
+            }
         }
     }
 }
@@ -220,16 +233,23 @@ internal fun Resilience(t: JsonObject, onDetail: () -> Unit) {
 
 private fun zoneOf(v: Double) = if (v <= 25) 0 else if (v <= 50) 1 else if (v <= 75) 2 else 3
 
-/** 30-min stress columns across the day, each in its zone colour ([accent]: all in one). */
+/** 30-min stress columns across a day of 24 hours, each in its zone colour ([accent]: all in one). A slot outside it, such as the next midnight (48), is left out. */
 @Composable
 internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double>, accent: Color? = null, height: Dp = 160.dp) {
+    val inDay = samples.filter { it.first in 0..47 }
+    if (inDay.isNotEmpty()) StressColumns(inDay, starts, accent, height, 48) { x -> clock(LocalTime.MIN.plusMinutes((x * 30).toLong())) }
+}
+
+/** The columns of [samples] (slot, stress; not empty) on a day of [slots] half hours; [time] is the clock time of a slot. */
+@Composable
+private fun StressColumns(samples: List<Pair<Int, Double>>, starts: List<Double>, accent: Color?, height: Dp, slots: Int, time: (Double) -> String) {
     val c = AppTheme.colors
     val zones = c.zones()
     val byX = samples.associate { it.first.toDouble() to it.second }
     val producer = remember { CartesianChartModelProducer() }
     LaunchedEffect(samples) {
         producer.runTransaction {
-            columnSeries { series(samples.map { it.first }, samples.map { it.second }) }
+            columnSeries { series(byX.keys, byX.values) }
         }
     }
     val cols = zones.map { (_, col) -> rememberLineComponent(fill = fill(accent ?: col), thickness = 4.dp, shape = CorneredShape.rounded(topLeftPercent = 30, topRightPercent = 30)) }
@@ -239,18 +259,18 @@ internal fun ThroughTheDay(samples: List<Pair<Int, Double>>, starts: List<Double
             override fun getWidestSeriesColumn(seriesIndex: Int, extraStore: ExtraStore) = cols[0]
         },
         columnCollectionSpacing = 1.dp,
-        rangeProvider = CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = 47.0, minY = 0.0, maxY = 100.0),
+        rangeProvider = CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = slots - 1.0, minY = 0.0, maxY = 100.0),
     )
     val most = samples.maxBy { it.second }
-    val spoken = "Stress through the day, highest ${most.second.roundToInt()} of 100 at ${clock(LocalTime.of(most.first / 2, most.first % 2 * 30))}, ${zones[zoneOf(most.second)].first.lowercase()}"
+    val spoken = "Stress through the day, highest ${most.second.roundToInt()} of 100 at ${time(most.first.toDouble())}, ${zones[zoneOf(most.second)].first.lowercase()}"
     Box(Modifier.semantics { contentDescription = spoken }) {
         ScrubChartHost(
             rememberCartesianChart(
                 layer,
                 startAxis = startAxis(25.0),
-                bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> clock(LocalTime.of(x.toInt() / 2, x.toInt() % 2 * 30)).replace(":00 ", " ") }, 12),
+                bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> time(x).replace(":00 ", " ") }, 12),
                 marker = rememberScrubMarker(c.tint) { x ->
-                    byX[x]?.let { "${zones[zoneOf(it)].first} ${it.roundToInt()} · ${clock(LocalTime.of(x.toInt() / 2, x.toInt() % 2 * 30))}" } ?: "—"
+                    byX[x]?.let { "${zones[zoneOf(it)].first} ${it.roundToInt()} · ${time(x)}" } ?: "—"
                 },
                 decorations = listOfNotNull(starts.takeIf { it.isNotEmpty() }?.let { s -> DoseWindows(s.map { it to it }, c.breathe.toArgb()) }),
             ),
@@ -275,26 +295,30 @@ private fun Capsules(idx: Int) {
     }
 }
 
-private fun points(json: JsonElement?): List<Pair<LocalDate, Double?>> =
+private fun points(json: JsonElement?): List<Pair<LocalDate, Double?>>? =
     (json.obj()?.get("points") as? JsonArray)?.mapNotNull { it.obj() }
-        ?.map { LocalDate.parse((it["date"] as JsonPrimitive).content) to it["value"].num() }.orEmpty()
+        ?.map { LocalDate.parse((it["date"] as JsonPrimitive).content) to it["value"].num() }
 
 @Composable
 private fun ResilienceDetail(onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = LocalTabShown.current(), onBack = onBack)
     val ctx = LocalContext.current
-    var load by remember { mutableStateOf<List<Pair<LocalDate, Double?>>?>(null) }
-    var ready by remember { mutableStateOf<List<Pair<LocalDate, Double?>>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        ready = points(Api.trends(ctx, "readiness", 14))
-        load = points(Api.trends(ctx, "stress_load", 14))
+    // Stress load and readiness by day, in one object; a null one did not come.
+    var got by remember { mutableStateOf<Pair<List<Pair<LocalDate, Double?>>?, List<Pair<LocalDate, Double?>>?>?>(null) }
+    var again by remember { mutableIntStateOf(0) }
+    var done by remember { mutableIntStateOf(0) }
+    LoadWhenShown(again) {
+        val (load, ready) = answers(null, { Api.trends(ctx, "stress_load", 14) }, { Api.trends(ctx, "readiness", 14) })
+        got = withContext(Dispatchers.Default) { (points(load) ?: got?.first) to (points(ready) ?: got?.second) }
+        done = again
     }
     val c = AppTheme.colors
     LargeTitleScaffold(
         "Resilience",
-        back = onBack,
+        back = onBack, refreshing = done < again, onRefresh = { again++ },
     ) {
-        val l = load ?: return@LargeTitleScaffold loading()
+        val (l, ready) = got ?: return@LargeTitleScaffold loading()
+        if (l == null || ready == null) return@LargeTitleScaffold loadFailed()
         val lv = l.mapNotNull { it.second }
         val rv = ready.mapNotNull { it.second }
         if (lv.size < 5 || rv.size < 5) {

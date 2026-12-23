@@ -18,6 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import com.nsheremet.circa.Prefs.lastSyncMs
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonElement
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -37,6 +41,14 @@ fun BodyScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (Lo
         else -> MindScreen(backend, header)
     }
 }
+
+/** The answers of [calls], asked side by side; for one that did not come the page keeps what it has ([old]). */
+internal suspend fun answers(old: List<JsonElement?>?, vararg calls: suspend () -> JsonElement?): List<JsonElement?> = coroutineScope {
+    calls.map { async { it() } }.awaitAll().mapIndexed { i, answer -> answer ?: old?.get(i) }
+}
+
+/** The start of [date] here, in epoch seconds. The next one is 23 or 25 hours later when the clocks change. */
+internal fun midnight(date: LocalDate): Double = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond().toDouble()
 
 /** "Tuesday 22 December · synced 19:32"; the sync only when it was today, as a clock time alone would mislead. */
 internal fun bodySubtitle(ctx: Context, date: LocalDate): String =

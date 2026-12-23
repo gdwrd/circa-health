@@ -1,5 +1,6 @@
 package com.nsheremet.circa.ui
 
+import android.content.Context
 import android.graphics.Paint
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -32,9 +33,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +74,7 @@ import com.patrykandpatrick.vico.core.common.Position
 import com.patrykandpatrick.vico.core.common.component.TextComponent
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -93,6 +95,40 @@ private fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
 private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
 private fun day(e: JsonElement?) = (e as? JsonPrimitive)?.contentOrNull?.let(LocalDate::parse)
 
+/** The questionnaire results (ts s, total) of a `/mind` or `/mind/phq` answer, oldest first, 90 days; null when it did not come. */
+private fun phqList(j: JsonElement?) = (j.obj()?.get("phq") as? JsonArray)?.mapNotNull { o ->
+    val p = o.obj() ?: return@mapNotNull null
+    (p["ts"].num() ?: return@mapNotNull null) to (p["total"].num() ?: return@mapNotNull null)
+}
+
+private fun medicationStarted(settings: JsonElement?) = settings.obj()?.get("medication_started").str()?.takeIf { it.isNotBlank() }
+
+/** The answers ([raw], in the order MindScreen asks for them) and all that the page draws from them. */
+private class MindPage(val raw: List<JsonElement?>) {
+    val settings = raw[0].obj()
+    val mood = (raw[1].obj()?.get("days") as? JsonArray)?.mapNotNull { it.obj() }.orEmpty().takeLast(30) // oldest first
+    val moodFrom = day(mood.firstOrNull()?.get("date"))?.let(::midnight)
+    val hasMood = mood.any { it["energy"].num() != null || it["valence"].num() != null }
+    val phq = phqList(raw[1])
+    val med = raw[2].obj()?.get("kinds").obj()?.get("medication").obj()
+    val rhr90 = (raw[3].obj()?.get("points") as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
+    val started = medicationStarted(raw[0])
+    val firstStep = settings?.let { Api.doseSteps(it).firstOrNull() }
+}
+
+/**
+ * Removes the questionnaire result at [ts] here and on the server; true when the server does not list it any more.
+ * The phone's copy goes first: after a lost reply "Send all history" would push it back.
+ */
+private suspend fun removeResult(ctx: Context, ts: Double): Boolean {
+    withContext(Dispatchers.IO) {
+        SampleStore.get(ctx).writableDatabase.delete("samples", "name IN ('phq9_total', 'phq9_item9') AND ts = ?", arrayOf(Math.round(ts * 1000).toString()))
+    }
+    // No good reply: it was lost, or the result was gone already. The list then tells.
+    val left = phqList(Api.deletePhq(ctx, ts)) ?: phqList(Api.mind(ctx, 90))
+    return left != null && left.none { it.first == ts }
+}
+
 /**
  * Body › Mind: mood over the last 7 days, the mood chart (30 days), questionnaire results with "Answer now", medication
  * by dose and the titration PDF. A part with nothing to show does not draw; with none of them, one empty state.
@@ -103,66 +139,52 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val activity = ctx as ComponentActivity
     val haptic = LocalHapticFeedback.current
-    var loaded by remember { mutableStateOf(false) }
-    var settings by remember { mutableStateOf<JsonObject?>(null) }
-    var mood by remember { mutableStateOf<List<JsonObject>>(emptyList()) } // the last 30 days, oldest first
-    var phq by remember { mutableStateOf(emptyList<Pair<Double, Double>>()) } // questionnaire results (ts s, total), oldest first, 90 days
-    var med by remember { mutableStateOf<JsonObject?>(null) }
-    var rhr90 by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var page by remember { mutableStateOf<MindPage?>(null) }
+    var gone by remember { mutableStateOf(emptySet<Double>()) } // results removed here: a load that began before must not show them again
     var phqOpen by remember { mutableStateOf(false) }
     var removePhq by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var sharing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
-    fun phqList(j: JsonObject?) = (j?.get("phq") as? JsonArray)?.mapNotNull { o ->
-        val p = o.obj() ?: return@mapNotNull null
-        (p["ts"].num() ?: return@mapNotNull null) to (p["total"].num() ?: return@mapNotNull null)
+    var again by remember { mutableIntStateOf(0) } // raised by a pull; [done] follows when that load has ended
+    var done by remember { mutableIntStateOf(0) }
+    val refreshing = done < again
+    LoadWhenShown(again) {
+        val old = page
+        val main = answers(old?.raw, { Api.settings(ctx) }, { Api.mind(ctx, 90) })
+        val raw = main + if (medicationStarted(main[0]) == null) listOf(null, null)
+            else answers(old?.raw?.drop(2), { Api.insights(ctx) }, { Api.trends(ctx, "rhr", 90) })
+        page = withContext(Dispatchers.Default) { if (old?.raw == raw) old else MindPage(raw) }
+        done = again
     }
-    suspend fun load() {
-        Api.settings(ctx)?.let { settings = it }
-        Api.mind(ctx, 90)?.let { m ->
-            mood = (m["days"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty().takeLast(30)
-            phqList(m)?.let { phq = it }
-        }
-        if (settings?.get("medication_started").str().isNullOrBlank().not()) {
-            Api.insights(ctx).obj()?.let { med = it["kinds"].obj()?.get("medication").obj() }
-            (Api.trends(ctx, "rhr", 90).obj()?.get("points") as? JsonArray)?.let { a -> rhr90 = a.mapNotNull { it.obj() } }
-        }
-        loaded = true
-    }
-    // Read again when the questionnaire closes, and once at the start.
-    LaunchedEffect(phqOpen) { if (!phqOpen) load() }
 
-    val started = settings?.get("medication_started").str()?.takeIf { it.isNotBlank() }
-    val firstStep = settings?.let { Api.doseSteps(it).firstOrNull() }
-    val moodFrom = day(mood.firstOrNull()?.get("date"))?.atStartOfDay(ZoneId.systemDefault())?.toEpochSecond()
-    val moodPhq = phq.filter { moodFrom != null && it.first >= moodFrom }.map { it.first.toLong() to it.second.toInt() }
-    val showMood = moodPhq.isNotEmpty() || mood.any { it["energy"].num() != null || it["valence"].num() != null }
-    val showPhq = settings?.get("phq").str() == "1" || phq.isNotEmpty()
-    LargeTitleScaffold("Body", refreshing = refreshing, onRefresh = {
-        scope.launch { refreshing = true; try { load() } finally { refreshing = false } }
-    }, subtitle = bodySubtitle(ctx, LocalDate.now())) {
+    LargeTitleScaffold("Body", refreshing = refreshing, onRefresh = { again++ }, subtitle = bodySubtitle(ctx, LocalDate.now())) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
-        if (!loaded) return@LargeTitleScaffold loading()
-        if (!showMood && !showPhq && started == null) item {
+        val p = page ?: return@LargeTitleScaffold loading()
+        val phq = p.phq.orEmpty().filter { it.first !in gone }
+        val moodPhq = phq.filter { p.moodFrom != null && it.first >= p.moodFrom }.map { it.first.toLong() to it.second.toInt() }
+        val showMood = moodPhq.isNotEmpty() || p.hasMood
+        val showPhq = p.settings?.get("phq").str() == "1" || phq.isNotEmpty()
+        val nothing = !showMood && !showPhq && p.started == null
+        if (p.phq == null || nothing && p.settings == null) loadFailed()
+        else if (nothing) item {
             InsetCard { EmptyState(Icons.Rounded.Psychology, "Nothing here yet", "Your mood check-ins, questionnaire results and medication by dose will show here.") }
         }
         if (showMood) {
-            item { MoodHero(mood) }
-            item { MoodCard(mood, moodPhq) }
+            item { MoodHero(p.mood) }
+            item { MoodCard(p.mood, moodPhq) }
         }
         if (showPhq) item { Questionnaire(phq, { removePhq = it }) { haptic.tick(); phqOpen = true } }
-        started?.let { st -> item { MedicationCard(med, st, rhr90) } }
-        if (started != null && firstStep != null) item {
+        p.started?.let { st -> item { MedicationCard(p.med, st, p.rhr90) } }
+        if (p.settings != null && p.started != null && p.firstStep != null) item {
             Group {
                 GroupRow("Titration summary (PDF)", icon = Icons.Rounded.Description, enabled = !sharing) {
                     haptic.tick()
-                    shareFile(activity, "circa-titration.pdf", "application/pdf", { sharing = it }) { loadTitration(ctx, settings!!, firstStep) }
+                    shareFile(activity, "circa-titration.pdf", "application/pdf", { sharing = it }) { loadTitration(ctx, p.settings, p.firstStep) }
                 }
             }
         }
     }
-    if (phqOpen) PhqSheet { phqOpen = false }
+    // A sheet lies over the whole window, so it is not drawn while another tab is on the screen.
+    if (phqOpen && LocalTabShown.current()) PhqSheet { phqOpen = false; again++; done = again } // read again, without the pull indicator
     removePhq?.let { r ->
         AlertDialog(
             onDismissRequest = { removePhq = null },
@@ -172,16 +194,9 @@ fun MindScreen(backend: Boolean?, header: @Composable () -> Unit) {
                 TextButton({
                     removePhq = null
                     activity.lifecycleScope.launch {
-                        val left = phqList(Api.deletePhq(ctx, r.first))
-                        if (left == null) Toast.makeText(ctx, "Could not remove the result", Toast.LENGTH_SHORT).show()
-                        else {
-                            phq = left
-                            // The phone's copy too, or "Send all history" would push it back.
-                            withContext(Dispatchers.IO) {
-                                SampleStore.get(ctx).writableDatabase.delete("samples", "name IN ('phq9_total', 'phq9_item9') AND ts = ?",
-                                    arrayOf(Math.round(r.first * 1000).toString()))
-                            }
-                        }
+                        // Leaving the page or the app does not stop it half way.
+                        if (withContext(NonCancellable) { removeResult(ctx, r.first) }) gone += r.first
+                        else Toast.makeText(ctx, "Could not remove the result", Toast.LENGTH_SHORT).show()
                     }
                 }) { Text("Remove") }
             },
@@ -448,6 +463,10 @@ private fun medValue(metric: String, v: Double?): AnnotatedString = when {
     else -> AnnotatedString(metricValue(metric, v))
 }
 
+/** The comparison covers the last 90 days (`DAYS` in the server's insights.py), so an older start is not what it counts from. */
+private fun startedBefore90Days(started: String) = runCatching { LocalDate.parse(started) < LocalDate.now().minusDays(90) }.getOrDefault(false)
+
+/** [med] null: the comparison did not come. */
 @Composable
 internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObject>) {
     val c = AppTheme.colors
@@ -478,7 +497,7 @@ internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObj
                         Text(metricDelta(m, d, null), style = AppType.subhead, color = effectColor(m, d), textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
                     }
                 }
-                Text("$nWith days with a dose, $nWithout without, since $since.", style = AppType.footnote, color = c.secondaryLabel)
+                Text("$nWith days with a dose, $nWithout without, ${if (startedBefore90Days(started)) "in the last 90 days" else "since $since"}.", style = AppType.footnote, color = c.secondaryLabel)
                 val bt = med?.get("by_time").obj()
                 val later = (bt?.get("all") as? JsonArray)?.mapNotNull { it.obj() }?.firstOrNull { it["metric"].str() == "bed_start" }?.get("delta").num()
                 if (bt?.get("status").str() == "ok" && later != null && kotlin.math.abs(later) >= 5) Text(
@@ -493,7 +512,8 @@ internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObj
                     style = AppType.headline,
                 )
                 Text(
-                    "Days with and without a dose are compared once there are 3 of each. So far: $nWith with, $nWithout without.",
+                    if (med == null) "The comparison of days with and without a dose could not be loaded. Pull down to try again."
+                    else "Days with and without a dose are compared once there are 3 of each. ${if (startedBefore90Days(started)) "In the last 90 days" else "So far"}: $nWith with, $nWithout without.",
                     style = AppType.subhead, color = c.secondaryLabel,
                 )
             }

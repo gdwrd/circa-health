@@ -40,8 +40,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import com.nsheremet.circa.Prefs.ringAddress
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -51,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,76 +90,99 @@ private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
 
 private const val SLOT_S = 300.0
 
+/** How many of the answers of [HeartPage] belong to its day; the others are the same for every day. */
+private const val DAY_ANSWERS = 3
+
+/** The answers for [date] ([raw], in the order HeartScreen asks for them) and all that the page draws from them. Chart x = 5-min slots since midnight. */
+private class HeartPage(val date: LocalDate, val raw: List<JsonElement?>) {
+    val t0 = midnight(date)
+    private val t1 = midnight(date.plusDays(1))
+    val slots = (t1 - t0) / SLOT_S // 288, but 276 or 300 when the clocks change
+
+    /** (epoch s, bpm); null when the answer did not come. The server adds the reading of the next midnight, which is not this day's. */
+    val beats = (raw[0].obj()?.get("points") as? JsonArray)
+        ?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { t to it } } } }
+        ?.filter { it.first < t1 }?.sortedBy { it.first }
+    val breaths = (raw[0].obj()?.get("breaths") as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
+    val rhr = trend(raw[3])
+    val hrv = trend(raw[4])
+    val resting = usualOn(rhr, date)
+    private val windowH = raw[5].obj()?.get("medication_window_h").num() ?: 6.0
+    private val entries = (raw[6].obj()?.get("entries") as? JsonArray)?.mapNotNull { it.obj() }?.reversed() // oldest first
+
+    /** One point per day (the last reading): a line series needs distinct x values. Null when the journal did not come. */
+    val bp = entries?.filter { it["kind"].str() == "bp" }?.mapNotNull { e ->
+        val v = e["value"].str()?.split("/")?.mapNotNull { it.toIntOrNull() }
+        if (v?.size == 2) runCatching { Triple(LocalDate.parse(e["date"].str()), v[0], v[1]) }.getOrNull() else null
+    }?.associateBy { it.first }?.values?.toList()
+
+    /** Doses whose active window reaches into the day, (from, until) in epoch s. */
+    val doses = entries.orEmpty().filter { it["kind"].str() == "medication" }.mapNotNull {
+        runCatching { LocalDate.parse(it["date"].str()).atTime(LocalTime.parse(it["value"].str())).atZone(ZoneId.systemDefault()).toEpochSecond().toDouble() }.getOrNull()
+    }.map { it to it + windowH * 3600 }.filter { it.first <= System.currentTimeMillis() / 1000 && it.first < t1 && it.second > t0 }
+
+    // Snapped to the slot (last reading wins): a live reading lands off the 5 min grid and Vico rejects x finer than 4 decimals.
+    val byX = beats.orEmpty().associate { floor(x(it.first)) to it.second }
+    val holes = heartHoles(byX.keys.toList())
+
+    /** Each stretch between two holes is its own line, so a time without readings stays blank. */
+    val runs = (listOf(-1.0) + holes.map { it.first } + slots).zipWithNext { a, b -> byX.toList().filter { it.first > a && it.first <= b } }.filter { it.isNotEmpty() }
+    val windows = doses.map { x(it.first) to x(it.second) }
+    val spans = (raw[1].obj()?.get("workouts") as? JsonArray)?.mapNotNull { it.obj() }.orEmpty().mapNotNull(::span)
+    val breathSpans = breaths.mapNotNull(::span)
+
+    /** "Settling" to asleep, for the night that ended on [date] and the one that began on it. */
+    val settling = listOf(raw[1] to date.minusDays(1), raw[2] to date).mapNotNull { (answer, evening) ->
+        val n = answer.obj()?.get("inputs").obj()
+        n?.get("wind_down").num()?.let { w -> n?.get("bed_start").num()?.takeIf { it > w }?.let { b -> x(afterNoon(evening, w)) to x(afterNoon(evening, b)) } }
+    }.filter { it.second > 0 && it.first < slots }
+
+    private fun x(t: Double) = (t - t0) / SLOT_S
+    private fun span(o: JsonObject) = o["start"].num()?.let { s -> o["end"].num()?.let { e -> x(s) to x(e) } }
+
+    /** The server counts [minutes] on the clock from noon of [evening], so they are added to the clock time. */
+    private fun afterNoon(evening: LocalDate, minutes: Double) =
+        evening.atTime(12, 0).plusMinutes(minutes.toLong()).atZone(ZoneId.systemDefault()).toEpochSecond().toDouble()
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit, header: @Composable () -> Unit) {
     if (backend != true) return NoBackendTab("Body", backend)
     val ctx = LocalContext.current
-    var hr by remember { mutableStateOf<List<Pair<Double, Double>>?>(null) }
-    var rhr by remember { mutableStateOf<Trend?>(null) }
-    var hrv by remember { mutableStateOf<Trend?>(null) }
-    var loaded by remember { mutableStateOf(false) }
-    var doses by remember { mutableStateOf<List<Long>>(emptyList()) }
-    var windowH by remember { mutableStateOf(6.0) }
-    var day by remember { mutableStateOf<JsonObject?>(null) }
-    var nextInputs by remember { mutableStateOf<JsonObject?>(null) } // the night that starts on [date] belongs to the next wake date
-    var workouts by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var breaths by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var bp by remember { mutableStateOf<List<Triple<LocalDate, Int, Int>>>(emptyList()) }
+    var page by remember { mutableStateOf<HeartPage?>(null) }
     var addBp by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) } // raised by a pull; [done] follows when that load has ended
+    var done by remember { mutableIntStateOf(0) }
+    val refreshing = done < again
     val scores = dayScores("readiness", refreshing)
-    suspend fun loadDay() {
-        Api.hr(ctx, date).obj()?.let { hrDay ->
-            breaths = (hrDay["breaths"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
-            hr = (hrDay["points"] as? JsonArray)
-                ?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { t to it } } } }
-                ?.sortedBy { it.first }
-        }
-        Api.today(ctx, date).obj()?.let { d ->
-            day = d
-            workouts = (d["workouts"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
-        }
-        if (date < LocalDate.now()) nextInputs = Api.today(ctx, date.plusDays(1)).obj()?.get("inputs").obj()
+    LoadWhenShown(date, again) {
+        val old = page
+        val raw = answers(
+            old?.let { if (it.date == date) it.raw else List(DAY_ANSWERS) { null } + it.raw.drop(DAY_ANSWERS) },
+            { Api.hr(ctx, date) },
+            { Api.today(ctx, date) },
+            { if (date < LocalDate.now()) Api.today(ctx, date.plusDays(1)) else null }, // the night that starts on [date] belongs to the next wake date
+            { Api.trends(ctx, "rhr", 105) }, // the 14 nights before the oldest day of the strip too
+            { Api.trends(ctx, "hrv", 30) },
+            { Api.settings(ctx) },
+            { Api.journal(ctx, 91) }, // as far back as the day strip goes, so a day's doses and its blood pressure reading are known
+        )
+        page = withContext(Dispatchers.Default) { if (old?.date == date && old.raw == raw) old else HeartPage(date, raw) }
+        done = again
     }
-    // 91 days: as far back as the day strip goes, so a day's doses and its blood pressure reading are known.
-    suspend fun loadJournal() {
-        Api.journal(ctx, 91).obj()?.let { j ->
-            val es = (j["entries"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty().reversed() // oldest first
-            doses = es.filter { it["kind"].str() == "medication" }.mapNotNull {
-                runCatching { LocalDate.parse(it["date"].str()).atTime(LocalTime.parse(it["value"].str())).atZone(ZoneId.systemDefault()).toEpochSecond() }.getOrNull()
-            }
-            // One point per day (the last reading): a line series needs distinct x values.
-            bp = es.filter { it["kind"].str() == "bp" }.mapNotNull { e ->
-                val v = e["value"].str()?.split("/")?.mapNotNull { it.toIntOrNull() }
-                if (v?.size == 2) runCatching { Triple(LocalDate.parse(e["date"].str()), v[0], v[1]) }.getOrNull() else null
-            }.associateBy { it.first }.values.toList()
-        }
-    }
-    suspend fun load() {
-        trend(Api.trends(ctx, "rhr", 105))?.let { rhr = it } // the 14 nights before the oldest day of the strip too
-        trend(Api.trends(ctx, "hrv", 30))?.let { hrv = it }
-        Api.settings(ctx)?.let { s -> s["medication_window_h"].num()?.let { windowH = it } }
-        loadJournal()
-        loaded = true
-    }
-    LaunchedEffect(Unit) { load() }
-    LaunchedEffect(date) { hr = null; breaths = emptyList(); day = null; nextInputs = null; workouts = emptyList(); loadDay() }
+    val day = page?.takeIf { it.date == date }
 
     val c = AppTheme.colors
     val second = MaterialTheme.colorScheme.tertiary // doses and workouts, beside the pulse line in primary
     val haptic = LocalHapticFeedback.current
     var measure by remember { mutableStateOf(false) }
-    val inputs = day?.get("inputs").obj()
-    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = {
-        scope.launch { refreshing = true; try { load(); loadDay() } finally { refreshing = false } }
-    }) {
+    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = { again++ }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
         item { DayPicker(date, scores, "readiness", onChange = onDate) }
-        val beats = hr.orEmpty()
-        if (beats.isNotEmpty()) item {
-            val (resting, usual) = usualOn(rhr, date)
+        val beats = day?.beats.orEmpty()
+        if (day != null && beats.isNotEmpty()) item {
+            val (resting, usual) = day.resting
             BodyHero(
                 (if (date == LocalDate.now()) "Latest, " else "Last, ") + clock(beats.last().first),
                 "${dayLabel(date)} · ${beats.minOf { it.second }.roundToInt()}–${beats.maxOf { it.second }.roundToInt()} bpm",
@@ -168,47 +194,33 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                 },
             ) { if (resting != null) BandRow("Resting", resting, whole(resting), "bpm", usual) }
         }
-        item {
-            val pts = hr.orEmpty()
+        if (day != null && day.beats == null) {
+            loadFailed()
+            item { TintButton("Measure now") { haptic.tick(); measure = true } }
+        } else item {
             Section("Through the day") {
-                if (pts.isEmpty()) { if (hr != null) Empty() else if (!Api.unreachable.value) Loading() } else {
-                    val t0 = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond().toDouble()
-                    // x = 5 min slots since midnight (0..287); labels land on 12 AM / 6 AM / 12 PM / 6 PM.
-                    // Doses whose active window reaches into the day, in chart x.
-                    val now = System.currentTimeMillis() / 1000
-                    val shown = doses.filter { it <= now && it < t0 + 86400 && it + windowH * 3600 > t0 }
-                    val windows = shown.map { (it - t0) / SLOT_S to (it + windowH * 3600 - t0) / SLOT_S }
-                    // Snapped to the slot (last reading wins): a live reading lands off the 5 min grid and Vico rejects x finer than 4 decimals.
-                    val byX = pts.associate { floor((it.first - t0) / SLOT_S) to it.second }
-                    val xy = byX.toList()
-                    val spans = workouts.mapNotNull { w -> w["start"].num()?.let { s -> w["end"].num()?.let { e -> (s - t0) / SLOT_S to (e - t0) / SLOT_S } } }
-                    val breathSpans = breaths.mapNotNull { w -> w["start"].num()?.let { s -> w["end"].num()?.let { e -> (s - t0) / SLOT_S to (e - t0) / SLOT_S } } }
-                    // "Settling" to asleep; inputs are minutes after noon of the evening before the wake date (noon = slot 144).
-                    val settling = listOf(inputs to -144.0, nextInputs to 144.0).mapNotNull { (n, off) ->
-                        n?.get("wind_down").num()?.let { w -> n?.get("bed_start").num()?.takeIf { it > w }?.let { b -> off + w / 5 to off + b / 5 } }
-                    }.filter { it.second > 0 && it.first < 288 }
-                    val holes = heartHoles(xy.map { it.first })
-                    // Each stretch between two holes is its own line, so a time without readings stays blank.
-                    val runs = (listOf(-1.0) + holes.map { it.first } + 288.0).zipWithNext { a, b -> xy.filter { it.first > a && it.first <= b } }.filter { it.isNotEmpty() }
+                if (day == null) { if (!Api.unreachable.value) Loading() } else if (beats.isEmpty()) Empty() else {
+                    val t0 = day.t0
+                    val pts = beats
                     val (low, high) = pts.minBy { it.second } to pts.maxBy { it.second }
                     val spoken = "Heart rate through the day, lowest ${low.second.roundToInt()} bpm at ${clock(low.first)}, highest ${high.second.roundToInt()} bpm at ${clock(high.first)}"
                     Box(Modifier.semantics { contentDescription = spoken }) { Chart(
-                        runs, c.heart, 72, 0, x = 0.0..287.0,
+                        day.runs, c.heart, 72, 0, x = 0.0..day.slots - 1,
                         decorations = listOfNotNull(
-                            settling.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.sleepBand.toArgb(), alpha = (c.sleepBand.alpha * 255).roundToInt(), line = false) },
-                            spans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb(), alpha = 31, line = false) },
+                            day.settling.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.sleepBand.toArgb(), alpha = (c.sleepBand.alpha * 255).roundToInt(), line = false) },
+                            day.spans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb(), alpha = 31, line = false) },
                             // A 2-min session is under 1 px wide on the 24 h axis: the start line makes it visible.
-                            breathSpans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.breathe.toArgb(), alpha = 31) },
-                            windows.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb()) },
+                            day.breathSpans.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, c.breathe.toArgb(), alpha = 31) },
+                            day.windows.takeIf { it.isNotEmpty() }?.let { DoseWindows(it, second.toArgb()) },
                         ),
-                        marker = { x -> "${byX[x]?.roundToInt()} bpm · ${clock(t0 + x * SLOT_S)}" },
+                        marker = { x -> "${day.byX[x]?.roundToInt()} bpm · ${clock(t0 + x * SLOT_S)}" },
                     ) { x -> clock(t0 + x * SLOT_S).replace(":00 ", " ") } }
                     // Key to the bands, each swatch painted as DoseWindows paints its band: fill alpha, start line where it has one.
                     val legend = listOfNotNull(
-                        windows.takeIf { it.isNotEmpty() }?.let { Triple("Dose", second to 20, true) },
-                        spans.takeIf { it.isNotEmpty() }?.let { Triple("Workout", second to 31, false) },
-                        breathSpans.takeIf { it.isNotEmpty() }?.let { Triple("Breathing", c.breathe to 31, true) },
-                        settling.takeIf { it.isNotEmpty() }?.let { Triple("Settling", c.sleepBand to (c.sleepBand.alpha * 255).roundToInt(), false) },
+                        day.windows.takeIf { it.isNotEmpty() }?.let { Triple("Dose", second to 20, true) },
+                        day.spans.takeIf { it.isNotEmpty() }?.let { Triple("Workout", second to 31, false) },
+                        day.breathSpans.takeIf { it.isNotEmpty() }?.let { Triple("Breathing", c.breathe to 31, true) },
+                        day.settling.takeIf { it.isNotEmpty() }?.let { Triple("Settling", c.sleepBand to (c.sleepBand.alpha * 255).roundToInt(), false) },
                     )
                     if (legend.isNotEmpty()) FlowRow(
                         Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
@@ -223,19 +235,19 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                             }
                         }
                     }
-                    if (holes.isNotEmpty()) Text(
-                        "No readings " + holes.joinToString { (a, b) -> "${clock(t0 + a * SLOT_S)}–${clock(t0 + b * SLOT_S)}" } + ". Blank, not zero.",
+                    if (day.holes.isNotEmpty()) Text(
+                        "No readings " + day.holes.joinToString { (a, b) -> "${clock(t0 + a * SLOT_S)}–${clock(t0 + b * SLOT_S)}" } + ". Blank, not zero.",
                         style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.s),
                     )
-                    settling.forEach { (a, b) ->
+                    day.settling.forEach { (a, b) ->
                         Text(
                             "Settling ${clock(t0 + a * SLOT_S)} · asleep ${clock(t0 + b * SLOT_S)}", style = AppType.footnote, color = c.secondaryLabel,
                             modifier = Modifier.padding(start = AppSpace.l, bottom = AppSpace.s),
                         )
                     }
-                    shown.forEach { t ->
+                    day.doses.forEach { (from, until) ->
                         Text(
-                            "Dose ${clock(t.toDouble())} · active until c. ${clock(t + windowH * 3600.0)}", style = AppType.footnote, color = c.secondaryLabel,
+                            "Dose ${clock(from)} · active until c. ${clock(until)}", style = AppType.footnote, color = c.secondaryLabel,
                             modifier = Modifier.padding(start = AppSpace.l, bottom = AppSpace.s),
                         )
                     }
@@ -243,27 +255,31 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
                 TintButton("Measure now", Modifier.padding(AppSpace.l)) { haptic.tick(); measure = true }
             }
         }
-        if (breaths.isNotEmpty()) item { BreathingCard(breaths) }
-        item { if (loaded) BloodPressureCard(bp.filter { it.first > LocalDate.now().minusDays(30) }) { haptic.tick(); addBp = true } }
-        item {
-            if (loaded) Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                SectionTitle("Last 30 days", "opens in Trends")
-                Group {
-                    MonthRow("Resting heart rate", rhr, "bpm", "rhr")
-                    MonthRow("Heart rate variability", hrv, "ms", "hrv")
+        if (!day?.breaths.isNullOrEmpty()) item { BreathingCard(day.breaths) }
+        page?.bp?.let { bp -> item { BloodPressureCard(bp.filter { it.first > LocalDate.now().minusDays(30) }) { haptic.tick(); addBp = true } } }
+        page?.let { p ->
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+                    SectionTitle("Last 30 days", "opens in Trends")
+                    Group {
+                        MonthRow("Resting heart rate", p.rhr, p.raw[3] == null, "bpm", "rhr")
+                        MonthRow("Heart rate variability", p.hrv, p.raw[4] == null, "ms", "hrv")
+                    }
                 }
             }
         }
     }
-    if (addBp) ModalBottomSheet(
+    // A sheet lies over the whole window, so it is not drawn while another tab is on the screen.
+    if (addBp && LocalTabShown.current()) ModalBottomSheet(
         onDismissRequest = { addBp = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        AddReading(date, bp.firstOrNull { it.first == date }?.let { it.second to it.third }) { text ->
-            (Api.addJournal(ctx, date.toString(), "bp", text) != null).also { if (it) { addBp = false; scope.launch { loadJournal() } } }
+        AddReading(date, page?.bp?.firstOrNull { it.first == date }?.let { it.second to it.third }) { text ->
+            // Then the page loads again, without the pull indicator.
+            (Api.addJournal(ctx, date.toString(), "bp", text) != null).also { if (it) { addBp = false; again++; done = again } }
         }
     }
-    if (measure) ModalBottomSheet(
+    if (measure && LocalTabShown.current()) ModalBottomSheet(
         onDismissRequest = { measure = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -283,10 +299,11 @@ internal fun changeText(latest: Int, base: Int, unit: String): String =
 
 /** The last 30 days of [metric] as one row that opens it in Trends: the latest value, its change from the baseline and a sparkline. */
 @Composable
-private fun MonthRow(title: String, t: Trend?, unit: String, metric: String) {
+private fun MonthRow(title: String, t: Trend?, failed: Boolean, unit: String, metric: String) {
     val open = LocalOpenTrend.current
     val from = LocalDate.now().minusDays(29)
     val days = t?.value.orEmpty().associate { (x, v) -> t!!.first.plusDays(x.toLong()) to v.roundToInt().toDouble() }.filterKeys { it >= from }
+    if (failed) return GroupRow(title, "Could not load. Pull down to try again.") { open(metric) }
     if (days.isEmpty()) return GroupRow(title, "Not enough data yet. Keep the ring on; this fills in after a few syncs.") { open(metric) }
     val latest = days.values.last()
     val usual = usualRange(days.values.toList())
@@ -428,8 +445,10 @@ internal fun BreathingCard(breaths: List<JsonObject>) {
                 val start = b["start"].num() ?: return@forEach
                 val secs = ((b["end"].num() ?: start) - start).roundToInt()
                 var open by remember(start) { mutableStateOf(false) }
-                val pts = (b["points"] as? JsonArray)?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { (t - start).roundToInt().toDouble() to it } } } }
-                    ?.distinctBy { it.first }?.sortedBy { it.first }.orEmpty()
+                val pts = remember(b) {
+                    (b["points"] as? JsonArray)?.mapNotNull { o -> o.obj()?.let { p -> p["t"].num()?.let { t -> p["bpm"].num()?.let { (t - start).roundToInt().toDouble() to it } } } }
+                        ?.distinctBy { it.first }?.sortedBy { it.first }.orEmpty()
+                }
                 val hr0 = b["hr_start"].num()
                 val hr1 = b["hr_end"].num()
                 val s0 = b["stress_before"].num()
