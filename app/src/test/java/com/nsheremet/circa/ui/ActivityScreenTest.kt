@@ -9,7 +9,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -24,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 import java.io.File
 import java.security.MessageDigest
@@ -47,7 +50,7 @@ class ActivityScreenTest {
         File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "api").apply { mkdirs() }.resolve(name).writeText(json)
     }
 
-    private fun show(workouts: String, link: String? = null) {
+    private fun answers(workouts: String) {
         ApplicationProvider.getApplicationContext<Context>().vmUrl = "http://127.0.0.1:1" // refused at once, so the cache answers
         val steps = mapOf(8 to 480, 9 to 690, 10 to 40, 13 to 1720, 14 to 30, 17 to 520, 18 to 410)
         answer("/activity?date=$day", """{"hours":[${(0..23).joinToString { """{"h":$it,"steps":${steps[it] ?: 0},"calories":12.5,"distance_m":${(steps[it] ?: 0) * 0.7},"worn":${it !in 15..16}}""" }}]}""")
@@ -57,10 +60,23 @@ class ActivityScreenTest {
         answer("/hr?date=$day", """{"points":[${(0..287).joinToString { """{"t":${mid + it * 300},"bpm":${70 + it * 7 % 40}}""" }}]}""")
         answer("/trends?metric=steps&days=30", """{"points":[${(0..29).joinToString { """{"date":"${day.minusDays(28L - it)}","value":${5000 + it * 977 % 3600},"baseline":7000}""" }}]}""")
         answer("/journal?days=2", """{"entries":[{"date":"$day","kind":"workout"}]}""")
+    }
+
+    private fun ready() = rule.waitUntil(10_000) { rule.onAllNodesWithText("Movement").fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithContentDescription("average", substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun show(workouts: String, link: String? = null) {
+        answers(workouts)
         rule.setContent {
             AppTheme(dark = false) { CompositionLocalProvider(LocalOpenTrend provides { opened += it }) { ActivityScreen(true, day, linkDate = link) } }
         }
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Movement").fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText("average", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+    }
+
+    /** The whole page in captures/c3. */
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "en-w412dp-h1900dp-420dpi")
+    fun picture() {
+        answers("$walk,$ride")
+        rule.shot("c3", "screen", act = { ready() }) { ActivityScreen(true, day) }
     }
 
     private val walk get() = """{"start":${mid + 47400},"end":${mid + 48840},"minutes":24,"avg_bpm":102,"max_bpm":121,"load":6,"kind":"walk","confirmed":false}"""
@@ -87,8 +103,8 @@ class ActivityScreenTest {
     @Test fun aDayWithoutAWorkoutSaysSoAndThePatternOpensTrends() {
         show("")
         rule.onNodeWithText("No workouts on this day").assertExists()
-        rule.onNodeWithText("In your target").assertExists()
-        rule.onNodeWithText("average", substring = true).performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Load 42, in your target of 35 to 60").assertExists()
+        rule.onNodeWithContentDescription("average", substring = true).performScrollTo().performClick()
         assertEquals(listOf("steps"), opened)
     }
 

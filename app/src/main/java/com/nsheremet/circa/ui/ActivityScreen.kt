@@ -4,13 +4,13 @@ import android.content.Context
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +22,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,18 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
-import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
-import com.patrykandpatrick.vico.compose.common.fill
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianLayerRangeProvider
-import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
-import com.patrykandpatrick.vico.core.cartesian.data.ColumnCartesianLayerModel
-import com.patrykandpatrick.vico.core.cartesian.data.columnSeries
-import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
-import com.patrykandpatrick.vico.core.common.data.ExtraStore
-import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import com.nsheremet.circa.Prefs.lastSyncMs
 import com.nsheremet.circa.Prefs.stepGoal
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +69,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.floor
-import kotlin.math.ceil
+import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private fun JsonElement?.obj() = this as? JsonObject
@@ -194,7 +181,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
             item {
                 InsetCard {
                     CardTitle("Through the day", modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.l, end = AppSpace.l))
-                    HourlySteps(rows)
+                    HourlySteps(rows, now = if (today) LocalTime.now().hour else 24)
                 }
             }
             item {
@@ -226,7 +213,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
         }
         val cardio = day?.get("cardio").obj()
         if (total > 0.0 && cardio != null && (cardio["load"].num() != null || cardio["status"].str() != "ok")) item { CardioLoad(cardio, today) }
-        day?.get("motion").obj()?.let { mo -> item { Movement(mo, today) } }
+        day?.get("motion").obj()?.let { mo -> item { Movement(mo) } }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
                 SectionTitle("Your pattern", "last 30 days")
@@ -355,7 +342,10 @@ private fun StepsHero(total: Double, goal: Int, day: JsonObject?) {
 
 /** Worn hours from 08:00 to 22:00 (the notify rule) under 50 steps, before the unfinished hour [now]; null when the ring was off all that time. */
 internal fun inactiveHours(rows: List<Hour>, now: Int): Int? =
-    rows.filter { it.worn && it.h in 8..21 && it.h < now }.takeIf { it.isNotEmpty() }?.count { it.steps < 50 }
+    rows.filter { it.counts(now) }.takeIf { it.isNotEmpty() }?.count { it.steps < 50 }
+
+/** Whether the hour can be an inactive one at all. */
+private fun Hour.counts(now: Int) = worn && h in 8..21 && h < now
 
 @Composable
 private fun FigureRow(title: String, figure: AnnotatedString?, supporting: String? = null) =
@@ -370,63 +360,44 @@ private fun CardTitle(title: String, note: String? = null, modifier: Modifier = 
     }
 }
 
-/** Steps of the last 30 days as one row: average, usual range and a sparkline; a tap opens them in Trends. */
+/** Steps of the last 30 days as one row: average and usual range; a tap opens them in Trends. */
 @Composable
-private fun StepsPattern(t: List<Pair<Double, Double>>?, onOpen: () -> Unit) {
+internal fun StepsPattern(t: List<Pair<Double, Double>>?, onOpen: () -> Unit) {
     if (t == null) return GroupRow("Steps", "Could not load the last 30 days. Pull down to try again.")
     if (t.isEmpty()) return GroupRow("Steps", "Not enough data yet. This fills in after a few syncs.")
-    val c = AppTheme.colors
-    // The range alone: today's steps are still being counted, so a word about them would mislead.
-    val usual = usualRange(t.map { it.second })
-    val byX = t.toMap()
-    GroupRow("Steps", usual?.let { "Usual ${rangeText(it)}" } ?: "Learning your usual", onClick = onOpen, trailing = {
-        Column(horizontalAlignment = Alignment.End) {
-            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
-                Text(whole(t.map { it.second }.average()), style = AppType.headline, modifier = Modifier.alignByBaseline())
-                Text("average", style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline())
-            }
-            Sparkline((0..t.last().first.toInt()).map { byX[it.toDouble()] }, usual)
-        }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel)
-    })
+    val all = t.map { it.second }
+    // The average, not today: today's steps are still being counted, so a word about them would mislead.
+    BandRow("Steps", all.average(), whole(all.average()), "average", usualRange(all), onClick = onOpen)
 }
 
-/** `/today.motion`: the ring's motion log, still / moving minutes and one piece of the strip per 10-minute slot of the day. */
+/** `/today.motion`: the still and moving minutes of the ring's motion log as one bar split in two; nothing when it recorded neither. */
 @Composable
-private fun Movement(mo: JsonObject, today: Boolean) {
+internal fun Movement(mo: JsonObject) {
     val c = AppTheme.colors
-    val strip = mo["strip"].str().orEmpty()
+    val still = mo["still_min"].num() ?: 0.0
+    val moving = mo["moving_min"].num() ?: 0.0
+    if (still + moving <= 0) return
+    fun text(min: Double) = duration((min / 5).roundToInt() * 5)
     InsetCard {
         Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             CardTitle("Movement")
-            Row {
-                listOf("Still" to "still_min", "Moving" to "moving_min").forEach { (label, k) ->
-                    Column(Modifier.weight(1f)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (k == "still_min") Box(Modifier.size(14.dp, 4.dp).background(c.zoneRelaxed)) else Box(Modifier.size(6.dp, 12.dp).background(c.tint))
-                            Text(label, style = AppType.subhead, color = c.secondaryLabel)
-                        }
-                        Text(circa(duration(((mo[k].num() ?: 0.0) / 5).roundToInt() * 5)), style = AppType.title)
+            // Each name stands over its own end of the bar; the bar speaks for both.
+            Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween) {
+                listOf("Still" to still, "Moving" to moving).forEach { (label, min) ->
+                    Column(horizontalAlignment = if (label == "Still") Alignment.Start else Alignment.End) {
+                        Text(label, style = AppType.subhead, color = c.secondaryLabel)
+                        Text(circa(text(min)), style = AppType.title)
                     }
                 }
             }
-            Canvas(Modifier.fillMaxWidth().height(16.dp).semantics { contentDescription = "Still and moving from midnight to midnight; a thin line where the ring recorded nothing" }) {
-                val slots = maxOf(144, strip.length) // a full day (150 on a DST fall-back day); today's strip stops at now
-                fun x(i: Int) = floor(size.width * i / slots) // whole pixels, so that neighbours leave no seam
-                fun bar(from: Float, to: Float, thick: Float, color: Color) = drawRect(color, Offset(from, (size.height - thick) / 2), Size(to - from, thick))
-                bar(0f, size.width, 2.dp.toPx(), c.separator)
-                strip.forEachIndexed { i, ch ->
-                    if (ch == 'm') bar(x(i), x(i + 1), 12.dp.toPx(), c.tint) else if (ch == 's') bar(x(i), x(i + 1), 4.dp.toPx(), c.zoneRelaxed)
-                }
-                if (today) Offset(x(strip.length).coerceAtMost(size.width - 7.dp.toPx()).coerceAtLeast(7.dp.toPx()), size.height / 2).let {
-                    drawCircle(c.card, 7.dp.toPx(), it)
-                    drawCircle(c.tint, 4.5.dp.toPx(), it)
-                }
-            }
-            Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("00", "06", "12", "18", "24").forEach { Text(it, style = AppType.tab, color = c.secondaryLabel) }
-            }
-            Text("From the ring's motion log. Moving means your hand was moving, not steps.", style = AppType.footnote, color = c.secondaryLabel)
+            val split = (still / (still + moving)).toFloat()
+            Plot("Still about ${text(still)}, moving about ${text(moving)}", listOf(Panel(20.dp, Scale(above = false, under = false)) {
+                blocks(listOf(Block(0f, split, Tone.PALE), Block(split, 1f, Tone.PRIMARY)).filter { it.to > it.from })
+            }), emptyList())
+            Text(
+                "Your waking time, as far as the ring's motion log covers it. Moving means your hand was moving, not steps.",
+                style = AppType.footnote, color = c.secondaryLabel,
+            )
         }
     }
 }
@@ -440,7 +411,7 @@ private val COACH = mapOf(
 
 /** `/today.cardio`: load on the day's target band, zone minutes; tap → five zone rows. */
 @Composable
-private fun CardioLoad(cd: JsonObject, today: Boolean) {
+internal fun CardioLoad(cd: JsonObject, today: Boolean) {
     val c = AppTheme.colors
     var open by remember { mutableStateOf(false) }
     val status = cd["status"].str()
@@ -463,11 +434,17 @@ private fun CardioLoad(cd: JsonObject, today: Boolean) {
             val shown = load?.roundToInt()?.toDouble()
             val word = if (below) "Below your zones ${if (today) "today" else "that day"}"
                 else if (shown != null && target != null) usualWord(shown, target).replace("usual", "target").replaceFirstChar { it.uppercase() } else null
-            Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.l), verticalAlignment = Alignment.CenterVertically) {
+            val spoken = if (shown == null) "No load yet" else "Load ${whole(shown)}" +
+                target?.let { ", ${usualWord(shown, it).removeSuffix(" your usual")} your target of ${rangeText(it).replace("–", " to ")}" }.orEmpty() +
+                if (below) ". $word" else ""
+            Row(
+                Modifier.clearAndSetSemantics { contentDescription = spoken },
+                horizontalArrangement = Arrangement.spacedBy(AppSpace.l), verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (!below) Text(shown?.let(::whole) ?: "—", style = AppType.largeTitle)
                 Column(Modifier.weight(1f)) {
                     if (word != null) Text(word, style = AppType.headline)
-                    if (target != null) UsualBand(shown, target, Modifier.fillMaxWidth())
+                    if (target != null) UsualBand(shown, target, Modifier.fillMaxWidth(), limits = ::whole)
                 }
             }
             if (status == "learning") Text("Learning your usual load · ${cd["days"].num()?.roundToInt() ?: 0}/5 days", style = AppType.subhead, color = c.secondaryLabel)
@@ -484,12 +461,12 @@ private fun CardioLoad(cd: JsonObject, today: Boolean) {
         AnimatedVisibility(open) {
             Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
                 minutes.forEachIndexed { i, m ->
-                    Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+                    Column(Modifier.clearAndSetSemantics { contentDescription = "Zone ${i + 1}, ${ZONES[i]}, ${duration(m)}" }, verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                         Row {
                             Text("Zone ${i + 1} · ${ZONES[i]}", style = AppType.subhead, modifier = Modifier.weight(1f))
                             Text(duration(m), style = AppType.subhead, fontWeight = FontWeight.SemiBold)
                         }
-                        if (m > 0) Box(Modifier.fillMaxWidth(m.toFloat() / minutes.max()).height(8.dp).background(c.tint.copy(alpha = 0.35f + 0.1625f * i), CircleShape))
+                        if (m > 0) Box(Modifier.fillMaxWidth(m.toFloat() / minutes.max()).height(8.dp).background(c.tint, CircleShape))
                     }
                 }
                 Text(
@@ -501,45 +478,45 @@ private fun CardioLoad(cd: JsonObject, today: Boolean) {
     }
 }
 
-/** 24 hourly step columns (Stress's ThroughTheDay style); a ring-off hour is a short muted stub, not an empty gap. */
+/**
+ * Steps by hour from zero, with only the best hour named. A hollow square is an hour that counts as inactive before the unfinished hour
+ * [now] (24 for a past day), a dashed baseline one with the ring off. Hours still to come stay empty.
+ */
 @Composable
-internal fun HourlySteps(rows: List<Hour>, height: Dp = 160.dp) {
-    val c = AppTheme.colors
-    val peak = rows.maxOfOrNull { it.steps } ?: 0.0
-    val step = if (peak > 2000) 1000.0 else if (peak > 1000) 500.0 else 250.0
-    val top = ceil(maxOf(500.0, peak) / step) * step
-    val byX = rows.associateBy { it.h.toDouble() }
-    val producer = remember { CartesianChartModelProducer() }
-    LaunchedEffect(rows) {
-        producer.runTransaction {
-            columnSeries { series(rows.map { it.h }, rows.map { if (it.worn) it.steps else maxOf(it.steps, top * 0.04) }) }
-        }
-    }
-    val shape = CorneredShape.rounded(topLeftPercent = 30, topRightPercent = 30)
-    val worn = rememberLineComponent(fill = fill(c.activity), thickness = 8.dp, shape = shape)
-    val off = rememberLineComponent(fill = fill(c.secondaryLabel.copy(alpha = 0.35f)), thickness = 8.dp, shape = shape)
-    val layer = rememberColumnCartesianLayer(
-        object : ColumnCartesianLayer.ColumnProvider {
-            override fun getColumn(entry: ColumnCartesianLayerModel.Entry, seriesIndex: Int, extraStore: ExtraStore) =
-                if (byX[entry.x]?.worn != false) worn else off
-            override fun getWidestSeriesColumn(seriesIndex: Int, extraStore: ExtraStore) = worn
+internal fun HourlySteps(rows: List<Hour>, height: Dp = 128.dp, now: Int = 24) {
+    val pad = Modifier.padding(AppSpace.l)
+    val most = rows.maxByOrNull { it.steps }?.takeIf { it.steps > 0 }
+        ?: return EmptyPlot(if (rows.any { it.worn }) "No steps yet" else "No readings yet", pad)
+    val byHour = rows.associateBy { it.h }
+    fun Hour?.known() = this != null && (worn || steps > 0)
+    // Today the last hours may only wait for a sync, so they are left empty and not called "ring off".
+    val end = if (now < 24) rows.last { it.known() }.h else 23
+    val values = (0..end).map { h -> byHour[h]?.takeIf { it.known() }?.steps }
+    val inactive = rows.filter { it.counts(now) && it.steps < 50 }.map { it.h }
+    val top = maxOf(500.0, most.steps)
+    val round = 10.0.pow(floor(log10(top))).let { floor(top / it) * it }
+    fun hour(h: Int) = if (is24h) "%02d:00".format(h) else clockHour(h)
+    val hours = "${inactive.size} inactive ${if (inactive.size == 1) "hour" else "hours"}"
+    Plot(
+        "Most steps at ${hour(most.h)}, ${whole(most.steps)}; $hours",
+        listOf(Panel(height, Scale(0.0, top, listOf(0.0, round).map { YLabel(it, whole(it)) }, grid = true, under = false)) {
+            columns(values, most.h, slots = 24) { if (it == most.h) "${whole(most.steps)} at ${hour(it)}" else null }
+            // The kit's thin dashes are lost on the gridline at 0, so they are drawn stronger.
+            val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
+            values.forEachIndexed { h, v ->
+                if (v == null) drawLine(colors.outline, Offset(x(h / 24f), area.bottom), Offset(x((h + 1) / 24f), area.bottom), 2.5.dp.toPx(), pathEffect = dash)
+            }
+            val side = 6.dp.toPx()
+            inactive.forEach { drawRect(colors.outline, Offset(x(slot(it, 24)) - side / 2, area.bottom - side), Size(side, side), style = Stroke(1.5.dp.toPx())) }
+        }),
+        DayTicks, pad,
+        rest = listOfNotNull(if (inactive.isEmpty()) null else "□ $hours", if (null in values) "dashed: ring off" else null).joinToString(" · "),
+        read = { x, _ ->
+            val h = (x * 24).toInt().coerceAtMost(23)
+            val said = if (h > end) null else values[h]?.let { "${whole(it)} steps" + if (h in inactive) ", inactive" else "" } ?: "ring off"
+            said?.let { Reading(slot(h, 24), "${hour(h)}–${hour(h + 1)} · $it") }
         },
-        columnCollectionSpacing = 2.dp,
-        rangeProvider = CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = 23.0, minY = 0.0, maxY = top),
     )
-    fun hour(x: Double) = clock(LocalTime.of(x.toInt(), 0)).replace(":00 ", " ")
-    val most = rows.maxByOrNull { it.steps }
-    Box(Modifier.semantics { if (most != null) contentDescription = "Steps by hour, most at ${clock(LocalTime.of(most.h, 0))}: ${whole(most.steps)}" }) { ScrubChartHost(
-        rememberCartesianChart(
-            layer,
-            startAxis = startAxis(step),
-            bottomAxis = bottomAxis(CartesianValueFormatter { _, x, _ -> hour(x) }, 6),
-            marker = rememberScrubMarker(c.activity) { x ->
-                byX[x]?.let { "${it.steps.roundToInt()} steps · ${hour(x)}" + if (it.worn) "" else " · not worn" } ?: "—"
-            },
-        ),
-        producer, height,
-    ) }
 }
 
 private val KINDS = listOf("walk" to "Walk", "ride" to "Ride", "workout" to "Workout")
@@ -574,31 +551,46 @@ private fun WorkoutRow(w: JsonObject, open: Boolean, onClick: () -> Unit) {
     )
 }
 
+/** The readings of [hr] from [s] until [e] as a line that breaks where one of the ring's 5-minute readings is missing. */
+internal fun workoutLine(hr: List<Pair<Double, Double>>, s: Double, e: Double): List<At> {
+    val inside = hr.filter { it.first >= s && it.first < e && it.second > 0 }
+    fun x(t: Double) = ((t - s) / (e - s)).toFloat()
+    return inside.flatMapIndexed { i, (t, bpm) ->
+        val gap = i > 0 && t - inside[i - 1].first > SLOT_S * 1.5
+        listOfNotNull(if (gap) At(x(t), null) else null, At(x(t), bpm))
+    }
+}
+
 /** Open workout row: the day's heart rate inside [start, end], then what it was, and its times when it was entered by hand ([onEdit]). */
 @Composable
-private fun WorkoutHr(w: JsonObject, hr: List<Pair<Double, Double>>, onEdit: (() -> Unit)?, onRemove: () -> Unit, onRelabel: (String) -> Unit) {
+internal fun WorkoutHr(w: JsonObject, hr: List<Pair<Double, Double>>, onEdit: (() -> Unit)?, onRemove: () -> Unit, onRelabel: (String) -> Unit) {
     val c = AppTheme.colors
     val s = w["start"].num() ?: return
     val e = w["end"].num() ?: return
-    val xy = hr.filter { it.first in s..e && it.second > 0 }.associate { floor((it.first - s) / SLOT_S) to it.second }.toList() // snapped: see HeartScreen
+    val points = remember(hr, s, e) { workoutLine(hr, s, e) }
+    val measured = points.mapNotNull { it.y }
+    // The server gives no average for a session with a low heart rate, though the ring measured one.
+    val avg = (w["avg_bpm"].num() ?: measured.takeIf { it.isNotEmpty() }?.average())?.roundToInt()
+    val max = (w["max_bpm"].num() ?: measured.maxOrNull())?.roundToInt()
     val name = (KINDS.firstOrNull { it.first == w["kind"].str() }?.second ?: "Workout").lowercase()
     Column(Modifier.padding(bottom = AppSpace.l)) {
         Text(
-            w["avg_bpm"].num()?.let { "Heart rate during this $name: avg ${it.roundToInt()} · max ${w["max_bpm"].num()?.roundToInt()} bpm" }
-                ?: "The ring recorded no heart rate during this $name.",
+            if (avg != null) "Heart rate during this $name: avg $avg · max $max bpm" else "The ring recorded no heart rate during this $name.",
             style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l),
         )
         // what the row leaves out: any load (0 too) and who entered it
         val more = listOfNotNull(w["load"].num()?.let { "Load ${it.roundToInt()}" }, if (w["manual"].str() == "true") "Added by you" else null)
         if (more.isNotEmpty()) Text(more.joinToString(" · "), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(horizontal = AppSpace.l))
-        if (xy.isNotEmpty()) {
-            val byX = xy.toMap()
-            val slots = (e - s) / SLOT_S
-            Chart(
-                listOf(xy), c.heart, maxOf(1, (slots / 3).toInt()), 0, x = 0.0..slots, height = 120.dp,
-                marker = { x -> "${byX[x]?.roundToInt()} bpm · ${clock(s + x * SLOT_S)}" },
-            ) { x -> clock(s + x * SLOT_S) }
-        }
+        if (measured.isNotEmpty()) Plot(
+            "Heart rate during this $name, average $avg, highest $max",
+            // No gridlines: the average and the highest value name the heights. 5 bpm of room keeps an even line in the middle.
+            listOf(Panel(96.dp, Scale(minOf(measured.min(), avg!!.toDouble()) - 5, maxOf(measured.max(), avg.toDouble()) + 5, refs = listOf(YLabel(avg.toDouble(), "average\n$avg")), under = false)) {
+                line(points)
+                points.filter { it.y != null }.maxBy { it.y!! }.let { label("highest ${whole(it.y!!)}", x(it.x), y(it.y)) }
+            }),
+            listOf(Tick(0f, clock(s)), Tick(1f, clock(e))), Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.s),
+            read = { x, _ -> nearest(points, x)?.let { Reading(points[it].x, "${clock(s + points[it].x * (e - s))} · ${whole(points[it].y!!)} bpm") } },
+        ) else if (avg != null) EmptyPlot("No readings to draw for this $name", Modifier.padding(horizontal = AppSpace.l, vertical = AppSpace.s))
         Text("What was this?", style = AppType.subhead, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, top = AppSpace.s, end = AppSpace.l))
         FlowRow(Modifier.padding(horizontal = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             // A guess stands unselected until a tap confirms it.
