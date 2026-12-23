@@ -65,7 +65,8 @@ view in Trends (one row per metric, the dot being the week's average) and in pla
 prints no limits: the range ("Your usual · 52–57"), or "Learning your usual", stands in the part that opens under the
 row or on the page the row leads to. TalkBack hears the range from the row itself.
 
-**The band always lies, and never stands on a chart.** Above a chart over time stand a sentence and the lying band; in
+**The band always lies, and never stands on a chart.** Above a chart over time stands one title line and, where the
+chart has a latest value, its row with the lying band; the words wait behind a tap on the title. In
 the plot only the days outside the range carry a mark, a larger dot in `tertiary`. The words are "outside your usual",
 never an alarm: by its definition the range leaves out up to 4 of the last 14 days. Nothing is filled behind a line.
 
@@ -121,9 +122,10 @@ are in `docs/PLAN19.md`, section 3; the shared pieces are in `ui/Plot.kt`.
 10. A plot that is read for values is at least 80 dp high.
 11. The whole plot is the touch target. A tap or a sideways drag shows a guide and the reading in a fixed line above.
     That line is always there, so nothing moves when a value appears. Without words of its own at rest it is the only space
-    between the title, or the last opened line, and the plot: 4 dp, the line, 4 dp.
+    between the title, or the last opened line, and the plot: 4 dp, the line, 4 dp. At a large font it keeps two lines.
 12. No line is smoothed through values that were not measured.
-13. A mark's label is its number alone. What the number is stands in the sentence above; the time is read with a tap.
+13. A mark's label is its number alone. What the number is stands in the title or the opened
+    part of the card; the time is read with a tap.
 14. A label touches nothing: no line, bar, mark, other label, axis word, line at now, and not the edge. One function
     (`place` in `ui/Plot.kt`) finds its place: above a highest and under a lowest value, moved sideways if it must, then the
     other side, then beside it. Gridlines and dashed reference lines do not push a label away: they stop for it. With no
@@ -234,7 +236,8 @@ The same thing is in the same place on every tab:
 4. **The day**: what happened, on the shared 24-hour axis (00, 06, 12, 18, 24), with a line at now.
 5. **Details**: grouped rows, each a value on its usual band.
 6. **Your pattern**: the longer view as compact rows (value, usual band, change in words) that open the metric in Trends.
-7. Foot line: where the numbers came from ("Ring R09 · synced 19:32 · 14 of 14 nights in your baseline").
+7. No foot line. The time of the last sync stands in the subtitle: always on Today, on the other tabs only when it is more
+   than an hour old. How far the baseline is filled ("9 of 14 nights") stands in the readiness ring until it is full.
 
 | Tab | Question | Order of content |
 |---|---|---|

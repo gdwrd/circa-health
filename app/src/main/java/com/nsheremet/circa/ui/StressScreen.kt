@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -188,7 +187,7 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
     }
     if (detail) return ResilienceDetail(levelOf(page?.latest)) { detail = false }
 
-    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = { again++ }) {
+    LargeTitleScaffold("Body", day = date, subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = { again++ }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
         item { DayPicker(date, scores, "readiness", onChange = onDate) }
         val p = page?.takeIf { it.date == date }
@@ -207,13 +206,13 @@ fun StressScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit
                             // Today's load is still being counted, so it is not compared yet.
                             val format = { v: Double -> duration(v.roundToInt()) }
                             if (date == LocalDate.now()) Opening({
-                                GroupRow("Stress load", trailing = { Text(if (stressed == 0) AnnotatedString(duration(0)) else circa(duration(stressed)), style = AppType.headline) })
+                                GroupRow("Stress load", value = if (stressed == 0) duration(0) else circa(duration(stressed)))
                             }) { Note(p.usual?.let { "Usually ${rangeText(it, format)} by the end of the day" } ?: "Learning your usual") }
                             else Opening({ BandRow("Stress load", stressed.toDouble(), duration(stressed), "", p.usual, estimate = stressed > 0, format = format) }) {
                                 Note(usualText(null, p.usual, format))
                             }
                         }
-                        if (restorative != null) Opening({ GroupRow("Calm and still", trailing = { Text(circa(duration(restorative.roundToInt())), style = AppType.headline) }) }) {
+                        if (restorative != null) Opening({ GroupRow("Calm and still", value = circa(duration(restorative.roundToInt()))) }) {
                             Note("Calm heart rate, little movement")
                         }
                         if (mindful != null) GroupRow("Mindful minutes", "${mindful["week_min"].num()?.roundToInt() ?: 0} min this week", value = duration(mindful["today_min"].num()!!.roundToInt()))

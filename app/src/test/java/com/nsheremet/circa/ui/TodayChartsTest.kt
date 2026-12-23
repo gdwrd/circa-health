@@ -189,10 +189,12 @@ class TodayPageTest {
     private val date = LocalDate.now().minusDays(1)
     private val from = DaySpan(date).from
     private val moments = listOf("coffee" to 430, "meal" to 480, "snack" to 640, "meal" to 760, "coffee" to 860, "nap" to 960)
+    private var calm = false
+    private var said = 86
     private val server = MethodServer { what, _ ->
         when {
-            what.startsWith("GET /today") -> """{"date":"$date","baseline_days":"14/14","readiness":{"score":91,"contributors":{}},"sleep":{"score":86},"activity":{"score":80},
-                "guess":{"on":"true","value":86,"days":[]},"inputs":{"rhr":54,"hrv":44,"steps":7420,"sleep_min":405},"vitals":{"spo2":97,"hr":72},
+            what.startsWith("GET /today") -> """{"date":"$date","baseline_days":"14/14","calm":"$calm","readiness":{"score":91,"contributors":{}},"sleep":{"score":86},"activity":{"score":80},
+                "guess":{"on":"true","value":$said,"days":[]},"inputs":{"rhr":54,"hrv":44,"steps":7420,"sleep_min":405},"vitals":{"spo2":97,"hr":72},
                 "workouts":[{"start":${from + 910 * 60},"end":${from + 935 * 60},"minutes":25,"kind":"walk","confirmed":"true"}],
                 "moments":[${moments.joinToString { (k, m) -> """{"kind":"$k","ts":${from + m * 60}}""" }}]}"""
             what.startsWith("GET /hr") -> """{"points":[${(0..1435 step 5).filter { it !in 796..834 }.joinToString { m -> """{"t":${from + m * 60},"bpm":${if (m < 381) 57 + m % 4 else 72 + m % 13 + (if (m in 910..935) 25 else 0)}}""" }}]}"""
@@ -204,6 +206,12 @@ class TodayPageTest {
     }
 
     @After fun close() { rule.drainWrites(); server.close() }
+
+    @Test fun calmModeSaysTheGuessInsideItsSentence() {
+        calm = true; said = 40
+        rule.setContent { AppTheme(dark = false) { TodayScreen(true, {}) } }
+        rule.waitFor { rule.onAllNodesWithText("You said take it easy.").fetchSemanticsNodes().isNotEmpty() }
+    }
 
     @Test fun aTappedNotchBringsItsRowIntoView() {
         rule.setContent { AppTheme(dark = false) { TodayScreen(true, {}) } }

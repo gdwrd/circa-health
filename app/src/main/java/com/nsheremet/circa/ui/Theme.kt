@@ -11,8 +11,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import dev.chrisbanes.haze.HazeInput
@@ -39,7 +37,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -431,7 +428,7 @@ internal fun Modifier.barGlass(haze: HazeState, key: Any? = null): Modifier {
     else hazeBlur(HazeInput.Sources(haze), style)
 }
 
-/** Every screen: a large title with an optional [subtitle] that collapses on scroll, a back arrow or the Settings gear; pull to refresh when [onRefresh] is set. The list runs under the collapsed title, which is then glass. */
+/** Every screen: a large title with an optional [subtitle] that collapses on scroll, a back arrow or the Settings gear; pull to refresh when [onRefresh] is set. [day] is the one a page with a day strip shows: what was opened on it is closed on another. The list runs under the collapsed title, which is then glass. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun LargeTitleScaffold(
@@ -442,6 +439,7 @@ fun LargeTitleScaffold(
     onRefresh: (() -> Unit)? = null,
     subtitle: String? = null,
     listState: LazyListState = rememberLazyListState(),
+    day: LocalDate? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val c = AppTheme.colors
@@ -486,7 +484,7 @@ fun LargeTitleScaffold(
         }
     }
     val list = @Composable {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides intoView) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides intoView, LocalPageDay provides day) {
             LazyColumn(
                 // Inside the pull box, so a pull first opens the title and only then refreshes.
                 Modifier.fillMaxSize().hazeSource(haze).nestedScroll(scroll.nestedScrollConnection), listState,
@@ -654,13 +652,12 @@ internal fun DayPicker(date: LocalDate, scores: Map<LocalDate, Int>, score: Stri
 /** A group's title, in primary above it, with an optional small [note] on the right. */
 @Composable
 internal fun SectionTitle(title: String, note: String? = null, said: String? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs), horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
+    TitleAndFigure({
         Text(
             title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = AppTheme.colors.tint,
-            modifier = Modifier.weight(1f).alignByBaseline().semantics { heading(); if (said != null) contentDescription = said },
+            modifier = Modifier.semantics { heading(); if (said != null) contentDescription = said },
         )
-        if (note != null) Text(note, style = AppType.footnote, color = AppTheme.colors.secondaryLabel, modifier = Modifier.alignByBaseline())
-    }
+    }, { if (note != null) Text(note, style = AppType.footnote, color = AppTheme.colors.secondaryLabel) }, Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs))
 }
 
 /** Card with a title above it, which a screen reader reads as [said]. */

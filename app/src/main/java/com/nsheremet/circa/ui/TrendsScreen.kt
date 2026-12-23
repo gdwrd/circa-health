@@ -1,5 +1,6 @@
 package com.nsheremet.circa.ui
 
+import androidx.compose.ui.platform.LocalDensity
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
@@ -96,15 +97,14 @@ private val METRICS = listOf(
 /** The rows of "Last 7 days", in this order. */
 private val WEEK = listOf("sleep", "readiness", "activity", "rhr", "hrv", "sleep_min", "steps").map { k -> METRICS.first { it.key == k } }
 
-/** The values of a metric by their day, as precise as they are shown; [usual] is where the last 14 of them usually fall. */
-private class Series(val byDay: Map<LocalDate, Double>, val usual: ClosedFloatingPointRange<Double>?)
+/** The values of a metric by their day, as precise as they are shown; [usual] is where the last 14 of them usually fall, [base] the server's newest baseline. */
+private class Series(val byDay: Map<LocalDate, Double>, val usual: ClosedFloatingPointRange<Double>?, val base: Double?)
 
 /** Null without any value. */
 private fun parse(json: JsonElement?, m: Metric): Series? {
-    val v = (json.obj()?.get("points") as? JsonArray)?.mapNotNull { e ->
-        e.obj()?.let { o -> day(o["date"])?.let { d -> o["value"].num()?.let { d to m.shown(it / m.div) } } }
-    }.orEmpty()
-    return if (v.isEmpty()) null else Series(v.toMap(), usualRange(v.map { it.second }))
+    val points = (json.obj()?.get("points") as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
+    val v = points.mapNotNull { o -> day(o["date"])?.let { d -> o["value"].num()?.let { d to m.shown(it / m.div) } } }
+    return if (v.isEmpty()) null else Series(v.toMap(), usualRange(v.map { it.second }), points.mapNotNull { it["baseline"].num() }.lastOrNull()?.let { m.shown(it / m.div) })
 }
 
 private fun Metric.format(v: Double) = when (key) {
@@ -204,10 +204,19 @@ private fun weekLine(m: Metric, t: Series, start: LocalDate): WeekLine {
     return WeekLine(m, now, t.usual, if (now == null || before == null) null else m.change(now - before))
 }
 
+/** A difference without its sign and unit. */
+private fun Metric.size(d: Double) = if (key == "sleep_min") duration((abs(d) * 60).roundToInt()) else format(abs(d))
+
+/** "Latest: 2 bpm below your baseline of 56." */
+private fun Metric.against(base: Double, latest: Double): String {
+    val by = size(latest - base)
+    return "Latest: " + (if (by == size(0.0)) "at" else "$by $unit".trim() + if (latest < base) " below" else " above") + " your baseline of ${format(base)}."
+}
+
 /** "↑ 2", said as "Up 2 on the week before"; both averages are already as precise as they are shown. */
 private fun Metric.change(d: Double): Remark {
-    val figure = if (key == "sleep_min") duration((abs(d) * 60).roundToInt()) else format(abs(d))
-    val by = if (key == "sleep_min" || key == "steps") figure else "$figure $unit".trim()
+    val figure = size(d)
+    val by = if (key == "steps") figure else "$figure $unit".trim()
     return changeRemark(d, figure, if (abs(d) < 1e-6) "The same as the week before" else "${if (d > 0) "Up" else "Down"} $by on the week before")
 }
 
@@ -267,7 +276,7 @@ internal fun splitDays(kind: String, metric: String, logged: Set<LocalDate>, val
 /** What the explorer draws. [average] leaves out a today that is still being counted; [line] is the 7-day average of the 30 days. */
 private class View(
     val places: List<TrendSpan>, val line: List<Double?>, val today: Int?, val running: Boolean, val average: Double?, val count: String, val missing: Boolean,
-    val latest: Pair<LocalDate, Double>?, val usual: ClosedFloatingPointRange<Double>?, val direction: String?, val tags: List<Compared>, val few: String?,
+    val latest: Pair<LocalDate, Double>?, val usual: ClosedFloatingPointRange<Double>?, val base: Double?, val direction: String?, val tags: List<Compared>, val few: String?,
 )
 
 private suspend fun loadExplored(ctx: Context, m: Metric, days: Int): Explored = withContext(Dispatchers.Default) {
@@ -305,7 +314,7 @@ private suspend fun loadExplored(ctx: Context, m: Metric, days: Int): Explored =
         View(
             places, line, places.lastIndex.takeIf { days == 30 && today in all }, running, done.values.takeIf { it.isNotEmpty() }?.average(),
             "${done.size} of ${count(span, "day")}", done.size < span,
-            done.maxByOrNull { it.key }?.toPair(), series.usual, direction(line, series.usual, if (days == 30) 7 else 1),
+            done.maxByOrNull { it.key }?.toPair(), series.usual, series.base, direction(line, series.usual, if (days == 30) 7 else 1),
             enough.map { (kind, d) -> Compared(kind, d.first, mean(d.first), mean(d.second), d.second.size) },
             few.joinToString { (kind, d) -> "${KIND_LABEL[kind] ?: kind} (${count(d.first.size, "day")} with, ${d.second.size} without)" }.ifEmpty { null },
         ),
@@ -362,6 +371,7 @@ private fun Explorer(
         }) {
             val dates = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
             Note((usualText(null, v.usual, m::format) + if (v.usual != null) " ${m.unit}" else "").trim())
+            if (v.base != null && v.latest != null) Note(m.against(v.base, v.latest.second))
             // The count and the direction only where [Average] leaves them out.
             Note(
                 listOfNotNull(
@@ -589,30 +599,36 @@ private fun MonthCard(mo: JsonObject?, loaded: Boolean, ym: YearMonth, open: Mut
         InsetCard {
             Opening({
                 Column {
-                    Row(Modifier.padding(AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                        Text(name(ym), style = AppType.headline, modifier = Modifier.weight(1f).alignByBaseline())
+                    TitleAndFigure({ Text(name(ym), style = AppType.headline) }, {
                         Text(
                             "averages" + if (changes.any { it != null && it != "the same" }) " · vs ${name(before, java.time.format.TextStyle.SHORT_STANDALONE)}" else "",
-                            style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.alignByBaseline(),
+                            style = AppType.footnote, color = c.secondaryLabel,
                         )
-                    }
+                    }, Modifier.padding(AppSpace.l), AppSpace.s)
                     Column(Modifier.underTitle().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.m)) {
                         if (mo == null) return@Column if (loaded) Text("Could not load this month. Pull down to try again.", style = AppType.subhead, color = c.secondaryLabel)
                         // As high as the rings, so that the month picker below does not move away from the finger.
                         else Box(Modifier.heightIn(min = 108.dp), contentAlignment = Alignment.Center) { Loading() }
-                        if (scored >= 10 || open.value && scored > 0) Row(Modifier.fillMaxWidth()) {
+                        // At a large font a ring has its words beside it: a third of the card is too narrow for them.
+                        val large = LocalDensity.current.fontScale > LARGE_FONT
+                        if (scored >= 10 || open.value && scored > 0) FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AppSpace.m), maxItemsInEachRow = if (large) 1 else SCORES.size) {
                             SCORES.forEachIndexed { i, (k, label) ->
                                 val v = mo["means"].obj()?.get(k).num()?.roundToInt()
                                 val spoken = changes[i]?.let { ", $it ${if (it == "the same") "as" else "on"} ${name(before)}" }.orEmpty()
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+                                val ring = @Composable {
                                     ScoreRing((v ?: 0) / 100f, Modifier.size(64.dp), if (v == null) RingState.EMPTY else RingState.PROGRESS, label = "$label, ${spokenScore(v)}$spoken") {
-                                        Text(v?.let { circa("$it") } ?: AnnotatedString("–"), style = AppType.headline)
+                                        if (large && v != null) RingFigure(v, AppType.headline, 48.dp)
+                                        else Text(v?.let { circa("$it") } ?: AnnotatedString("–"), style = AppType.headline)
                                     }
+                                }
+                                val words = @Composable {
                                     Text(label, Modifier.clearAndSetSemantics {}, style = AppType.subhead)
                                     changes[i]?.takeIf { it != "the same" }?.let {
                                         Text(it.replace("up", "↑").replace("down", "↓"), Modifier.clearAndSetSemantics {}, style = AppType.footnote, color = c.secondaryLabel)
                                     }
                                 }
+                                if (large) Row(Modifier.weight(1f), Arrangement.spacedBy(AppSpace.l), Alignment.CenterVertically) { ring(); Column { words() } }
+                                else Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) { ring(); words() }
                             }
                         }
                         if (scored < 10) Text("Learning your month · $scored of 10 days", style = AppType.subhead, color = c.secondaryLabel)
@@ -629,8 +645,8 @@ private fun MonthCard(mo: JsonObject?, loaded: Boolean, ym: YearMonth, open: Mut
                     )
                 }
                 mo["steps_total"].num()?.let { GroupRow("Steps", "in all", value = stepsText(it)) }
-                mo["sleep_avg_min"].num()?.let { GroupRow("Time asleep", "a night, on average", trailing = { Text(circa(hoursText(it / 60)), style = AppType.headline) }) }
-                mo["restorative_avg_min"].num()?.let { GroupRow("Calm and still", "a day, on average", trailing = { Text(circa(duration(it.roundToInt())), style = AppType.headline) }) }
+                mo["sleep_avg_min"].num()?.let { GroupRow("Time asleep", "a night, on average", value = circa(hoursText(it / 60))) }
+                mo["restorative_avg_min"].num()?.let { GroupRow("Calm and still", "a day, on average", value = circa(duration(it.roundToInt()))) }
                 val wk = mo["workouts"].obj()
                 val n = wk?.get("count").num()?.toInt() ?: 0
                 if (wk != null && n > 0) {

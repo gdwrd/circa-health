@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -56,10 +55,10 @@ internal fun bandPosition(value: Double, usual: ClosedFloatingPointRange<Double>
 
 internal fun whole(v: Double) = "%,d".format(v.roundToInt())
 
-/** "52–57", or "54" when both limits read the same; minutes name their unit once, "0–30 min". */
+/** "52–57", or "54" when both limits read the same; hours go through [shortHours], "5 h 05–6 h 40", and minutes name their unit once, "0–30 min". */
 internal fun rangeText(usual: ClosedFloatingPointRange<Double>, format: (Double) -> String = ::whole): String {
-    val (lo, hi) = format(usual.start) to format(usual.endInclusive)
-    val minutes = listOf(lo, hi).all { it.endsWith(" min") && 'h' !in it }
+    val (lo, hi) = shortHours(format(usual.start)) to shortHours(format(usual.endInclusive))
+    val minutes = listOf(lo, hi).all { it.endsWith(" min") }
     return if (lo == hi) lo else (if (minutes) lo.removeSuffix(" min") else lo) + "–" + hi
 }
 
@@ -152,19 +151,20 @@ internal fun BandRow(
     ) {
         val news = listOfNotNull(usualNews(value, usual), remark?.text?.ifEmpty { null }).joinToString(" · ")
         // Two columns centred on each other: a name without words under it stands in the middle of the row.
-        Column(Modifier.weight(1f)) {
-            Text(title, style = AppType.body)
-            if (news.isNotEmpty()) Text(news, style = AppType.subhead, color = c.secondaryLabel)
-        }
-        Column(Modifier.padding(start = AppSpace.s), horizontalAlignment = Alignment.End) {
+        TitleAndFigure({
+            Column {
+                Text(title, style = AppType.body)
+                if (news.isNotEmpty()) Text(news, style = AppType.subhead, color = c.secondaryLabel)
+            }
+        }, { Column(horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
                 if (estimate && !quiet) Text("c.", style = AppType.footnote, color = c.secondaryLabel, softWrap = false, modifier = Modifier.alignByBaseline())
                 Text(text, style = AppType.headline, softWrap = false, modifier = Modifier.alignByBaseline())
                 if (unit.isNotEmpty()) Text(unit, style = AppType.footnote, color = c.secondaryLabel, softWrap = false, modifier = Modifier.alignByBaseline())
             }
-            // At the largest fonts the band gives room to the name, whose words would break on a narrow phone.
-            if (usual != null) UsualBand(value, usual, if (LocalDensity.current.fontScale > 1.5f) Modifier.width(80.dp) else Modifier)
-        }
+            // At a large font the band gives room to the name.
+            if (usual != null) UsualBand(value, usual, if (LocalDensity.current.fontScale >= 1.3f) Modifier.width(80.dp) else Modifier)
+        } }, Modifier.weight(1f), AppSpace.s, centred = true)
         if (onClick != null) Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.s).size(20.dp),
         )

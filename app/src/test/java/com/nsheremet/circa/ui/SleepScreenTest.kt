@@ -239,6 +239,30 @@ class SleepScreenTest {
         opens("Skin temperature through the night, 0.1 °C above your usual", "0.1 °C above your usual.")
     }
 
+    @Test fun aNightOpenedOnOneDayIsClosedOnAnother() {
+        var date by mutableStateOf(today)
+        rule.setContent { AppTheme(dark = false) { SleepScreen(true, date) } }
+        wait("Time asleep, about 7 h 10 min")
+        rule.onNodeWithText("Awake 3 times").performClick()
+        rule.onNodeWithText("The ring estimates stages", substring = true).assertExists()
+        date = today.minusDays(1)
+        wait("Time asleep, about 7 h 5 min")
+        rule.onNodeWithText("Awake 3 times").assertExists()
+        rule.onNodeWithText("The ring estimates stages", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "en-w320dp-h7000dp-420dpi", fontScale = 2f)
+    fun noWordBreaksOnANarrowScreenWithLargeText() {
+        val answer = server.answer
+        server.answer = { method, path -> answer(method, path)?.replace("\"total_min\":432", "\"total_min\":300") }
+        show(today)
+        wait("Time asleep, about 5 h")
+        wait("Below your usual, usual ") // said as one, and written beside or under the band
+        assertEquals(emptyList<String>(), rule.brokenWords())
+    }
+
     @Test fun anOpenedPartDoesNotRepeatItsCard() {
         val answer = server.answer
         // The night of today without stages and with a temperature that is still being learned.

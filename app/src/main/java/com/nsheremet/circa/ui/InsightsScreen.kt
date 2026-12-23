@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -258,27 +260,29 @@ private val FACTOR_INDENT = 56.dp // the notch, the icon and the gaps after them
 private fun EffectRail(kind: String, metric: String, with: Double, without: Double, basis: String) {
     val (a, b) = effectValues(metric, with, without)
     val (x, y) = effectSpots(metric, with, without)
-    // At a large font the two words may not fit in one row; the second then stands under the line.
-    val large = LocalDensity.current.fontScale > 1.1f
-    Plot(
+    val marks = listOf(Mark(x, "with ${shortHours(a)}"), Mark(y, "without ${shortHours(b)}", Tone.OUTLINE, hollow = true))
+    val measurer = rememberTextMeasurer()
+    val style = directStyle
+    val words = marks.sumOf { measurer.measure(it.text, style).size.width } + with(LocalDensity.current) { RAIL_GAP.roundToPx() }
+    // Only when the two words do not fit in one row does the second stand under the line, which then keeps room for it.
+    BoxWithConstraints { Plot(
         "${(AFTER[kind] ?: "around days you felt unwell").replaceFirstChar { it.uppercase() }}, ${METRIC[metric]?.second ?: metric} $a instead of $b. $basis.",
-        listOf(Panel(20.dp, Scale(under = large)) { rail(listOf(Mark(x, "with ${shortHours(a)}"), Mark(y, "without ${shortHours(b)}", Tone.OUTLINE, hollow = true))) }),
+        listOf(Panel(20.dp, Scale(under = words > constraints.maxWidth)) { rail(marks) }),
         emptyList(),
-    )
+    ) }
 }
 
-/** A row led by something the user said: the notch, its plain icon, [title] over [detail], then [end]. It brings its own padding, but none at its end: a chevron follows, and an effect needs the width. */
+/** A row led by something the user said: the notch, its plain icon, [title] over [detail]. It brings its own padding, but none at its end: a chevron follows, and an effect needs the width. */
 @Composable
-private fun SaidRow(icon: ImageVector, title: String, detail: String?, end: @Composable () -> Unit = {}) {
+private fun SaidRow(icon: ImageVector, title: String, detail: String) {
     val c = AppTheme.colors
     Row(Modifier.padding(start = AppSpace.l, top = AppSpace.l, bottom = AppSpace.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
         Box(Modifier.width(8.dp), contentAlignment = Alignment.Center) { Notch() }
         Icon(icon, null, Modifier.size(24.dp), tint = c.label)
         Column(Modifier.weight(1f)) {
             Text(title, style = AppType.body)
-            if (detail != null) Text(detail, style = AppType.subhead, color = c.secondaryLabel)
+            Text(detail, style = AppType.subhead, color = c.secondaryLabel)
         }
-        end()
     }
 }
 
@@ -292,14 +296,31 @@ internal fun WhatAffectsYou(kinds: List<Pair<String, JsonObject>>, onTest: (() -
     }
 }
 
-/** One factor: its clearest effect in words, with "early" after few days, and as two dots on a line; how sure that is and all else opens. Below the minimum only the count of its days. */
+/** One factor: its clearest effect in words, with "early" after few days, and as two dots on a line; how sure that is and all else opens. Below the minimum only the count of its days; what the server knows before it has an effect opens. */
 @Composable
 private fun FactorRow(kind: String, k: JsonObject) {
     val name = if (kind == "sick") "Feeling unwell" else KIND_LABEL[kind] ?: kind
     val icon = KIND_ICON[kind] ?: Icons.Rounded.HorizontalRule
     val nWith = k["n_with"].num()?.roundToInt() ?: 0
     val nWithout = k["n_without"].num()?.roundToInt() ?: 0
-    if (k["status"].str() != "ok") return SaidRow(icon, name, if (nWith < 3) "$nWith of 3 days" else "$nWithout of 3 days without it")
+    val known = listOfNotNull(
+        // Breathe only: the ring's stress in the hour after vs before a session.
+        k["stress"].obj()?.let { s -> s["delta"].num()?.roundToInt()?.let { r ->
+            "Stress ${if (r < 0) "−" else "+"}${kotlin.math.abs(r)} in the hour after · ${s["n"].num()?.roundToInt() ?: 0} sessions"
+        } },
+        // Sick only: days the strain index was already raised before the logged day (median over episodes).
+        k["lead"].obj()?.get("days").num()?.roundToInt()?.takeIf { it > 0 }?.coerceAtMost(7)?.let { n ->
+            "Your body signals rose about $n ${if (n == 1) "day" else "days"} before you felt sick."
+        },
+        // Kinds with 3 finished episodes of their own: the median raised nights after one.
+        k["cost"].obj()?.takeIf { it["status"].str() == "ok" }?.let { p -> p["nights"].num()?.let { v ->
+            (if (v == 0.0) "Usually no extra nights" else "Usually costs you ${nightsText(v)}") + " · ${p["n"].num()?.roundToInt() ?: 0} times"
+        } },
+    )
+    if (k["status"].str() != "ok") {
+        val row = @Composable { SaidRow(icon, name, if (nWith < 3) "$nWith of 3 days" else "$nWithout of 3 days without it") }
+        return if (known.isEmpty()) row() else Opening(row) { Column(Modifier.padding(start = FACTOR_INDENT)) { known.forEach { Note(it) } } }
+    }
     val all = (k["all"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
     val top = (k["top"] as? JsonArray)?.mapNotNull { it.obj() }.orEmpty()
     val e = top.firstOrNull()
@@ -318,18 +339,7 @@ private fun FactorRow(kind: String, k: JsonObject) {
     }) {
         Column(Modifier.padding(start = FACTOR_INDENT)) {
             Note(listOfNotNull(strength.takeIf { !early }, nights).joinToString(" · "))
-            // Breathe only: the ring's stress in the hour after vs before a session.
-            k["stress"].obj()?.let { s -> s["delta"].num()?.roundToInt()?.let { r ->
-                Note("Stress ${if (r < 0) "−" else "+"}${kotlin.math.abs(r)} in the hour after · ${s["n"].num()?.roundToInt() ?: 0} sessions")
-            } }
-            // Sick only: days the strain index was already raised before the logged day (median over episodes).
-            k["lead"].obj()?.get("days").num()?.roundToInt()?.takeIf { it > 0 }?.coerceAtMost(7)?.let { n ->
-                Note("Your body signals rose about $n ${if (n == 1) "day" else "days"} before you felt sick.")
-            }
-            // Kinds with 3 finished episodes of their own: the median raised nights after one.
-            k["cost"].obj()?.takeIf { it["status"].str() == "ok" }?.let { p -> p["nights"].num()?.let { v ->
-                Note((if (v == 0.0) "Usually no extra nights" else "Usually costs you ${nightsText(v)}") + " · ${p["n"].num()?.roundToInt() ?: 0} times")
-            } }
+            known.forEach { Note(it) }
         }
         // The two dots have the averages of the clearest effect; only a row says that a feeling is of the morning after, out of 100.
         EffectTable(kind, top, (top + all).distinct().filter { it != e || it["metric"].str() == "felt" })
@@ -343,7 +353,7 @@ private fun EffectTable(kind: String, top: List<JsonObject>, effects: List<JsonO
     val c = AppTheme.colors
     val rows = effects.mapNotNull { e -> sentence(kind, e)?.let { e to it } }
     if (rows.isNotEmpty()) Column(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        TableHead("With" to TABLE_VALUE, "Without" to TABLE_VALUE, modifier = Modifier.clearAndSetSemantics {})
+        TableHead(Modifier.clearAndSetSemantics {})
         rows.forEach { (e, spoken) ->
             val metric = e["metric"].str().orEmpty()
             val (with, without) = effectValues(metric, e["with"].num() ?: 0.0, e["without"].num() ?: 0.0)
@@ -581,8 +591,9 @@ internal fun MarkInsight(t: JsonObject) {
         Opening({
             SaidRow(
                 Icons.Rounded.Flag, t["name"].str().orEmpty(),
-                if (!ok) "${t["n_with"].num()?.roundToInt() ?: 0} of 3 days" else top.firstOrNull()?.let { "Before: ${effectWords(it)}" } ?: "Nothing stands out so far",
-            ) { Text("$n ${if (n == 1) "time" else "times"}", Modifier.padding(end = AppSpace.l), style = AppType.headline) }
+                "$n ${if (n == 1) "time" else "times"} · " +
+                    if (!ok) "${t["n_with"].num()?.roundToInt() ?: 0} of 3 days" else top.firstOrNull()?.let { "Before: ${effectWords(it)}" } ?: "Nothing stands out so far",
+            )
         }, face = {
             Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l)) { if (times.isEmpty()) EmptyPlot("No marks yet") else MarkTimes(times, counts, answer) }
         }) {

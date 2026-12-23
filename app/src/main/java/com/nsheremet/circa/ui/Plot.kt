@@ -261,6 +261,12 @@ internal fun besideWords(y: Float, from: Float, to: Float, words: List<Rect>, ma
 /** The words of a panel with the place each got; they are placed once for the data and the size, never on every frame. */
 private typealias Placed = List<Pair<TextLayoutResult, Rect>>
 
+/** The style of the words by the data and of the line of a reading. */
+internal val directStyle: TextStyle @Composable get() = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+
+/** The space between two words that share the row over a [PanelScope.rail]. */
+internal val RAIL_GAP = 8.dp
+
 /** The measured text of a plot: [axis] style for the margins, [direct] for words by the data. */
 internal class PlotText(val measurer: TextMeasurer, private val axis: TextStyle, private val direct: TextStyle) {
     fun axis(text: String) = measurer.measure(text, axis)
@@ -292,7 +298,7 @@ internal fun Plot(
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(64)
-    val direct = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    val direct = directStyle
     val text = remember(measurer, scheme, direct) {
         PlotText(measurer, AppType.tab.copy(color = scheme.onSurfaceVariant), direct.copy(color = scheme.onSurface))
     }
@@ -342,15 +348,16 @@ internal fun Plot(
     }
     Column((if (read != null && rest.isEmpty()) Modifier.intoSpaceAbove() else Modifier).then(modifier).fillMaxWidth().clearAndSetSemantics { contentDescription = spoken; reading?.let { stateDescription = it.text } }) {
         if (read != null || rest.isNotEmpty()) Box(Modifier.padding(bottom = AppSpace.xs)) {
-            // It wraps at a large font, and keeps its room under a reading, so the plot does not move.
+            // It keeps its room under a reading, so the plot does not move. At a large font a reading may need two lines.
+            val rows = if (density.fontScale > LARGE_FONT) 2 else 1
             Text(
                 buildAnnotatedString {
                     append(rest)
                     rest.indexOf('●').let { if (it >= 0) addStyle(SpanStyle(scheme.tertiary), it, it + 1) }
                 },
-                Modifier.alpha(if (reading == null) 1f else 0f), style = direct, color = scheme.onSurfaceVariant,
+                Modifier.alpha(if (reading == null) 1f else 0f), style = direct, color = scheme.onSurfaceVariant, minLines = rows,
             )
-            reading?.let { Text(it.text, style = direct, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            reading?.let { Text(it.text, style = direct, color = scheme.onSurface, maxLines = rows, overflow = TextOverflow.Ellipsis) }
         }
         Box(Modifier.fillMaxWidth().height(with(density) { frame.height.toDp() }).then(touch)) {
             Canvas(Modifier.matchParentSize()) {
@@ -636,7 +643,7 @@ internal class PanelScope(
         // Words that fit in one row over the line all stay there, each as near to its dot as the others allow.
         val widths = marks.map { texts.direct(it.text).size.width.toFloat() }
         val order = marks.indices.sortedBy { marks[it].x }
-        val lefts = spread(order.map { x(marks[it].x) to widths[it] }, area.left, area.right, 2 * CLEAR.toPx())
+        val lefts = spread(order.map { x(marks[it].x) to widths[it] }, area.left, area.right, RAIL_GAP.toPx())
         marks.forEachIndexed { i, m -> label(m.text, lefts?.get(order.indexOf(i))?.plus(widths[i] / 2) ?: x(m.x), y, 5.dp) }
         if (bracket != null) label(bracket.word, x((bracket.from + bracket.to) / 2), low, 0.75.dp, below = true)
     }

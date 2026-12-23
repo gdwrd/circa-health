@@ -662,7 +662,7 @@ fun SettingsScreen(hasPermissions: () -> Boolean, requestPermissions: () -> Unit
                                 Api.mgLabel(st.mg), style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.pill, maxLines = 1,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(c.pill.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 3.dp),
                             )
-                            Text("from ${st.from.format(fmt)}", style = AppType.body, color = c.secondaryLabel, maxLines = 1, modifier = Modifier.weight(1f).padding(start = AppSpace.m))
+                            Text("from ${st.from.format(fmt)}", style = AppType.body, color = c.secondaryLabel, modifier = Modifier.weight(1f).padding(start = AppSpace.m))
                             Box(
                                 Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Delete ${Api.mgLabel(st.mg)} step") {
                                     confirm = Confirm("Delete the ${Api.mgLabel(st.mg)} step?", "Days from ${st.from.format(fmt)} no longer count under it. The doses you logged stay.", "Delete") { saveSteps { all -> all.filterNot { it.from == st.from && it.mg == st.mg } } }

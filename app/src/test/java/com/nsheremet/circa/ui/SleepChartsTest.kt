@@ -131,9 +131,10 @@ class SleepChartsTest {
 
     @Test fun tonight() {
         rule.shot("c2", "tonight") { Bedtime(best, week, plan) }
-        spoken("In bed by about 22:15, earlier than every night this week, this week in bed 23:33 to 01:10, up at 06:45")
+        rule.onNodeWithContentDescription("Tonight. In bed by about 22:15").assertExists()
         opens("Tonight · in bed by c. 22:15", "Your best nights started between 23:00 and 00:00: sleep quality 84, against 76 at other times, over 31 nights.")
         rule.onNodeWithText("Up at 06:45.").assertExists()
+        rule.onNodeWithContentDescription("Earlier than every night this week, this week in bed 23:33 to 01:10").assertExists() // the strip does not repeat the title
     }
     @Test fun tonightWithoutAPlanNamesTheWindow() {
         rule.setContent { AppTheme(false) { Bedtime(best, week, null) } }

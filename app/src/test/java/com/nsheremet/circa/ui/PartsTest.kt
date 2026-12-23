@@ -45,6 +45,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 
 /** The shared pieces: what is chosen is said, and a group closes up when a row goes. */
 @RunWith(RobolectricTestRunner::class)
@@ -173,6 +174,31 @@ class PartsTest {
         rule.onNodeWithText("The night").performClick()
         saved.emulateSavedInstanceStateRestore()
         rule.onNodeWithText("How to read it").assertExists()
+    }
+
+    @Test fun aPartIsClosedOnAnotherDayAndStaysOpenBehindAnotherTab() {
+        var day by mutableStateOf(LocalDate.of(2026, 12, 22))
+        var loaded by mutableStateOf(true)
+        var tab by mutableStateOf(TabItem.Sleep)
+        rule.setContent {
+            AppTheme(dark = false) {
+                TabHost(tab, 0, {}) { t ->
+                    if (t == TabItem.Sleep) LargeTitleScaffold("Sleep", day = day) { if (loaded) item { Opening("The night") { Note("How to read it") } } }
+                }
+            }
+        }
+        fun reload() { rule.runOnIdle { loaded = false }; rule.waitForIdle(); rule.runOnIdle { loaded = true } }
+        rule.onNodeWithText("The night").performClick()
+        rule.runOnIdle { tab = TabItem.Body }
+        rule.waitForIdle()
+        rule.runOnIdle { tab = TabItem.Sleep }
+        rule.onNodeWithText("How to read it").assertExists()
+        reload() // the list gives the state back by the place of the item
+        rule.onNodeWithText("How to read it").assertExists()
+        rule.runOnIdle { day = day.minusDays(1) }
+        reload()
+        rule.onNodeWithText("The night").assert(hasStateDescription("Closed"))
+        rule.onNodeWithText("How to read it").assertDoesNotExist()
     }
 
     @Test fun aBandRowShowsNoRangeAndSaysIt() {

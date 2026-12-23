@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.nsheremet.circa.SampleStore
@@ -371,16 +370,14 @@ internal fun MedicationCard(med: JsonObject?, started: String, rhr: List<JsonObj
         val method = "Averages from your own data. Other things may play a part. Not medical advice."
         if (med?.get("status").str() == "ok" && all.isNotEmpty()) {
             Opening("With and without a dose", face = { Column(face, verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-                TableHead("With" to TABLE_VALUE, "Without" to TABLE_VALUE, "Change" to 64.dp)
+                TableHead(end = "Change")
                 MED_ROWS.forEach { m ->
                     val e = all[m] ?: return@forEach
                     val w = e["with"].num()
                     val wo = e["without"].num()
                     // From the displayed (whole-number) values, so "65 / 65" never reads "+1".
                     val d = if (w != null && wo != null) (w.roundToInt() - wo.roundToInt()).toDouble() else e["delta"].num() ?: 0.0
-                    TableRow(METRIC[m]?.first ?: m, medValue(m, w), medValue(m, wo)) {
-                        Text(metricDelta(m, d, null), style = AppType.subhead, color = effectColor(m, d), textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
-                    }
+                    TableRow(METRIC[m]?.first ?: m, medValue(m, w), medValue(m, wo), change = metricDelta(m, d, null) to effectColor(m, d))
                 }
             } }) {
                 Note("$nWith days with a dose, $nWithout without, ${if (startedBefore90Days(started)) "in the last 90 days" else "since $since"}.")

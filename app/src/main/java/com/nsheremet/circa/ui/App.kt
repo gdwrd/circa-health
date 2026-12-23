@@ -48,7 +48,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -57,7 +59,6 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -251,11 +252,18 @@ internal fun TabBar(current: String?, haze: HazeState = rememberHazeState(), onS
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(t.icon?.let { rememberVectorPainter(it) } ?: painterResource(R.drawable.ic_stat_circa), null, Modifier.size(24.dp))
-                        if (selected) Text(
-                            t.label, Modifier.padding(start = 8.dp).clearAndSetSemantics {}, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            autoSize = TextAutoSize.StepBased(9.sp, MaterialTheme.typography.labelLarge.fontSize, 0.5.sp),
-                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                        )
+                        if (selected) {
+                            // The least size does not grow with the font. Where the whole word does not fit even so, only the icon stands; the tab still says its name.
+                            val whole = remember { booleanArrayOf(true) } // set while the text is measured in the layout below
+                            Text(
+                                t.label,
+                                Modifier.layout { name, room -> name.measure(room).let { p -> if (whole[0]) layout(p.width, p.height) { p.place(0, 0) } else layout(0, 0) {} } }
+                                    .padding(start = 8.dp).clearAndSetSemantics {},
+                                maxLines = 1, onTextLayout = { whole[0] = !it.hasVisualOverflow },
+                                autoSize = TextAutoSize.StepBased(with(LocalDensity.current) { 9.dp.toSp() }, MaterialTheme.typography.labelLarge.fontSize, 0.5.sp),
+                                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
             }

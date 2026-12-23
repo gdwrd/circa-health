@@ -157,7 +157,7 @@ fun ActivityScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate:
             else Toast.makeText(ctx, if (kind == "none") "Could not remove the workout" else "Could not save the workout", Toast.LENGTH_SHORT).show()
         }
     }
-    LargeTitleScaffold("Activity", refreshing = refreshing, onRefresh = { refresh++ }, subtitle = bodySubtitle(ctx, date)) {
+    LargeTitleScaffold("Activity", day = date, refreshing = refreshing, onRefresh = { refresh++ }, subtitle = bodySubtitle(ctx, date)) {
         item { DayPicker(date, scores, "activity") { linked = false; onDate(it) } }
         if (page == null) return@LargeTitleScaffold if (shown()) loading() else Unit
         val rows = page.rows ?: return@LargeTitleScaffold loadFailed()
@@ -345,7 +345,7 @@ private fun Hour.counts(now: Int) = worn && h in 8..21 && h < now
 
 @Composable
 private fun FigureRow(title: String, figure: AnnotatedString?) =
-    GroupRow(title, trailing = { Text(figure ?: AnnotatedString("—"), style = AppType.headline) })
+    GroupRow(title, value = figure ?: "—")
 
 /** Steps of the last 30 days as one row: average and usual range; a tap opens them in Trends. */
 @Composable

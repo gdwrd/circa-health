@@ -543,7 +543,7 @@ internal fun BodySignals14(past: Map<LocalDate, Double>, today: LocalDate) {
 /**
  * A dot per day from [first] under the average on its usual band; only the highest and the lowest are named and a day outside the usual is marked.
  * [past] gives the usual range (the last 14 values), null when it did not come. A week's dots are joined by a pale line; with [today]
- * the days run up to it and the line is the 7-day average. With [onlyAbove] a low value is a good one, so only the days above the usual are marked.
+ * the days run up to it, the line is the 7-day average and the row says that its figure is an average, as a mark in the chart is a day. With [onlyAbove] a low value is a good one, so only the days above the usual are marked.
  */
 @Composable
 internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<Double?>, past: Map<LocalDate, Double>?, ref: YLabel? = null, today: LocalDate? = null, onlyAbove: Boolean = false) {
@@ -589,7 +589,7 @@ internal fun DayDots(name: String, unit: String, first: LocalDate, values: List<
     }
     if (past == null) ChartPart("$name · ${whole(mean)} $unit", notes) { plot() }
     else Opening(
-        { BandRow(name, mean, whole(mean), unit, usual, remark = Remark("", days.replaceFirstChar { it.lowercase() })) }, Modifier.bleed(),
+        { BandRow(name, mean, whole(mean), if (today == null) unit else "average", usual, remark = Remark("", days.replaceFirstChar { it.lowercase() })) }, Modifier.bleed(),
         face = { Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { plot() } },
     ) { Notes(notes) }
 }
@@ -730,8 +730,10 @@ private fun LastWeekCard(overview: ReportCard, range: String, writing: Boolean, 
         Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { haptic.tick(); onOpen() }.padding(AppSpace.l)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LeadIcon(Icons.Rounded.DateRange, 28.dp)
-                Text("Last week", style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.tint, modifier = Modifier.padding(start = AppSpace.s).weight(1f))
-                Text(range, style = AppType.footnote, color = c.secondaryLabel)
+                TitleAndFigure(
+                    { Text("Last week", style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.tint) },
+                    { Text(range, style = AppType.footnote, color = c.secondaryLabel) }, Modifier.padding(start = AppSpace.s).weight(1f), 0.dp, centred = true,
+                )
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Open last week", tint = c.secondaryLabel)
             }
             Crossfade(
@@ -921,7 +923,7 @@ fun ReportScreen(backend: Boolean?, onWeek: Boolean = false, onSettings: () -> U
     }
     LargeTitleScaffold(
         "Reports", back = onBack, action = regenerate.takeIf { isToday && !off && !cards.isNullOrEmpty() },
-        subtitle = if (writing && isToday) "Writing…" else dayLabel(date),
+        subtitle = if (writing && isToday) "Writing…" else dayLabel(date), day = date,
     ) {
         item { DayPicker(date, scores, "readiness") { date = it } }
         val list = cards

@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +35,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -46,6 +46,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -265,7 +266,7 @@ fun SleepScreen(backend: Boolean?, date: LocalDate = LocalDate.now(), onDate: (L
     }.orEmpty()
     LargeTitleScaffold("Sleep", action = {
         FilledTonalIconButton({ haptic.tick(); editing = true }, IconButtonDefaults.shapes(), enabled = page?.d != null) { Icon(Icons.Rounded.Edit, "Edit this night") }
-    }, refreshing = refreshing, onRefresh = { refresh++ }, subtitle = nightLabel(date) + synced) {
+    }, refreshing = refreshing, onRefresh = { refresh++ }, subtitle = nightLabel(date) + synced, day = date) {
         item { DayPicker(date, scores, "sleep", onChange = onDate) }
         if (page == null) return@LargeTitleScaffold if (shown()) loading() else Unit
         val d = page.d ?: return@LargeTitleScaffold loadFailed()
@@ -340,10 +341,12 @@ private fun Hero(d: JsonObject, startS: Double, endS: Double, past: List<Double>
                 (score ?: 0) / 100f, Modifier.size(88.dp), if (score == null) RingState.EMPTY else RingState.SOLID,
                 label = "Sleep score, ${spokenScore(score)}",
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // The ring does not grow with the font, so its words grow only as far as they fit.
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) { Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(score?.let { circa("$it") } ?: AnnotatedString("—"), style = AppType.title)
                     Text("Score", style = AppType.tab, color = c.secondaryLabel)
-                }
+                } }
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpace.s), verticalArrangement = Arrangement.spacedBy(AppSpace.xs), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -356,15 +359,16 @@ private fun Hero(d: JsonObject, startS: Double, endS: Double, past: List<Double>
         }
         if (usual != null) {
             val range = rangeText(usual) { v -> hm(v.roundToInt()) }
-            Row(
+            // The words go under the band when they do not fit beside it.
+            FlowRow(
                 Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "${usualWord(min.toDouble(), usual).replaceFirstChar { it.uppercase() }}, usual ${range.replace("–", " to ")}" },
-                horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalArrangement = Arrangement.spacedBy(AppSpace.xs), itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
                     UsualBand(min.toDouble(), usual)
                     Text("usual $range", style = AppType.footnote, color = c.secondaryLabel)
                 }
-                usualNews(min.toDouble(), usual)?.let { Text(it, Modifier.weight(1f), style = AppType.title) }
+                usualNews(min.toDouble(), usual)?.let { Text(it, style = AppType.title) }
             }
         }
         if (edited) TintButton("Use the ring's times", onClick = onRingTimes)
@@ -451,7 +455,7 @@ private fun Vitals(d: JsonObject, page: SleepPage, startS: Double, endS: Double)
         temp?.get("median").num()?.let(::tenths)?.let { v ->
             val s = page.past["temp"]
             // Without the series there is no word about the usual: "learning" would be false.
-            if (s == null) GroupRow("Skin temperature", trailing = { Text("${tenth(v)} °C", style = AppType.headline) })
+            if (s == null) GroupRow("Skin temperature", value = "${tenth(v)} °C")
             else Vital("Skin temperature", v, "°C", usualRange(s.map { it.second }), format = tenth)
         }
         listOf(Triple("rhr", "Resting heart rate", "bpm"), Triple("hrv", "HRV", "ms")).forEach { (k, name, unit) ->
@@ -486,12 +490,10 @@ private fun dipRemark(spo2: JsonObject) = dipText(spo2)?.let { Remark(it.replace
 
 /** Title of a card of "Your pattern" with its figure on the right. */
 @Composable
-private fun CardHead(title: String, value: AnnotatedString?) = Row(
-    Modifier.fillMaxWidth().padding(AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.m),
-) {
-    Text(title, style = AppType.headline, modifier = Modifier.weight(1f).alignByBaseline().semantics { heading() })
-    if (value != null) Text(value, style = AppType.headline, modifier = Modifier.alignByBaseline())
-}
+private fun CardHead(title: String, value: AnnotatedString?) = TitleAndFigure(
+    { Text(title, style = AppType.headline, modifier = Modifier.semantics { heading() }) }, { if (value != null) Text(value, style = AppType.headline) },
+    Modifier.fillMaxWidth().padding(AppSpace.l),
+)
 
 /** What stands under a [CardHead], which has its own space below. */
 private fun Modifier.underHead() = padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l)
@@ -585,17 +587,18 @@ private fun JsonObject.hrPt(): HrPt? = this["t"].num()?.let { t -> this["bpm"].n
 @Composable
 internal fun Hypnogram(segs: List<Seg>, startS: Double, endS: Double, hr: List<HrPt>, low: HrPt?, lane: Dp = 24.dp) {
     if (endS <= startS) return
+    val row = lane * LocalDensity.current.fontScale.coerceAtLeast(1f) // the names of the lanes stand one above the other
     fun part(t: Double) = ((t - startS) / (endS - startS)).toFloat()
     val lowest = hr.minByOrNull { it.bpm }
     val settled = lowest?.let { "Heart rate ${if (low != null) "settled by ${clock(low.t)}, " else ""}lowest ${whole(it.bpm)}" }
-    val panels = remember(segs, hr, startS, endS, lane) {
+    val panels = remember(segs, hr, startS, endS, row) {
         val blocks = segs.map { s -> STAGES.indexOfFirst { it.id == s.stage }.let { Block(part(s.startS), part(s.endS), STAGES[it].tone, lane = it) } }
         // Over 5 minutes without a stage: the ring was off or did not measure.
         val gaps = (listOf(startS) + segs.map { it.endS }).zip(segs.map { it.startS } + endS).filter { (a, b) -> b - a > 300 }
             .map { (a, b) -> Block(part(a), part(b), Tone.OFF, "not measured", 0, STAGES.size) }
         val line = points(hr.map { it.t to it.bpm }, startS, endS, 1800)
         listOfNotNull(
-            if (segs.isEmpty()) null else Panel(lane * STAGES.size, laneScale(STAGES.map { it.name }, under = gaps.isNotEmpty())) { blocks(gaps); blocks(blocks, 14.dp, joined = true) },
+            if (segs.isEmpty()) null else Panel(row * STAGES.size, laneScale(STAGES.map { it.name }, under = gaps.isNotEmpty())) { blocks(gaps); blocks(blocks, 14.dp, joined = true) },
             lowest?.let {
                 Panel(80.dp, valueScale(hr.map { it.bpm })) {
                     label("Heart rate, bpm", area.left, area.top, 4.dp)
@@ -705,9 +708,11 @@ internal fun Bedtime(
         inBed > to -> "later than every night this week"
         else -> "among this week's bedtimes"
     }
+    val goal = inBed?.let { "In bed by about ${noonClock(it)}" }
+    // On the Sleep page the title says the time to be in bed, and the strip only the rest.
     val spoken = listOfNotNull(
-        inBed?.let { "In bed by about ${noonClock(it)}" }, against, span?.let { "this week in bed ${it.replace("–", " to ")}" }, window?.takeIf { !framed }?.let { "best window ${it.replace("–", " to ")}" },
-    ).joinToString()
+        goal.takeIf { !framed || against == null }, against, span?.let { "this week in bed ${it.replace("–", " to ")}" }, window?.takeIf { !framed }?.let { "best window ${it.replace("–", " to ")}" },
+    ).joinToString().replaceFirstChar { it.uppercase() }
     val strip = @Composable {
         // The kit cuts its dots out of `surfaceContainer`; here the card has another tone.
         MaterialTheme(scheme.copy(surfaceContainer = card)) {
@@ -730,7 +735,7 @@ internal fun Bedtime(
         Opening({
             Text(title, Modifier.padding(AppSpace.l).semantics {
                 heading()
-                if (inBed != null) contentDescription = "Tonight. $spoken" + wake?.let { ", up at $it" }.orEmpty()
+                if (goal != null) contentDescription = "Tonight. $goal"
             }, style = AppType.headline)
         }) {
             if (inBed != null) {

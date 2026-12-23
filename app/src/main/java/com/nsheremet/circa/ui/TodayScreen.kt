@@ -335,7 +335,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
     }
     LifecycleResumeEffect(Unit) { freshen(); onPauseOrDispose {} }
     val evening by remember { derivedStateOf { myDayFirst(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalTime()) } }
-    val whyOpen = rememberSaveable { mutableStateOf(false) }
+    val whyOpen = rememberOpen(today)
     var why by whyOpen
     BackHandler(why && LocalTabShown.current()) { why = false }
     var holdGone by remember { mutableStateOf(ctx.holdDismissed) }
@@ -375,7 +375,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
     LargeTitleScaffold("Today", action = {
         FilledTonalIconButton({ haptic.tick(); onReports() }) { Icon(Icons.Rounded.Description, "Reports") }
     }, refreshing = refreshing, onRefresh = { refreshing = true; loads++ },
-        subtitle = today.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) + " · " + synced(page?.syncMs ?: ctx.lastSyncMs)) {
+        subtitle = today.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) + " · " + synced(page?.syncMs ?: ctx.lastSyncMs), day = today) {
         val p = page?.takeIf { it.asked == today }
         if (!ringSet || !serverSet) item { SetupCard(ringSet, serverSet, p?.birthSet == true, onSetup) }
         if (p == null) return@LargeTitleScaffold loading()
@@ -478,7 +478,7 @@ fun TodayScreen(backend: Boolean?, onBreathe: () -> Unit, journalDate: String? =
 
 /** A figure inside a ring; it shrinks to [room], so a large font never runs over the stroke. */
 @Composable
-private fun RingFigure(score: Int?, style: TextStyle, room: Dp) = Text(
+internal fun RingFigure(score: Int?, style: TextStyle, room: Dp) = Text(
     if (score == null) AnnotatedString("—") else circa("$score", style), Modifier.widthIn(max = room), maxLines = 1, softWrap = false, style = style,
     autoSize = TextAutoSize.StepBased(6.sp, style.fontSize, 0.5.sp),
 )
@@ -524,7 +524,7 @@ private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, sentenc
                 ?: score?.takeIf { !calm }?.let { if (it >= 80) "Ready" else if (it >= 60) "Steady" else "Easy" } // the bands of [coachLine]
             if (word != null && !(calm && word == calmWord("readiness", score))) Text(word, style = AppType.largeTitle)
             else if (score == null) Text("No score yet", style = AppType.subhead)
-            if (said != null) Text("You said ${if (calm) calmWord("readiness", said) else said}.", style = AppType.subhead, color = c.secondaryLabel)
+            if (said != null) Text("You said ${if (calm) calmWord("readiness", said).lowercase() else said}.", style = AppType.subhead, color = c.secondaryLabel)
             if (score != null && usual != null) {
                 val place = usualWord(score.toDouble(), usual)
                 Column(Modifier.clearAndSetSemantics { contentDescription = place + if (calm) "" else ", " + rangeText(usual).replace("–", " to ") }) {
@@ -742,7 +742,7 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
 
     val nowS = at() / 1000
     val offSince = d["wear"].obj()?.get("off_since").num()
-    var all by rememberSaveable { mutableStateOf(false) }
+    var all by rememberOpen()
     var picked by remember { mutableStateOf<DayEntry?>(null) } // the notch just tapped: its row comes into view and is marked for two seconds
     val row = remember { BringIntoViewRequester() }
     val room = with(LocalDensity.current) { (56.dp + LocalBottomBar.current).toPx() } // the row and the toolbar it would stand behind
@@ -1298,11 +1298,12 @@ internal fun WholeDayRow(label: String, kind: String, icon: ImageVector, checked
     ) {
         LeadIcon(icon)
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = AppType.body, modifier = Modifier.weight(1f))
-                if (kind in WHY) IconButton({ why = !why }) { Icon(Icons.Outlined.Info, "Why: $label", tint = c.secondaryLabel, modifier = Modifier.size(20.dp)) }
-                on?.let { AppSwitch(it) }
-            }
+            TitleAndFigure({ Text(label, style = AppType.body) }, {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (kind in WHY) IconButton({ why = !why }) { Icon(Icons.Outlined.Info, "Why: $label", tint = c.secondaryLabel, modifier = Modifier.size(20.dp)) }
+                    on?.let { AppSwitch(it) }
+                }
+            }, gap = 0.dp, centred = true)
             AnimatedVisibility(why) { Text(WHY[kind].orEmpty(), style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(bottom = AppSpace.xs)) }
             below()
         }

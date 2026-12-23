@@ -181,7 +181,7 @@ class PolishTest {
     @Test fun aWrappedRangeHasNoDot() {
         show { Column { BandRow("Light", 265.0, "4 h 25", "", 235.0..305.0, format = { duration(it.toInt()) }); BandRow("HRV", 44.0, "44", "ms", 42.0..46.0) } }
         save("band-360")
-        rule.onNodeWithContentDescription("Light, 4 h 25, in your usual, 3 h 55 min to 5 h 5 min").assertExists()
+        rule.onNodeWithContentDescription("Light, 4 h 25, in your usual, 3 h 55 to 5 h 05").assertExists()
     }
     @Test @Config(qualifiers = W360, fontScale = 1.3f) fun theLineAboveAPlotIsNotCut() {
         val values = List(30) { 20.0 + it % 7 }

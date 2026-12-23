@@ -127,6 +127,12 @@ class TrendsChartsTest {
 
     @Test @Config(qualifiers = "en-w412dp-h1700dp-420dpi") fun topLargeFont() { show(null, 1.3f); pictures("top-font-1.3") { appears("Resting heart rate, 5"); appears("Sleep, about 86 of 100, down 3 on") } }
 
+    @Test @Config(qualifiers = "en-w320dp-h4000dp-420dpi") fun theRingsOfTheMonthKeepTheirWordsAtALargeFont() {
+        show(null, 2f)
+        appears("Sleep, about 86 of 100, down 3 on")
+        assertEquals(emptyList<String>(), rule.brokenWords())
+    }
+
     @Test fun aRowOfTheWeekSaysItsChangeAndOpensItsDays() {
         show(null)
         assertTrue(spoken("Readiness, about 80, ").endsWith(", The same as the week before"))

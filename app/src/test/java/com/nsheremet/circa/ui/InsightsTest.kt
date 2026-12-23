@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performTouchInput
@@ -79,6 +80,31 @@ class InsightsTest {
         rule.onNodeWithContentDescription("your deep sleep averaged", substring = true, useUnmergedTree = true).assertDoesNotExist() // the two dots have these averages
     }
 
+    @Test fun whatIsKnownBeforeAnEffectOpens() {
+        rule.setContent {
+            AppTheme {
+                WhatAffectsYou(
+                    listOf(
+                        "sick" to json("""{"status":"learning","n_with":2,"n_without":60,"lead":{"days":2,"n":2}}"""),
+                        "breathe" to json("""{"status":"learning","n_with":1,"n_without":60,"stress":{"delta":-9,"n":4}}"""),
+                        "alcohol" to json("""{"status":"learning","n_with":9,"n_without":2,"cost":{"status":"ok","nights":0,"n":3}}"""),
+                        "travel" to json("""{"status":"learning","n_with":2,"n_without":60,"cost":{"status":"learning"}}"""),
+                    ), null,
+                )
+            }
+        }
+        listOf(
+            "Feeling unwell" to "Your body signals rose about 2 days before you felt sick.", KIND_LABEL.getValue("breathe") to "Stress −9 in the hour after · 4 sessions",
+            "Alcohol" to "Usually no extra nights · 3 times",
+        ).forEach { (name, note) ->
+            rule.onNodeWithText(note, useUnmergedTree = true).assertDoesNotExist()
+            rule.onNodeWithText(name).performClick()
+            rule.onNodeWithText(note, useUnmergedTree = true).assertIsDisplayed()
+        }
+        rule.onNodeWithText("Travel").assertHasNoClickAction()
+        rule.onNodeWithText("Averages from your own nights", substring = true).assertDoesNotExist()
+    }
+
     @Test fun anEarlyEffectSaysSoWhileClosedAndOnlyThere() {
         val effect = """{"metric":"bed_start","delta":20,"pct":null,"z":1.3,"strong":true,"n_with":4,"n_without":40,"with":15,"without":-5}"""
         rule.setContent { AppTheme { WhatAffectsYou(listOf("workout" to json("""{"status":"ok","n_with":4,"n_without":40,"top":[$effect],"all":[$effect]}""")), null) } }
@@ -113,7 +139,7 @@ class InsightsTest {
                     "pattern":{"metric":"total_min","hits":4,"marked":5,"alike":9}}"""))
             }
         }
-        rule.onNodeWithText("Before: Time asleep 52 min shorter").performClick()
+        rule.onNodeWithText("1 time · Before: Time asleep 52 min shorter").performClick()
         rule.onNodeWithText("Nights like that came before 4 of your 5 marks. 5 others passed without one.").assertExists()
         rule.onNodeWithText("The night before, you got 15 min less deep sleep than usual.").assertExists()
         rule.onNodeWithText("you slept 52 min less", substring = true).assertDoesNotExist()

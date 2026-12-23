@@ -214,7 +214,7 @@ fun HeartScreen(backend: Boolean?, date: LocalDate, onDate: (LocalDate) -> Unit,
     val haptic = LocalHapticFeedback.current
     val openTrend = LocalOpenTrend.current
     var measure by remember { mutableStateOf(false) }
-    LargeTitleScaffold("Body", subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = { again++ }) {
+    LargeTitleScaffold("Body", day = date, subtitle = bodySubtitle(ctx, date), refreshing = refreshing, onRefresh = { again++ }) {
         item { Box(Modifier.padding(bottom = AppSpace.m)) { header() } }
         item { DayPicker(date, scores, "readiness", onChange = onDate) }
         val beats = day?.beats.orEmpty()

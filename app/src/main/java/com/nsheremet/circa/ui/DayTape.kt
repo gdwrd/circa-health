@@ -804,16 +804,18 @@ internal fun DayFill(
         Row(Modifier.fillMaxWidth().padding(start = AppSpace.m, end = AppSpace.m, top = AppSpace.s, bottom = AppSpace.m), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val on = partOn(day.clock(lens).minutes().toFloat(), atNow, today)
             val nowClock = if (today) day.clock(nowMin).let { it.toSecondOfDay() / 60f } else null
+            val large = LocalDensity.current.fontScale > LARGE_FONT // then a long name needs more room than a short one
             PARTS.forEachIndexed { i, p ->
                 val to = partTarget(i, nowClock)?.let { if (it == nowClock) nowMin else day.minute(LocalTime.ofSecondOfDay((it * 60).toLong())) }
                 val lit = on == i
                 Box(
-                    Modifier.weight(1f).height(30.dp).graphicsLayer { alpha = if (to == null) 0.35f else 1f }
+                    Modifier.weight(if (large) p.name.length.coerceAtLeast(5).toFloat() else 1f).height(30.dp).graphicsLayer { alpha = if (to == null) 0.35f else 1f }
                         .clip(RoundedCornerShape(50)).background(if (lit) c.tint else c.emptySegment)
                         .clickable(enabled = to != null, role = Role.Button) { haptic.tick(); to?.let { go(it) } },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(if (today && i == PARTS.lastIndex) "Now" else p.name, style = AppType.footnote.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium), color = if (lit) c.onTint else c.label, maxLines = 1, softWrap = false)
+                    val style = AppType.footnote.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    Text(if (today && i == PARTS.lastIndex) "Now" else p.name, style = style, color = if (lit) c.onTint else c.label, maxLines = 1, softWrap = false, autoSize = shrinking(style))
                 }
             }
         }
