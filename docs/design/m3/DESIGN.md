@@ -62,7 +62,7 @@ nothing else.
 
 It appears under every score, in every vitals row, in the contributors of a score ("why this score"), as the week
 view in Trends (one row per metric, the dot being the week's average) and in place of every small sparkline. A row
-prints no limits: the range ("In your usual · 52–57"), or "Learning your usual", stands in the part that opens under the
+prints no limits: the range ("Your usual · 52–57"), or "Learning your usual", stands in the part that opens under the
 row or on the page the row leads to. TalkBack hears the range from the row itself.
 
 **The band always lies, and never stands on a chart.** Above a chart over time stand a sentence and the lying band; in
@@ -180,7 +180,7 @@ loops", "no stroke on cards" and "cards are solid container tones". Where fast a
 | Lists (vitals, workouts, settings) | grouped list: rows in one group 2 dp apart, outer corners 24 dp, inner corners 4 dp, `surfaceContainer` as glass; leading 40 dp circle with an icon (a diary row: a notch and a plain icon), trailing value, chevron or switch (with icon in the thumb) |
 | Cards | 28 dp corners, no shadow; glass with a 1 dp edge (see "Background and glass"). Page `surface`, cards `surfaceContainer`, the one emphasised card of a screen `primaryContainer` or `secondaryContainer` |
 | Section header | title-small in `primary`, 20 dp from the edge, above its group |
-| More detail in a card or a group | one opening part (`Opening` in `ui/Parts.kt`): the whole title row is tapped, a chevron at its end, 180 ms. The chart stays on the surface; the explanation is inside |
+| More detail in a card or a group | one opening part (`Opening` in `ui/Parts.kt`): the whole title row is tapped, a chevron at its end, 180 ms. The part opens directly under the title row, where the finger is, and the chart, which stays on the surface, moves down. The part holds only what the closed card does not show |
 | Main action of a screen | one filled button (`primary`); others tonal or text |
 | Filters and tags | filter and assist chips, one height (32 dp) |
 | Sheets | bottom sheet on `surfaceContainerLow`, cards inside one step higher |

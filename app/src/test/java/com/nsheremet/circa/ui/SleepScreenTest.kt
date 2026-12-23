@@ -234,9 +234,27 @@ class SleepScreenTest {
             texts.forEach { rule.onNodeWithText(it, substring = true).assertExists() }
         }
         opens("Awake 3 times", "Heart rate settled by", "The ring estimates stages")
-        opens("Resting heart rate, ", "In your usual · ")
-        opens("Lowest oxygen, 88 %", "2 of 8 hourly readings were under 90 %.")
+        opens("Resting heart rate, ", "Your usual · ")
+        opens("Lowest oxygen, 88 %", "The count is of hourly readings.")
         opens("Skin temperature through the night, 0.1 °C above your usual", "0.1 °C above your usual.")
+    }
+
+    @Test fun anOpenedPartDoesNotRepeatItsCard() {
+        val answer = server.answer
+        // The night of today without stages and with a temperature that is still being learned.
+        server.answer = { method, path ->
+            answer(method, path)?.replace(Regex("\"stages\":\\[[^]]*]"), "\"stages\":[]")?.replace("\"rem_min\":98,\"deep_min\":71", "\"rem_min\":0,\"deep_min\":0")
+                ?.replace("\"usual\":35.3,\"status\":\"ok\",\"nights\":14", "\"status\":\"learning\",\"nights\":3")
+        }
+        show(today)
+        wait("Time asleep, about 7 h 10 min")
+        rule.onNodeWithText("No stages measured").performClick()
+        rule.onNodeWithText("The ring estimates stages from movement and heart rate. Awake for about 20 min.").assertExists()
+        rule.onNodeWithText("No stages were measured", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Time asleep: ", substring = true).assertDoesNotExist() // the range stands in the hero
+        rule.onNodeWithContentDescription("Skin temperature through the night, Learning your usual: 3 of 7 nights").performClick()
+        rule.onNodeWithContentDescription("Skin temperature from", substring = true).assertExists()
+        rule.onNodeWithText("3 of 7 nights", substring = true).assertDoesNotExist() // only the closed row has it, and it is read out as one sentence
     }
 
     @Test

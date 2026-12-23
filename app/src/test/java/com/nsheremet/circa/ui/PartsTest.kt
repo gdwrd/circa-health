@@ -139,6 +139,16 @@ class PartsTest {
         rule.onNodeWithText("How to read it").assertDoesNotExist()
     }
 
+    @Test fun aPartOpensAboveTheChart() {
+        rule.setContent { AppTheme(dark = false) { InsetCard { Opening("The night", face = { Text("chart") }) { Note("How to read it") } } } }
+        fun top(text: String) = rule.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        val closed = top("chart")
+        rule.onNodeWithText("The night").performClick()
+        assertTrue(top("The night") < top("How to read it"))
+        assertTrue(top("How to read it") < top("chart"))
+        assertTrue(closed < top("chart"))
+    }
+
     @Test fun anOpenPartStaysOpen() {
         val saved = StateRestorationTester(rule)
         saved.setContent { AppTheme(dark = false) { Opening("The night") { Note("How to read it") } } }

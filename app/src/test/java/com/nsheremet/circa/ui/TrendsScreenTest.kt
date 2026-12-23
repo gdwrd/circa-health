@@ -113,7 +113,8 @@ class TrendsScreenTest {
         few.assertDoesNotExist()
         rule.onNode(hasText("Steps") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Closed")).performScrollTo().performClick()
         few.assertExists()
-        rule.onNodeWithText("In your usual · ", substring = true).assertExists() // the range that the rows of the week only say
+        rule.onNodeWithText("Your usual · ", substring = true).assertExists() // the range that the rows of the week only say
+        rule.onNodeWithText("with a value", substring = true).assertDoesNotExist() // the count stands by the average
         rule.onNodeWithContentDescription("Steps, average", substring = true).assertExists()
     }
 

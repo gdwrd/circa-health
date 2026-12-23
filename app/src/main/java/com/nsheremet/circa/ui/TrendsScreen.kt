@@ -360,8 +360,14 @@ private fun Explorer(
             Box(Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.m)) { TrendPlot(m, days, v, chosen?.takeUnless { crowded(it.on, days) }) }
         }) {
             val dates = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-            Note(usualText(v.latest?.second, v.usual, m::format))
-            Note(listOfNotNull("${v.places.first().from.format(dates)} – ${v.places.last().to.format(dates)}", "${v.count} with a value", v.direction?.lowercase()).joinToString(" · "))
+            Note((usualText(null, v.usual, m::format) + if (v.usual != null) " ${m.unit}" else "").trim())
+            // The count and the direction only where [Average] leaves them out.
+            Note(
+                listOfNotNull(
+                    "${v.places.first().from.format(dates)} – ${v.places.last().to.format(dates)}",
+                    "${v.count} with a value".takeIf { !v.missing || v.average == null }, v.direction?.takeIf { it == "Steady" }?.lowercase(),
+                ).joinToString(" · "),
+            )
             m.legend(v, days)?.let { Note(it) }
             m.note?.let { Note(it) }
             v.few?.let { Note("Too few days to compare yet: $it.") }

@@ -191,8 +191,8 @@ internal fun GroupRow(
 
 /**
  * The one way to show more: a title row that opens a part in place. [head] is that row without its chevron (a text, a [BandRow] or a [GroupRow] without
- * a click of its own); all of it is the tap target. [face] stays on the surface under it, such as a chart that keeps its own touch, and [more] is the
- * part that opens. Both bring their own padding, as in any card. It starts closed and survives a tab switch; pass [state] only to open it from outside.
+ * a click of its own); all of it is the tap target. [more] is the part that opens, directly under that row, where the finger is; it holds only what the closed
+ * card does not show. [face] stays on the surface below it, such as a chart that keeps its own touch, and moves down. Both bring their own padding, as in any card. It starts closed and survives a tab switch; pass [state] only to open it from outside.
  */
 @Composable
 internal fun Opening(
@@ -212,12 +212,12 @@ internal fun Opening(
             Box(Modifier.weight(1f)) { head() }
             ExpandChevron(open, Modifier.clearAndSetSemantics {}, still)
         }
-        face()
         AnimatedVisibility(
             open,
             enter = if (still) EnterTransition.None else expandVertically(tween(OPENING_MS)) + fadeIn(tween(OPENING_MS)),
             exit = if (still) ExitTransition.None else shrinkVertically(tween(OPENING_MS)) + fadeOut(tween(OPENING_MS)),
         ) { Column(content = more) }
+        face()
     }
 }
 

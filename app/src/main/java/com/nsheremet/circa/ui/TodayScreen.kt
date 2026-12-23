@@ -907,7 +907,7 @@ private fun Contributor(name: String, score: Int?, info: String?, value: Int?, u
             trailing = { if (score == null) Text("—", Modifier.semantics { contentDescription = missing }, style = AppType.headline, color = c.secondaryLabel) else Text(circa("$score"), style = AppType.headline) },
         )
     }) {
-        if (value != null && usual != null) Note(usualText(value.toDouble(), usual)) else if (score == null) Note(missing)
+        if (value != null && usual != null) Note("${usualText(null, usual)} $unit".trim()) else if (score == null) Note(missing)
         if (info != null) Note(info)
     }
 }

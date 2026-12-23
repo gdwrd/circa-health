@@ -360,11 +360,11 @@ private fun Hero(d: JsonObject, startS: Double, endS: Double, past: List<Double>
                 Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "${usualWord(min.toDouble(), usual).replaceFirstChar { it.uppercase() }}, usual ${range.replace("–", " to ")}" },
                 horizontalArrangement = Arrangement.spacedBy(AppSpace.m), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(usualNews(min.toDouble(), usual).orEmpty(), style = AppType.title, modifier = Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column {
                     UsualBand(min.toDouble(), usual)
                     Text("usual $range", style = AppType.footnote, color = c.secondaryLabel)
                 }
+                usualNews(min.toDouble(), usual)?.let { Text(it, Modifier.weight(1f), style = AppType.title) }
             }
         }
         if (edited) TintButton("Use the ring's times", onClick = onRingTimes)
@@ -393,14 +393,13 @@ private fun Night(d: JsonObject, ses: JsonObject, startS: Double, endS: Double, 
     }
     val low = d["hr_low"].obj()?.hrPt()
     Opening(title, face = { if (page.segs.isNotEmpty() || page.hr.isNotEmpty()) Hypnogram(page.segs, startS, endS, page.hr, low) }) {
-        page.past["sleep_min"]?.let { past ->
-            Note("Time asleep: ${usualText((asleep(d) ?: 0).toDouble(), usualRange(past.map { it.second })) { hm(it.roundToInt()) }.replaceFirstChar { it.lowercase() }}.")
-        }
+        // The hero shows the range once there is one.
+        page.past["sleep_min"]?.let { past -> if (usualRange(past.map { it.second }) == null) Note("Time asleep: learning your usual.") }
         answer.substringAfter(", ", "").let { if (it.isNotEmpty()) Note("${it.replaceFirstChar { ch -> ch.uppercase() }}.") }
         if (page.hr.isNotEmpty()) Note((if (low != null) "Heart rate settled by ${clock(low.t)}. " else "") + "The circle on the line is the lowest heart rate.")
         Note(
-            if (staged) "The ring estimates stages from movement and heart rate. This is an approximation, not a sleep lab."
-            else "No stages were measured for this night." + if (awake > 0) " Awake for about ${duration(rough(awake))}." else "",
+            "The ring estimates stages from movement and heart rate." +
+                if (staged) " This is an approximation, not a sleep lab." else if (awake > 0) " Awake for about ${duration(rough(awake))}." else "",
         )
     }
     if (staged) StageRows(stageMinutes(ses), page.stagesUsual)
@@ -420,17 +419,17 @@ internal fun StageRows(minutes: List<Double?>, usual: List<ClosedFloatingPointRa
             }
         }) {
             val share = minutes[i]?.takeIf { night > 0 }?.let { "${(it / night * 100).roundToInt()} % of this night. " }.orEmpty()
-            Note("${usualText(v?.toDouble(), usual[i], figure)}. $share${s.info}")
+            Note("${usualText(null, usual[i], figure)}. $share${s.info}")
         }
     }
 }
 
-/** A row of the night's vitals; a tap opens its range and status in words, and the whole sentence of its [remark]. */
+/** A row of the night's vitals; a tap opens its range in words, and what its [remark] counts. */
 @Composable
 private fun Vital(name: String, v: Double, unit: String, usual: ClosedFloatingPointRange<Double>?, remark: Remark? = null, format: (Double) -> String = ::whole) =
     Opening({ BandRow(name, v, format(v), unit, usual, remark = remark, format = format) }) {
-        Note(usualText(v, usual, format) + if (usual != null) " $unit" else "")
-        if (remark != null) Note("${remark.spoken}.")
+        Note(usualText(null, usual, format) + if (usual != null) " $unit" else "")
+        if (remark != null) Note("The count is of hourly readings.")
     }
 
 /** What the ring measured in the night, each on its usual band; the temperature curve opens under the last row. */
@@ -443,7 +442,7 @@ private fun Vitals(d: JsonObject, page: SleepPage, startS: Double, endS: Double)
     SectionTitle("Night vitals")
     Group {
         if (spo2 == null) Opening({ GroupRow("Blood oxygen", "Not measured") }) {
-            Note("No SpO₂ ${if (page.date == LocalDate.now()) "last" else "that"} night — the ring's periodic SpO₂ may be off.")
+            Note("The ring's periodic SpO₂ may be off.")
         }
         else listOf("Blood oxygen" to "mean", "Lowest oxygen" to "min").forEach { (name, k) ->
             // `/trends` has no blood oxygen: its band comes from the seven nights at hand.
@@ -462,12 +461,13 @@ private fun Vitals(d: JsonObject, page: SleepPage, startS: Double, endS: Double)
         if (temp != null) {
             val caption = tempCaption(temp)
             val title = "Skin temperature through the night"
+            val learning = caption?.startsWith(LEARNING) == true
             Opening({
                 Box(Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(title, caption).joinToString() }) {
-                    GroupRow(title, caption?.substringAfter("$LEARNING: ", ""))
+                    GroupRow(title, if (learning) caption.replace("$LEARNING:", "Learning ·") else null)
                 }
             }) {
-                if (caption != null) Note("$caption.")
+                if (caption != null && !learning) Note("$caption.")
                 SkinTemp(temp["usual"].num()?.let(::tenths), page.temp, startS, endS)
             }
         }
@@ -507,9 +507,8 @@ internal fun LastNights(nights: List<Pair<LocalDate, JsonObject?>>, need: Float,
     val needMin = (need * 60).roundToInt()
     val mins = remember(nights) { nights.map { asleep(it.second) } }
     val known = mins.filterNotNull()
-    val text = "${known.count { it >= needMin }} of ${known.size} ${if (known.size == 1) "night" else "nights"} reached your need of ${duration(needMin)}." +
-        if (debt == null) "" else if (owe < 30) " Over the week you slept close to it."
-        else if (sug > 0) " An extra $sug min " + (if (today) "tonight clears $part." else "the next night would have cleared $part.") else ""
+    val reached = "${known.count { it >= needMin }} of ${known.size} ${if (known.size == 1) "night" else "nights"} reached your need"
+    val extra = if (owe >= 30 && sug > 0) " An extra $sug min " + (if (today) "tonight clears $part." else "the next night would have cleared $part.") else ""
     val head = @Composable { CardHead("Last 7 nights", if (debt == null) null else if (owe >= 30) circa("${hm(rough(owe.toDouble()))} behind") else AnnotatedString("Caught up")) }
     if (known.isEmpty()) {
         head()
@@ -523,12 +522,13 @@ internal fun LastNights(nights: List<Pair<LocalDate, JsonObject?>>, need: Float,
     }
     Opening(head, face = {
         Plot(
-            "Hours asleep: " + nights.indices.joinToString { "${dayName(nights[it].first)} ${said(it)}" } + ". $text",
+            "Hours asleep: " + nights.indices.joinToString { "${dayName(nights[it].first)} ${said(it)}" } +
+                ". $reached of ${duration(needMin)}." + if (debt != null && owe < 30) " Over the week you slept close to it." else extra,
             panels, nights.mapIndexed { i, (day, _) -> Tick(slot(i, nights.size), shortDay(day)) }, Modifier.underHead(),
             read = { x, _ -> (x * nights.size).toInt().coerceAtMost(nights.lastIndex).let { i -> Reading(slot(i, nights.size), "${dayName(nights[i].first)}, ${said(i)}") } },
         )
     }) {
-        Note(text)
+        Note("$reached.$extra") // the need and "Caught up" stand on the card
         Note("The columns are hours asleep.")
     }
 }
@@ -643,9 +643,11 @@ internal fun Regularity(score: Double?, week: List<Pair<LocalDate, JsonObject?>>
     val up = (reg?.get("bed_end_median").num() ?: median(have.map { it.second })).let { if (it < bed) it + 1440 else it }
     val nights = reg?.get("nights").num()?.toInt() ?: have.size
     val learning = if (reg != null) reg["sd_min"].num() == null else have.size < 4
-    val text =
-        if (learning) "Learning your rhythm · $nights/4 nights. Regularity needs 4 of the last 7. So far bed around ${noonClock(bed)}, up around ${noonClock(up)}."
-        else "Bed within 30 min of ${noonClock(bed)} on ${have.count { abs(it.first - bed) <= 30 }} of ${have.size} nights."
+    // The same sentence with what the card shows, for a screen reader, and without it, for the opened part.
+    fun text(count: String, usualBed: String) =
+        if (learning) "Learning your rhythm$count. Regularity needs 4 of the last 7${if (count.isEmpty()) " nights" else ""}. So far bed around ${noonClock(bed)}, up around ${noonClock(up)}."
+        else "Bed within 30 min of $usualBed on ${have.count { abs(it.first - bed) <= 30 }} of ${have.size} nights."
+    val counted = " · $nights/4 nights"
     fun said(n: Pair<Int, Int>?) = n?.let { (a, b) -> "${noonClock(a.toDouble())}–${noonClock(b.toDouble())}" } ?: "no sleep recorded"
     val lo = floor(minOf(bed, have.minOf { it.first }.toDouble()) / 120) * 120
     val hi = ceil(maxOf(up, have.maxOf { it.second }.toDouble()) / 120) * 120
@@ -661,13 +663,13 @@ internal fun Regularity(score: Double?, week: List<Pair<LocalDate, JsonObject?>>
     }
     Opening({ CardHead("Regularity", score?.let { circa("${it.roundToInt()}") } ?: if (learning) AnnotatedString("$nights of 4 nights") else null) }, face = {
         Plot(
-            "Bed and wake times: " + rows.joinToString { (day, n) -> "${dayName(day)} ${said(n).replace("–", " to ")}" } + ". $text",
+            "Bed and wake times: " + rows.joinToString { (day, n) -> "${dayName(day)} ${said(n).replace("–", " to ")}" } + ". ${text(counted, noonClock(bed))}",
             panels, noonTicks(lo, hi), Modifier.underHead(),
             lines = if (learning) emptyList() else listOf(VLine(part(bed), noonClock(bed)), VLine(part(up), noonClock(up))),
             read = { _, y -> rows[(y * rows.size).toInt().coerceAtMost(rows.lastIndex)].let { (day, n) -> Reading(null, "${dayName(day)}, ${said(n)}") } },
         )
     }) {
-        Note(text)
+        Note(text(if (score == null) "" else counted, "the usual time"))
         if (!learning) Note("The dashed lines are your usual bed and wake times.")
     }
 }
@@ -711,7 +713,7 @@ internal fun Bedtime(
         MaterialTheme(scheme.copy(surfaceContainer = card)) {
             Plot(
                 spoken, listOf(Panel(28.dp, Scale()) {
-                    rail(listOfNotNull(inBed?.let { Mark(part(it), "tonight ${noonClock(it)}") }), bracket = span?.let { Block(part(from!!), part(to!!), Tone.OUTLINE, "this week $it") })
+                    rail(listOfNotNull(inBed?.let { Mark(part(it), if (framed) "tonight" else "tonight ${noonClock(it)}") }), bracket = span?.let { Block(part(from!!), part(to!!), Tone.OUTLINE, "this week $it") })
                 }), noonTicks(lo, hi), if (framed) Modifier.underHead() else Modifier.padding(top = AppSpace.s), rest = if (framed) "" else "Best window $window",
             )
         }
@@ -737,9 +739,9 @@ internal fun Bedtime(
             }
             Note(
                 when {
-                    window != null -> "Your best nights started between ${window.replace("–", " and ")}: sleep quality ${b["score_in"].num()?.roundToInt()}, against ${b["score_out"].num()?.roundToInt()} at other times, over $nights nights."
-                    status == "flat" -> "No clear best bedtime yet · similar at every bedtime over $nights nights"
-                    else -> "Learning your best bedtime · $nights/14 nights"
+                    window != null -> "Your best nights started ${if (inBed == null) "in this window" else "between ${window.replace("–", " and ")}"}: sleep quality ${b["score_in"].num()?.roundToInt()}, against ${b["score_out"].num()?.roundToInt()} at other times, over $nights nights."
+                    status == "flat" -> if (inBed == null) "Similar at every bedtime over $nights nights." else "No clear best bedtime yet · similar at every bedtime over $nights nights"
+                    else -> "Learning your best bedtime" + if (inBed == null) "." else " · $nights/14 nights"
                 },
             )
         }
