@@ -10,11 +10,11 @@
 
 ## 1. Install (from the phone)
 
-**The app refuses the file today**: `installRefusal` in `RingLab.kt` takes six known files, each only after the one before. It needs, and nothing else in the app does:
+The app takes the file (`installRefusal` in `RingLab.kt`), by its SHA-256 only: a rebuild with other bytes needs `R09_PROBE_SHA256` changed.
 
-1. `const val R09_PROBE_SHA256 = "efe6876b…"` in the set of accepted hashes.
-2. The order rule off for the probe and after it, else the way back to `ca0005` is stock and then five installs:
-   `fw.version != R09_CHAIN[0] && fw.version != PROBE && running != PROBE && fw.version != nextR09Build(running)` with `PROBE = "RT09_3.10.22_ca0000"`.
+- Onto the ring: over stock and over `ca0001`..`ca0005`.
+- Off it again: stock ("Restore R09 stock firmware"), or `ca0005` directly: "Choose update file" with `emu/firmware/RT09_3.10.22_ca0005.bin`, as the app
+  shows no built-in button for it on the probe. `ca0001`..`ca0004` are refused. Both ways are proven in the emulator (`emu/test_r09_probe.py`), on no ring yet.
 
 No asset or button: "Choose update file" is already there for an R09. No probe command is sent from the app: the PC does that.
 
