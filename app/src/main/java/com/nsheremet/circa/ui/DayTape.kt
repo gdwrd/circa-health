@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.LinearScale
@@ -91,13 +92,17 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nsheremet.circa.Prefs.hiddenTiles
+import com.nsheremet.circa.Metric
 import com.nsheremet.circa.SampleStore
-import com.nsheremet.circa.mark
 import com.nsheremet.circa.pushSample
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -116,6 +121,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -125,68 +131,126 @@ private fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
 private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
 
 /**
+ * A day of the phone's time zone, from midnight to the next midnight (epoch s): 23 or 25 hours when the clocks change. Minutes along it are minutes
+ * passed since midnight; they become clock time, and clock time becomes them, only here.
+ */
+internal data class DaySpan(val date: LocalDate, val zone: ZoneId = ZoneId.systemDefault()) {
+    val from = date.atStartOfDay(zone).toEpochSecond()
+    val to = date.plusDays(1).atStartOfDay(zone).toEpochSecond()
+    val length = (to - from) / 60f
+    fun clock(min: Float): LocalTime = Instant.ofEpochSecond(from + (min * 60).toLong()).atZone(zone).toLocalTime()
+    fun minute(t: LocalTime) = (date.atTime(t).atZone(zone).toEpochSecond() - from) / 60f
+    fun minute(ms: Long) = (ms / 1000 - from) / 60f
+}
+
+// ── Writing what the user says ─────────────────────────────────────────
+
+/** One scope of the process: a write goes on after the page that asked for it is gone. Main, not its immediate twin, so that writes start in tap order. */
+internal val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+private val storing = Mutex()
+private val sending = Mutex()
+
+/** [store] (on the phone, at once) after every store before it, then [send] (the network, which may take its 10 s) after every send before it. */
+internal suspend fun inOrder(store: suspend () -> Unit = {}, send: suspend () -> Unit) {
+    storing.withLock { store() }
+    sending.withLock { send() }
+}
+
+/** On the phone only; [pushSample] with the same values sends it on, and a sync does when that fails. All [rows] or none. */
+internal suspend fun storeSamples(ctx: Context, vararg rows: Metric) = withContext(Dispatchers.IO) { SampleStore.get(ctx).add(rows.asList()) }
+
+/** Stores a tap at [at], or at the first second after it that holds nothing of [metric] (a cancel wins at its own second). Returns the second it got. */
+internal suspend fun storeTap(ctx: Context, metric: String, value: Double, at: Long): Long = withContext(Dispatchers.IO) {
+    val store = SampleStore.get(ctx)
+    var ts = at
+    while (store.readableDatabase.rawQuery("SELECT 1 FROM samples WHERE name = ? AND ts = ?", arrayOf(metric, ts.toString())).use { it.moveToFirst() }) ts += 1000
+    store.add(listOf(Metric(metric, value = value, timestampMs = ts)))
+    ts
+}
+
+/** Stores a rating of [day] at [at], but later than the day's last one, as the latest stamp counts, and inside the day. Returns its stamp. */
+internal suspend fun storeRating(ctx: Context, metric: String, value: Double, at: Long, day: DaySpan): Long = withContext(Dispatchers.IO) {
+    val store = SampleStore.get(ctx)
+    val last = store.readableDatabase.rawQuery(
+        "SELECT MAX(ts) FROM samples WHERE name = ? AND ts >= ? AND ts < ?", arrayOf(metric, (day.from * 1000).toString(), (day.to * 1000).toString()),
+    ).use { q -> if (q.moveToFirst()) q.getLong(0) else 0L }
+    val ts = minOf(maxOf(at, last + 1000), day.to * 1000 - 1000)
+    store.add(listOf(Metric(metric, value = value, timestampMs = ts)))
+    ts
+}
+
+/**
  * One thing logged on a day: [metric] is the sample (`moment_<kind>`, `mood_energy`, `mood_valence`, `mark_<slot>`) or "dose" (medication journal row [id]);
  * [v] a scale's 1..5. [end] (ms) = when it is thought to wear off, an estimate. [wait] = shown at once but not stored yet: its tile ignores taps until it is.
  */
-internal class DayEntry(val ts: Long, val metric: String, val v: Int? = null, val id: Int? = null, val end: Long? = null, val wait: Boolean = false)
+internal data class DayEntry(val ts: Long, val metric: String, val v: Int? = null, val id: Int? = null, val end: Long? = null, val wait: Boolean = false)
 
-/** The ring's day, epoch s: asleep stretches within the day, wake, pulse, walks and workouts (start, end, name); [bed] = when the night before began. */
-internal class DayBody(val sleep: List<Pair<Long, Long>>, val wake: Long?, val hr: List<Pair<Long, Double>>, val moves: List<Triple<Long, Long, String>>, val bed: Long? = null) {
+/** The ring's day, epoch s: asleep stretches within the day, wake, pulse, walks and workouts (start, end, name); [bed] = when the night before began; [read] false = the pulse did not load. */
+internal data class DayBody(val sleep: List<Pair<Long, Long>>, val wake: Long?, val hr: List<Pair<Long, Double>>, val moves: List<Triple<Long, Long, String>>, val bed: Long? = null, val read: Boolean = true) {
     // The pulse axis: the day's own range, at least 40 bpm wide, so a quiet day is not a flat line.
     val low = hr.minOfOrNull { it.second } ?: 46.0
     val span = maxOf((hr.maxOfOrNull { it.second } ?: low) - low, 40.0)
 }
 
-/** The day's entries, for My day and the sheet alike: moments from [d] (`/today` of [date]), scale taps and marks from the phone's store, doses from [journal]. */
+/**
+ * The day's entries, for My day and the sheet alike: scale taps, marks and moments from the phone's store, the moments only the server has from [d]
+ * (`/today` of [date]), doses from [journal].
+ */
 internal suspend fun dayEntries(ctx: Context, date: LocalDate, d: JsonObject?, journal: List<Entry>): List<DayEntry> {
-    val zone = ZoneId.systemDefault()
-    val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
-    // Scale taps and marks are not in `/today.moments`; a cancel (9; 2 for a mark) overwrote its tap in the store.
-    val taps = withContext(Dispatchers.IO) {
+    val day = DaySpan(date)
+    val stored = withContext(Dispatchers.IO) {
         SampleStore.get(ctx).readableDatabase.rawQuery(
-            "SELECT ts, name, value FROM samples WHERE ((name IN ('mood_energy', 'mood_valence') AND value <= 5) OR (name IN ('mark_1', 'mark_2', 'mark_3') AND value = 1)) AND ts >= ? AND ts < ? ORDER BY ts",
-            arrayOf(from.toString(), (from + 86_400_000).toString()),
-        ).use { q -> buildList { while (q.moveToNext()) add(DayEntry(q.getLong(0), q.getString(1), q.getInt(2).takeIf { !q.getString(1).startsWith("mark_") })) } }
+            "SELECT ts, name, value FROM samples WHERE (name IN ('mood_energy', 'mood_valence', 'mark_1', 'mark_2', 'mark_3') OR name GLOB 'moment_*') AND ts >= ? AND ts < ? ORDER BY ts",
+            arrayOf((day.from * 1000).toString(), (day.to * 1000).toString()),
+        ).use { q -> buildList { while (q.moveToNext()) add(Metric(q.getString(1), value = q.getDouble(2), timestampMs = q.getLong(0))) } }
+    }
+    // A cancel (9; 2 for a mark or a moment) overwrote its tap in the store.
+    val taps = stored.mapNotNull { m ->
+        val scale = m.name.startsWith("mood_")
+        if (m.value > if (scale) 5.0 else 1.0) null else DayEntry(m.timestampMs, m.name, if (scale) m.value.toInt() else null)
     }
     val now = d?.get("now").obj() // the latest dose of today and when it wears off
     val doses = journal.filter { it.date == date.toString() && it.kind == "medication" }.mapNotNull { e ->
         val t = runCatching { LocalTime.parse(e.value.orEmpty()) }.getOrNull() ?: return@mapNotNull null
-        fun ms(on: LocalDate, at: LocalTime) = on.atTime(at).atZone(zone).toInstant().toEpochMilli()
+        fun ms(on: LocalDate, at: LocalTime) = on.atTime(at).atZone(day.zone).toInstant().toEpochMilli()
         val end = now?.get("dose_end").str()?.takeIf { now?.get("dose").str() == e.value }?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
         DayEntry(ms(date, t), "dose", id = e.id, end = end?.let { ms(if (it > t) date else date.plusDays(1), it) })
     }
+    // What the store holds at a second, a cancel included, is newer than the server's answer.
+    val held = stored.mapTo(HashSet()) { it.name to it.timestampMs }
     val moments = (d?.get("moments") as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { m ->
         DayEntry(((m["ts"].num() ?: return@mapNotNull null) * 1000).toLong(), "moment_" + m["kind"].str().orEmpty())
-    }
+    }.filter { (it.metric to it.ts) !in held }
     return (taps + doses + moments).sortedBy { it.ts }
 }
 
 /** The ring's [date]; [d] = its `/today` (workouts). A failed call leaves its part empty. */
-internal suspend fun dayBody(ctx: Context, date: LocalDate, d: JsonObject?): DayBody {
-    val mid = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
-    val end = mid + 86_400
+internal suspend fun dayBody(ctx: Context, date: LocalDate, d: JsonObject?): DayBody = coroutineScope {
+    val day = DaySpan(date)
     fun session(j: JsonElement?) = j.obj()?.get("session").obj()?.let { s -> (s["start"].num() ?: return@let null).toLong() to (s["end"].num() ?: return@let null).toLong() }
-    val own = session(Api.sleep(ctx, date.toString()))
+    val ownNight = async { session(Api.sleep(ctx, date.toString())) }
     // The night that starts this evening belongs to the next wake date.
-    val next = if (date < LocalDate.now()) session(Api.sleep(ctx, date.plusDays(1).toString())) else null
-    val hr = (Api.hr(ctx, date).obj()?.get("points") as? JsonArray).orEmpty().mapNotNull { o ->
+    val nextNight = async { if (date < LocalDate.now()) session(Api.sleep(ctx, date.plusDays(1).toString())) else null }
+    val pulse = Api.hr(ctx, date).obj()
+    val hr = (pulse?.get("points") as? JsonArray).orEmpty().mapNotNull { o ->
         o.obj()?.let { p -> (p["t"].num() ?: return@let null).toLong() to (p["bpm"].num() ?: return@let null) }
     }.sortedBy { it.first }
     val moves = (d?.get("workouts") as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { w ->
         val s = w["start"].num()?.toLong() ?: return@mapNotNull null
         Triple(s, s + ((w["minutes"].num() ?: 0.0) * 60).toLong(), w["kind"].str().orEmpty().replaceFirstChar { it.uppercase() })
     }
-    return DayBody(
-        listOfNotNull(own, next).map { (a, b) -> maxOf(a, mid) to minOf(b, end) }.filter { it.first < it.second },
-        own?.second?.takeIf { it in mid until end }, hr, moves, own?.first,
+    val own = ownNight.await()
+    DayBody(
+        listOfNotNull(own, nextNight.await()).map { (a, b) -> maxOf(a, day.from) to minOf(b, day.to) }.filter { it.first < it.second },
+        own?.second?.takeIf { it in day.from until day.to }, hr, moves, own?.first, pulse != null,
     )
 }
 
 // ── Pure rules ─────────────────────────────────────────────────────────
 
-/** Where the lens comes to rest for [min] (minutes of the day): the 30-minute grid; on today ([now] set) a half hour later than now minus 15 is now itself. */
-internal fun settle(min: Float, now: Float?): Float {
-    val g = (min.coerceIn(0f, now ?: 1410f) / 30).roundToInt() * 30f
+/** Where the lens comes to rest for [min] (minutes of a day of [length]): the 30-minute grid; on today ([now] set) a half hour later than now minus 15 is now itself. */
+internal fun settle(min: Float, now: Float?, length: Float = 1440f): Float {
+    val g = (min.coerceIn(0f, now ?: (length - 30)) / 30).roundToInt() * 30f
     return if (now != null && g > now - 15) now else g
 }
 
@@ -234,7 +298,7 @@ internal fun labelLevels(xs: List<Float>, widths: List<Float>, max: Int): List<I
     return out.toList()
 }
 
-/** The part buttons: name, range from..to (minutes), where it takes the lens. The last is "Late" on an earlier day, "Now" on today. */
+/** The part buttons: name, range from..to (minutes of clock time, as all of these rules), where it takes the lens. The last is "Late" on an earlier day, "Now" on today. */
 internal class DayPart(val name: String, val from: Int, val to: Int, val at: Int)
 internal val PARTS = listOf(DayPart("Morning", 360, 720, 540), DayPart("Midday", 720, 840, 780), DayPart("Afternoon", 840, 1080, 960), DayPart("Evening", 1080, 1260, 1170), DayPart("Late", 1260, 1440, 1320))
 
@@ -270,8 +334,7 @@ private fun words(things: List<String>): (DayEntry) -> Pair<ImageVector, String>
     }
 }
 
-private fun minute(ms: Long, mid: Long) = (ms / 1000 - mid) / 60f
-private fun hhmm(min: Int) = clock(LocalTime.of(min / 60 % 24, min % 60))
+private fun LocalTime.minutes() = hour * 60 + minute
 
 /** Something the user said: a 2 dp stroke. It leads a row, 24 dp tall unless [modifier] says otherwise. */
 @Composable
@@ -297,13 +360,13 @@ internal fun EntryRow(icon: ImageVector, title: String, detail: String?, time: S
 }
 
 /** The day line in words: "Asleep 23:33 to 06:21, now 19:40, 13 entries, ring off 13:20 to 13:55". [off] as [ringOff] gives it; one that reaches now is only a late sync. */
-private fun dayText(b: DayBody?, mid: Long, now: Float, count: Int, off: List<Pair<Long, Long>>): String {
+private fun dayText(b: DayBody?, day: DaySpan, now: Float, count: Int, off: List<Pair<Long, Long>>): String {
     fun span(p: Pair<Long, Long>) = "${clock(p.first.toDouble())} to ${clock(p.second.toDouble())}"
-    val end = mid + (now * 60).toLong()
-    val today = now < 1440f
+    val end = day.from + (now * 60).toLong()
+    val today = now < day.length
     return (
-        b?.sleep.orEmpty().map { (a, z) -> "asleep " + span((if (a == mid) b?.bed ?: a else a) to z) } +
-            listOfNotNull(if (today) "now ${hhmm(now.toInt())}" else null, if (count == 1) "1 entry" else "$count entries") +
+        b?.sleep.orEmpty().map { (a, z) -> "asleep " + span((if (a == day.from) b?.bed ?: a else a) to z) } +
+            listOfNotNull(if (today) "now ${clock(day.clock(now))}" else null, if (count == 1) "1 entry" else "$count entries") +
             b?.moves.orEmpty().map { (a, z, n) -> "$n ${span(a to z)}" } +
             off.map { if (today && it.second == end) "no readings since ${clock(it.first.toDouble())}" else "ring off ${span(it)}" }
         ).joinToString(", ").replaceFirstChar { it.uppercase() }
@@ -324,12 +387,18 @@ private val TALL_HOUR = 90.dp
 
 /**
  * The day from midnight, one line for both places: night asleep thick, the waking day thinner, no reading a gap, a workout a crisp block, [now] the dot
- * (1440 = the day is over: no dot), the hours ahead a hairline; the notches of [entries] across it, the pulse and the hours below. The whole day in the
+ * (the day's length = it is over: no dot), the hours ahead a hairline; the notches of [entries] across it, the pulse and the hours below. The whole day in the
  * width; with [pos] (the minute in the middle) the tall one, [TALL_HOUR] an hour, whose notches carry their word and time ([things] names the marks).
  */
 @Composable
-internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBody?, modifier: Modifier = Modifier, things: List<String> = emptyList(), lens: String? = null, pos: (() -> Float)? = null) {
+internal fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: DayBody?, modifier: Modifier = Modifier, things: List<String> = emptyList(), lens: String? = null, pos: (() -> Float)? = null) {
     val tall = pos != null
+    val mid = day.from
+    val length = day.length
+    // Every hour of the day by its clock time (23 or 25 of them when the clocks change), on the small line every sixth.
+    val hours = remember(day, tall) {
+        (0..(length / 60).toInt()).map { h -> h * 60f to if (h * 60f == length) 24 else day.clock(h * 60f).hour }.filter { tall || it.second % 6 == 0 }
+    }
     val s = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val rows = remember(density, tall) { DayRows(density, tall) }
@@ -346,11 +415,11 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
     } else emptyList()
     val end = mid + (now * 60).toLong()
     val off = remember(body, end) { body?.let { b -> ringOff(b.hr.map { it.first }, b.sleep, mid, end) }.orEmpty() }
-    val desc = listOfNotNull(lens, dayText(body, mid, now, es.size, off)).joinToString(". ")
+    val desc = listOfNotNull(lens, dayText(body, day, now, es.size, off)).joinToString(". ")
     Spacer(
         modifier.fillMaxWidth().height(with(density) { rows.height.toDp() }).semantics { contentDescription = desc }.clipToBounds().drawBehind {
             val inset = 8.dp.toPx()
-            val ppm = if (tall) TALL_HOUR.toPx() / 60 else (size.width - 2 * inset) / 1440
+            val ppm = if (tall) TALL_HOUR.toPx() / 60 else (size.width - 2 * inset) / length
             val x0 = if (pos != null) size.width / 2 - pos() * ppm else inset
             val x = { m: Float -> x0 + m * ppm }
             val at = { t: Long -> x((t - mid) / 60f) }
@@ -358,16 +427,16 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
             val thick = (if (tall) 14 else 10).dp.toPx()
             val thin = (if (tall) 5 else 4).dp.toPx()
             val r = (if (tall) 7 else 6).dp.toPx()
-            val today = now < 1440f
+            val today = now < length
             fun line(a: Float, b: Float, color: Color, width: Float, cap: StrokeCap = StrokeCap.Butt) = drawLine(color, Offset(a, y), Offset(b, y), width, cap)
             // A short stretch still shows: at least 8 dp.
             fun wide(a: Float, b: Float) = 4.dp.toPx().let { h -> minOf(a, (a + b) / 2 - h) to maxOf(b, (a + b) / 2 + h) }
 
             // Nothing read yet is a hairline all day; else the hours ahead only.
             val known = !body?.hr.isNullOrEmpty()
-            if (!known) line(x(0f), x(1440f), s.outlineVariant, 2.dp.toPx(), StrokeCap.Round)
+            if (!known) line(x(0f), x(length), s.outlineVariant, 2.dp.toPx(), StrokeCap.Round)
             else {
-                if (today) line(x(now) + r + 5.dp.toPx(), maxOf(x(1440f), x(now) + r + 5.dp.toPx()), s.outlineVariant, 2.dp.toPx(), StrokeCap.Round)
+                if (today) line(x(now) + r + 5.dp.toPx(), maxOf(x(length), x(now) + r + 5.dp.toPx()), s.outlineVariant, 2.dp.toPx(), StrokeCap.Round)
                 line(x(0f) + if (body?.sleep?.firstOrNull()?.first == mid) thick / 2 else 0f, x(now), s.primary, thin) // square ends would show behind the round one
                 off.forEach { (a, b) -> wide(at(a), at(b)).let { (p, q) -> line(p, q, s.surfaceContainer, thin + 2) } }
             }
@@ -400,7 +469,7 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
             }
 
             // The notches stop short of the dot, so one logged just now stands beside it.
-            val xs = notchXs(es.map { minute(it.ts, mid) * ppm }, 4.dp.toPx(), if (today) now * ppm - r - 4.dp.toPx() else 1440 * ppm).map { x0 + it }
+            val xs = notchXs(es.map { day.minute(it.ts) * ppm }, 4.dp.toPx(), if (today) now * ppm - r - 4.dp.toPx() else length * ppm).map { x0 + it }
             val gap = 22.dp.toPx() // the notch's icon
             val levels = if (tall) labelLevels(xs, labels.map { gap + it.size.width + 4.dp.toPx() }, LEVELS) else emptyList()
             xs.forEach { drawRect(s.surfaceContainer, Offset(it - 3.dp.toPx(), y - 8.dp.toPx()), Size(6.dp.toPx(), 16.dp.toPx())) }
@@ -417,7 +486,7 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
                 }
                 // What lasts: a bracket from the notch, over the small line or under the tall one, ending in dots because its end is an estimate.
                 e.end?.let { until ->
-                    val xe = maxOf(x(minute(until, mid).coerceAtMost(1440f)), nx + 14.dp.toPx())
+                    val xe = maxOf(x(day.minute(until).coerceAtMost(length)), nx + 14.dp.toPx())
                     val by = if (tall) y + 15.dp.toPx() else y - 13.dp.toPx()
                     val k = 3.dp.toPx()
                     val path = Path().apply {
@@ -432,10 +501,10 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
                 }
             }
 
-            for (h in 0..24 step if (tall) 1 else 6) {
+            for ((m, h) in hours) {
                 val l = text.measure("%02d".format(h), small)
-                drawText(l, topLeft = Offset((x(h * 60f) - l.size.width / 2f).let { if (tall) it else it.coerceIn(0f, size.width - l.size.width) }, rows.hours)) // a large font would cut 00 and 24
-                if (tall) drawLine(s.outline, Offset(x(h * 60f), rows.hours - 5.dp.toPx()), Offset(x(h * 60f), rows.hours - 2.dp.toPx()), 1.dp.toPx())
+                drawText(l, topLeft = Offset((x(m) - l.size.width / 2f).let { if (tall) it else it.coerceIn(0f, size.width - l.size.width) }, rows.hours)) // a large font would cut 00 and 24
+                if (tall) drawLine(s.outline, Offset(x(m), rows.hours - 5.dp.toPx()), Offset(x(m), rows.hours - 2.dp.toPx()), 1.dp.toPx())
             }
         },
     )
@@ -444,22 +513,29 @@ internal fun DayLine(mid: Long, now: Float, entries: List<DayEntry>, body: DayBo
 // ── The Fill-in sheet ──────────────────────────────────────────────────
 
 /**
- * Fill in a day, all of it: Yesterday / Today (the server's [today] `/today` body), what its evening suggests, the tape under its lens with the chips
- * that log at the lens time, then the whole day ([DayForm]). It opens on [start] (0 Yesterday, 1 Today). Writes go to [scope] (outlives the sheet), so
- * a pending note or blood pressure is saved when the sheet closes. [journal] is what Today holds, [reloadJournal] reads it again. [onNote] saves a
- * NowCard note (key, text).
+ * Fill in a day, all of it: [last] or the day before it, what its evening suggests, the tape under its lens with the chips that log at the lens time,
+ * then the whole day ([DayForm]). It opens on [start] (1 = [last], 0 = the day before) and keeps these two dates while it is open: past midnight their
+ * names change, not the days. [today] is the `/today` body and [journal] the journal Today holds. Writes go to [writeScope], so a pending note or blood
+ * pressure is saved when the sheet closes. [onNote] saves a NowCard note (key, text) and says whether it worked.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MyDaySheet(
-    today: JsonObject, start: Int, journal: List<Entry>, things: List<String>, medTime: String, medStarted: String?, scope: CoroutineScope,
-    reloadJournal: suspend () -> List<Entry>, onNote: (String, String) -> Unit, onBreathe: () -> Unit, onDismiss: () -> Unit,
+    today: JsonObject, last: LocalDate, start: Int, journal: List<Entry>?, things: List<String>, medTime: String, medStarted: String?,
+    onNote: suspend (String, String) -> Boolean, onBreathe: () -> Unit, onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val serverDay = runCatching { LocalDate.parse(today["date"].str()) }.getOrDefault(LocalDate.now())
-    var day by remember(start) { mutableIntStateOf(start) }
-    val date = serverDay.minusDays(1L - day)
+    var chosen by remember(start) { mutableIntStateOf(start) }
+    val date = last.minusDays(1L - chosen)
+    var now by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalDate.now()
+            delay((DaySpan(now).to * 1000 - System.currentTimeMillis()).coerceIn(1, 20_000)) // short, as the clock of a delay stops while the phone sleeps
+        }
+    }
+    LifecycleResumeEffect(Unit) { now = LocalDate.now(); onPauseOrDispose {} }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
@@ -467,75 +543,84 @@ internal fun MyDaySheet(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = AppSpace.l).padding(bottom = AppSpace.xl),
             verticalArrangement = Arrangement.spacedBy(AppSpace.m),
         ) {
+            val names = remember(last, now) { listOf(dayLabel(last.minusDays(1)), dayLabel(last)) }
             Row(Modifier.fillMaxWidth().padding(horizontal = AppSpace.xs), verticalAlignment = Alignment.CenterVertically) {
                 Text("My day", style = AppType.title, modifier = Modifier.weight(1f))
-                Box(Modifier.width(200.dp)) { Segmented(listOf("Yesterday", "Today"), day) { if (it != day) { day = it; haptic.tick() } } }
+                Box(Modifier.width(200.dp)) { Segmented(names, chosen) { if (it != chosen) { chosen = it; haptic.tick() } } }
             }
             key(date) {
                 var entries by remember { mutableStateOf<List<DayEntry>?>(null) }
                 var body by remember { mutableStateOf<DayBody?>(null) }
-                var es by remember { mutableStateOf(journal.filter { it.date == date.toString() }) }
-                var loaded by remember { mutableStateOf(false) } // the form takes its note and blood pressure from the journal once, so it waits for it
+                var es by remember { mutableStateOf(journal.orEmpty().filter { it.date == date.toString() }) }
+                // The form takes its note and blood pressure from the journal once, so it waits for it; false = no journal came and none was saved.
+                var loaded by remember { mutableStateOf<Boolean?>(null) }
                 var pending by remember { mutableIntStateOf(0) }
                 var writes by remember { mutableIntStateOf(0) }
-                val lock = remember { Mutex() } // writes land in tap order: a scale's cancel before its new value
                 // A reload read before or during a write would drop that write's notch: it counts only if no write began or is on its way.
-                suspend fun reload(): JsonObject? {
+                suspend fun reload(): JsonObject? = coroutineScope {
                     val seen = writes
-                    val d = Api.today(ctx, date).obj()
-                    val j = reloadJournal()
-                    val read = dayEntries(ctx, date, d, j)
-                    if (pending == 0 && seen == writes) { entries = read; es = j.filter { it.date == date.toString() }; loaded = true }
-                    return d
+                    val answer = async { Api.today(ctx, date).obj() }
+                    val j = Api.journal(ctx, journalDays(date))?.let(::parseJournal) ?: journal
+                    val d = answer.await()
+                    val read = dayEntries(ctx, date, d, j.orEmpty())
+                    if (pending == 0 && seen == writes) {
+                        entries = read
+                        if (j != null) es = j.filter { it.date == date.toString() }
+                        loaded = j != null || loaded == true
+                    }
+                    d
                 }
                 LaunchedEffect(Unit) { val d = reload(); body = dayBody(ctx, date, d) }
-                fun write(block: suspend () -> Unit) {
+                fun write(store: suspend () -> Unit, send: suspend () -> Unit) {
                     pending++; writes++
-                    scope.launch { try { lock.withLock { block() } } finally { pending--; reload() } }
+                    writeScope.launch { try { inOrder(store, send) } finally { pending--; reload() } }
                 }
                 val failed = { Toast.makeText(ctx, "Not saved. Try again.", Toast.LENGTH_SHORT).show() }
                 // `/today.suggest` belongs to the wake date; what it suggests happened the evening before.
-                today["suggest"].obj()?.takeIf { today["date"].str() == date.plusDays(1).toString() }?.let { Suggestion(date.toString(), it, es, ::write) }
+                today["suggest"].obj()?.takeIf { today["date"].str() == date.plusDays(1).toString() }?.let { Suggestion(date.toString(), it, es) { b -> write({}, b) } }
                 DayFill(
-                    date, date == serverDay, entries.orEmpty(), body, things, ctx.hiddenTiles,
+                    date, date == now, entries.orEmpty(), body, things, ctx.hiddenTiles,
                     onAdd = { metric, v, at ->
-                        // On the tape at once; the write may wait for the one before it (a slow network).
+                        // On the tape at once; a dose waits for the server.
                         val e = DayEntry(at, metric, v, wait = true)
                         entries = entries.orEmpty() + e
-                        write {
+                        val value = v?.toDouble() ?: 1.0
+                        var ts = at
+                        write({
+                            if (metric != "dose") {
+                                ts = storeTap(ctx, metric, value, at)
+                                entries = entries.orEmpty().map { if (it === e) DayEntry(ts, metric, v) else it }
+                            }
+                        }) {
                             if (metric == "dose") {
                                 val hm = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
                                 val id = Api.addJournal(ctx, date.toString(), "medication", hm)
                                 entries = if (id == null) entries.orEmpty().filter { it !== e } else entries.orEmpty().map { if (it === e) DayEntry(at, "dose", id = id) else it }
                                 if (id == null) failed()
-                            } else {
-                                // A second already held for this metric (a cancel wins there) moves the entry on, as in FixTapDialog.
-                                var ts = at
-                                while (withContext(Dispatchers.IO) {
-                                        SampleStore.get(ctx).readableDatabase.rawQuery("SELECT 1 FROM samples WHERE name = ? AND ts = ?", arrayOf(metric, ts.toString())).use { it.moveToFirst() }
-                                    }) ts += 1000
-                                entries = entries.orEmpty().map { if (it === e) DayEntry(ts, metric, v) else it }
-                                if (v != null) pushSample(ctx, metric, v.toDouble(), ts) else mark(ctx, metric, ts, false)
-                            }
+                            } else pushSample(ctx, metric, value, ts)
                         }
                     },
                     onRemove = { e ->
                         entries = entries.orEmpty().filter { it !== e }
-                        write {
-                            when {
-                                e.metric == "dose" -> if (!Api.deleteJournal(ctx, e.id!!)) failed()
-                                e.v != null -> pushSample(ctx, e.metric, 9.0, e.ts)
-                                else -> mark(ctx, e.metric, e.ts, true)
-                            }
+                        val cancel = if (e.v != null) 9.0 else 2.0
+                        write({ if (e.metric != "dose") storeSamples(ctx, Metric(e.metric, value = cancel, timestampMs = e.ts)) }) {
+                            if (e.metric != "dose") pushSample(ctx, e.metric, cancel, e.ts) else if (!Api.deleteJournal(ctx, e.id!!)) failed()
                         }
                     },
                     nowCard = { f, close -> NowCard(f, today, { onNote("now_$f", it) }, { onDismiss(); onBreathe() }, close) },
                 )
-                if (loaded) DayForm(date.toString(), es, medTime, medStarted, scope, ::write) else Loading()
+                when (loaded) {
+                    true -> DayForm(date.toString(), es, medTime, medStarted) { b -> write({}, b) }
+                    false -> InsetCard { EmptyState(Icons.Rounded.CloudOff, "Could not load the rest of this day", "What you log above is kept on the phone.") }
+                    null -> Loading()
+                }
             }
         }
     }
 }
+
+/** `/journal?days=` that reaches back to [date]: 2 for yesterday, more for a sheet left open past midnight. */
+internal fun journalDays(date: LocalDate) = (ChronoUnit.DAYS.between(date, LocalDate.now()).toInt() + 1).coerceAtLeast(2)
 
 /**
  * The timed part of the sheet for one [date]: readout, tape and part buttons, then "I felt" and "I had". [entries] and [body] are drawn as they are;
@@ -550,19 +635,18 @@ internal fun DayFill(
     val haptic = LocalHapticFeedback.current
     val reduce = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
-    val mid = date.atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
-    fun clockNow() = ((System.currentTimeMillis() / 1000 - mid) / 60f).coerceIn(0f, 1440f)
+    val day = remember(date) { DaySpan(date) }
+    fun clockNow() = day.minute(System.currentTimeMillis()).coerceIn(0f, day.length)
     var nowMin by remember { mutableFloatStateOf(clockNow()) }
     val limit = if (today) nowMin else null
-    var pos by remember {
-        mutableFloatStateOf(if (today) nowMin else body?.wake?.let { ceil((it - mid) / 60f / 30) * 30 }?.coerceAtMost(1410f) ?: 720f)
-    }
+    fun atWake(wake: Long) = (ceil(day.minute(wake * 1000) / 30) * 30).coerceAtMost(day.length - 30)
+    var pos by remember { mutableFloatStateOf(if (today) nowMin else body?.wake?.let(::atWake) ?: day.minute(LocalTime.NOON)) }
     // Yesterday opens at wake: it may load after the sheet opened, so follow it until the lens is first moved.
     var touched by remember { mutableStateOf(false) }
-    LaunchedEffect(body?.wake) { if (!today && !touched) body?.wake?.let { pos = (ceil((it - mid) / 60f / 30) * 30).coerceAtMost(1410f) } }
+    LaunchedEffect(body?.wake) { if (!today && !touched) body?.wake?.let { pos = atWake(it) } }
     var exact by remember { mutableStateOf(false) } // a time picked in the dialog stays to the minute
     // Read through derivedStateOf: a drag frame recomposes the sheet only when the lens enters another slot; the tape reads [pos] when it draws.
-    val lens by remember { derivedStateOf { if (exact) pos else settle(pos, if (today) nowMin else null) } }
+    val lens by remember(today) { derivedStateOf { if (exact) pos else settle(pos, if (today) nowMin else null, day.length) } }
     val atNow = today && lens >= nowMin - 0.5f
     val atNowNow by rememberUpdatedState(atNow)
     LaunchedEffect(today) {
@@ -580,18 +664,19 @@ internal fun DayFill(
         job?.cancel()
         job = scope.launch {
             if (reduce) pos = to
-            else animate(pos, to, velocity, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessLow)) { v, _ -> pos = v.coerceIn(0f, limit ?: 1440f) }
+            else animate(pos, to, velocity, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessLow)) { v, _ -> pos = v.coerceIn(0f, limit ?: day.length) }
         }
     }
     // A tick each time the lens enters another half hour.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(today) {
         snapshotFlow { if (today && lens >= nowMin - 0.5f) -1f else floor(lens / 30) }.distinctUntilChanged().drop(1).collect { haptic.tick() }
     }
     var reply by remember { mutableStateOf<Pair<String, String>?>(null) } // the NowCard's feeling and the metric it answers
     LaunchedEffect(atNow) { if (!atNow) reply = null }
-    val lensEntries = entries.filter { inLens(minute(it.ts, mid), lens, atNow) }
+    val lensEntries = entries.filter { inLens(day.minute(it.ts), lens, atNow) }
     fun held(metric: String) = lensEntries.lastOrNull { it.metric == metric }
-    fun at(): Long = if (atNow) System.currentTimeMillis() / 1000 * 1000 else (mid + lens.toInt() * 60L) * 1000
+    // At now too it stays inside the day the sheet names, should midnight pass under the finger.
+    fun at(): Long = if (atNow) minOf(System.currentTimeMillis() / 1000, day.to - 1) * 1000 else (day.from + lens.toInt() * 60L) * 1000
     fun toggle(metric: String, v: Int? = null) {
         val old = held(metric)
         if (old != null) {
@@ -619,9 +704,9 @@ internal fun DayFill(
                     .padding(start = 14.dp, end = 14.dp, top = 5.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val m = lens.toInt()
-                Text(if (atNow) "Now" else "≈ " + hhmm(m), style = AppType.headline.copy(fontFamily = AppType.title.fontFamily, fontWeight = FontWeight.Bold), color = c.onTint)
-                Text(if (atNow) clock(LocalTime.now()) else partOfDay(m), style = AppType.footnote, color = c.onTint.copy(alpha = 0.85f))
+                val t = day.clock(lens)
+                Text(if (atNow) "Now" else "≈ " + clock(t), style = AppType.headline.copy(fontFamily = AppType.title.fontFamily, fontWeight = FontWeight.Bold), color = c.onTint)
+                Text(if (atNow) clock(LocalTime.now()) else partOfDay(t.minutes()), style = AppType.footnote, color = c.onTint.copy(alpha = 0.85f))
             }
             if (today && !atNow) Row(
                 Modifier.align(Alignment.BottomEnd).padding(end = AppSpace.s, bottom = 5.dp).clip(RoundedCornerShape(50))
@@ -632,12 +717,13 @@ internal fun DayFill(
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.tint, modifier = Modifier.size(16.dp))
             }
         }
-        Tape(mid, today, nowMin, { pos }, lens, atNow, entries, body, things, ::move, ::go)
+        Tape(day, today, nowMin, { pos }, lens, atNow, entries, body, things, ::move, ::go)
         // Part buttons.
         Row(Modifier.fillMaxWidth().padding(start = AppSpace.m, end = AppSpace.m, top = AppSpace.s, bottom = AppSpace.m), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val on = partOn(lens, atNow, today)
+            val on = partOn(day.clock(lens).minutes().toFloat(), atNow, today)
+            val nowClock = if (today) day.clock(nowMin).let { it.toSecondOfDay() / 60f } else null
             PARTS.forEachIndexed { i, p ->
-                val to = partTarget(i, limit)
+                val to = partTarget(i, nowClock)?.let { if (it == nowClock) nowMin else day.minute(LocalTime.ofSecondOfDay((it * 60).toLong())) }
                 val lit = on == i
                 Box(
                     Modifier.weight(1f).height(30.dp).graphicsLayer { alpha = if (to == null) 0.35f else 1f }
@@ -651,7 +737,7 @@ internal fun DayFill(
         }
     }
 
-    val where = if (atNow) "right now" else "around " + hhmm(lens.toInt())
+    val where = if (atNow) "right now" else "around " + clock(day.clock(lens))
     // Chosen when logged that day, with the time of the entry in the lens, else of the last one. A tap takes away only the entry in the lens.
     @Composable fun chip(metric: String, label: String, icon: ImageVector) {
         val e = held(metric) ?: entries.filter { it.metric == metric }.maxByOrNull { it.ts }
@@ -675,21 +761,18 @@ internal fun DayFill(
             intakes.forEach { (k, label, icon) -> chip(if (k == "dose") "dose" else "moment_$k", label, icon) }
         }
     }
-    if (picking) TimePickDialog(lensHhmm(lens), { picking = false }) { hm ->
+    if (picking) TimePickDialog(day.clock(lens).format(DateTimeFormatter.ofPattern("HH:mm")), { picking = false }) { hm ->
         picking = false
-        val t = LocalTime.parse(hm)
-        val m = t.hour * 60f + t.minute
+        val m = day.minute(LocalTime.parse(hm))
         if (today && m > nowMin) return@TimePickDialog Toast.makeText(ctx, "Pick a time earlier today.", Toast.LENGTH_SHORT).show()
         job?.cancel(); touched = true
         pos = m; exact = true
     }
 }
 
-private fun lensHhmm(min: Float) = "%02d:%02d".format(min.toInt() / 60 % 24, min.toInt() % 60)
-
 /** The day line sideways under the fixed lens: drag and fling to settle on the half hour, a tap brings that spot under the lens. */
 @Composable
-private fun Tape(mid: Long, today: Boolean, nowMin: Float, pos: () -> Float, lens: Float, atNow: Boolean, entries: List<DayEntry>, body: DayBody?, things: List<String>, move: (Float) -> Unit, go: (Float, Float) -> Unit) {
+private fun Tape(day: DaySpan, today: Boolean, nowMin: Float, pos: () -> Float, lens: Float, atNow: Boolean, entries: List<DayEntry>, body: DayBody?, things: List<String>, move: (Float) -> Unit, go: (Float, Float) -> Unit) {
     val s = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val rows = remember(density) { DayRows(density, true) }
@@ -698,27 +781,27 @@ private fun Tape(mid: Long, today: Boolean, nowMin: Float, pos: () -> Float, len
     val limit = if (today) nowMin else null
     var drag by remember { mutableFloatStateOf(0f) } // the lens while a finger moves it
     val decay = remember { exponentialDecay<Float>() }
-    val held = entries.count { inLens(minute(it.ts, mid), lens, atNow) }
+    val held = entries.count { inLens(day.minute(it.ts), lens, atNow) }
     Box(Modifier.fillMaxWidth()) {
         DayLine(
-            mid, if (today) nowMin else 1440f, entries, body,
+            day, if (today) nowMin else day.length, entries, body,
             Modifier
                 .draggable(
-                    rememberDraggableState { d -> drag = (drag - d / ppm).coerceIn(0f, limit ?: 1440f); move(drag) }, Orientation.Horizontal,
+                    rememberDraggableState { d -> drag = (drag - d / ppm).coerceIn(0f, limit ?: day.length); move(drag) }, Orientation.Horizontal,
                     onDragStarted = { drag = pos(); move(drag) },
                     onDragStopped = { v ->
                         val vm = -v / ppm
-                        go(settle(if (reduce) drag else decay.calculateTargetValue(drag, vm), limit), vm)
+                        go(settle(if (reduce) drag else decay.calculateTargetValue(drag, vm), limit, day.length), vm)
                     },
                 )
-                .pointerInput(limit) { detectTapGestures { o -> go(settle(pos() + (o.x - size.width / 2) / ppm, limit), 0f) } }
+                .pointerInput(limit) { detectTapGestures { o -> go(settle(pos() + (o.x - size.width / 2) / ppm, limit, day.length), 0f) } }
                 .semantics {
                     customActions = listOf(
-                        CustomAccessibilityAction("30 minutes earlier") { go(settle(lens - 30, limit), 0f); true },
-                        CustomAccessibilityAction("30 minutes later") { go(settle(lens + 30, limit), 0f); true },
+                        CustomAccessibilityAction("30 minutes earlier") { go(settle(lens - 30, limit, day.length), 0f); true },
+                        CustomAccessibilityAction("30 minutes later") { go(settle(lens + 30, limit, day.length), 0f); true },
                     )
                 },
-            things, (if (atNow) "Day line, lens at now" else "Day line, lens at ${hhmm(lens.toInt())}") + ", $held entries in the lens", pos,
+            things, (if (atNow) "Day line, lens at now" else "Day line, lens at ${clock(day.clock(lens))}") + ", $held entries in the lens", pos,
         )
         Spacer(
             Modifier.align(Alignment.TopCenter).size(46.dp, with(density) { rows.hours.toDp() } - 7.dp)

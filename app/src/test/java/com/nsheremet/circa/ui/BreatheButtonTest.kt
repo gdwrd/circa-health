@@ -49,7 +49,7 @@ class BreatheButtonTest {
 
     @Test fun replyCard() {
         var replyCalls = 0
-        show { NowCard("tired", JsonObject(emptyMap()), {}, { replyCalls++ }) {} }
+        show { NowCard("tired", JsonObject(emptyMap()), { true }, { replyCalls++ }) {} }
         rule.onNodeWithText("Breathe").performClick()
         assertEquals(1, replyCalls)
     }

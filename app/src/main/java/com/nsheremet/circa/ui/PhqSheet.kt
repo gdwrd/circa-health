@@ -1,10 +1,11 @@
 package com.nsheremet.circa.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
@@ -61,7 +62,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.lifecycleScope
+import com.nsheremet.circa.Metric
 import com.nsheremet.circa.pushSample
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -145,7 +146,6 @@ internal fun PhqScale(total: Int) {
 @Composable
 fun PhqSheet(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = (ctx as ComponentActivity).lifecycleScope // outlives the sheet, so a closed sheet still finishes its push
     val c = AppTheme.colors
     val haptic = LocalHapticFeedback.current
     val reduce = LocalReduceMotion.current
@@ -158,15 +158,20 @@ fun PhqSheet(onDismiss: () -> Unit) {
             e.obj()?.let { o -> o["ts"].num()?.toLong()?.let { it to (o["total"].num()?.toInt() ?: return@mapNotNull null) } }
         }?.maxByOrNull { it.first }
     }
-    fun answer(v: Int) {
+    // [p] = the question whose answer was tapped: only the one on the screen counts.
+    fun answer(p: Int, v: Int) {
+        if (p != page) return
         haptic.tick()
         answers[page] = v
         if (page == 8) {
-            val ts = System.currentTimeMillis()
+            val ts = System.currentTimeMillis() / 1000 * 1000 // as [pushSample] cuts it: the same row
             val total = answers.sum()
-            scope.launch {
-                pushSample(ctx, "phq9_total", total.toDouble(), ts)
-                pushSample(ctx, "phq9_item9", answers[8].toDouble(), ts)
+            val item9 = answers[8]
+            writeScope.launch {
+                inOrder({ storeSamples(ctx, Metric("phq9_total", value = total.toDouble(), timestampMs = ts), Metric("phq9_item9", value = item9.toDouble(), timestampMs = ts)) }) {
+                    pushSample(ctx, "phq9_total", total.toDouble(), ts)
+                    pushSample(ctx, "phq9_item9", item9.toDouble(), ts)
+                }
             }
         }
         page++
@@ -204,7 +209,7 @@ fun PhqSheet(onDismiss: () -> Unit) {
                     Text(ITEMS[p], style = AppType.title, modifier = Modifier.padding(bottom = AppSpace.s))
                     Group {
                         ANSWERS.forEachIndexed { v, a ->
-                            GroupRow(a, trailing = { if (answers[p] == v) Icon(Icons.Rounded.Check, "Chosen", tint = c.tint) }) { answer(v) }
+                            GroupRow(a, trailing = { if (answers[p] == v) Icon(Icons.Rounded.Check, "Chosen", tint = c.tint) }) { if (transition.currentState == EnterExitState.Visible) answer(p, v) } // a page still coming in takes no tap
                         }
                     }
                     Text(CREDIT, style = AppType.footnote, color = c.secondaryLabel, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s))
@@ -218,19 +223,24 @@ fun PhqSheet(onDismiss: () -> Unit) {
 private fun Result(total: Int, item9: Int, last: Pair<Long, Int>?) {
     val ctx = LocalContext.current
     val c = AppTheme.colors
+    var noBrowser by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(top = AppSpace.xl), verticalArrangement = Arrangement.spacedBy(AppSpace.l)) {
         if (item9 > 0) InsetCard(color = MaterialTheme.colorScheme.primaryContainer) {
             Text(SAFETY, style = AppType.headline, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l, bottom = AppSpace.m))
             Hairline(Modifier.padding(start = AppSpace.l))
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://findahelpline.com")))
+                    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://findahelpline.com"))) } catch (_: ActivityNotFoundException) { noBrowser = true }
                 }.padding(horizontal = AppSpace.l),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("findahelpline.com", style = AppType.headline, modifier = Modifier.weight(1f))
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
             }
+            if (noBrowser) Text(
+                "No browser on this phone. The address is findahelpline.com: open it on any other device.",
+                style = AppType.body, modifier = Modifier.padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l),
+            )
         }
         InsetCard {
             Column(Modifier.padding(AppSpace.l)) {

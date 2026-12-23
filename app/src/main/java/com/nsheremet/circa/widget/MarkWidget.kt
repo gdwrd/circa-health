@@ -5,7 +5,6 @@ import android.text.format.DateFormat
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -13,7 +12,6 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -40,9 +38,9 @@ import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.mark
 import java.util.Date
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val MARKED = longPreferencesKey("marked") // Glance state of this widget, not Prefs
-private val NAMES = stringPreferencesKey("names") // only the redraw trigger; the content reads Prefs
 private const val HOUR_MS = 60 * 60 * 1000L
 
 /**
@@ -82,23 +80,26 @@ class MarkWidget : GlanceAppWidget() {
         } }
     }
 
-    /** After the names changed. A live Glance session only recomposes when its state changes, so the names go in it too. */
-    suspend fun updateAll(context: Context) {
-        GlanceAppWidgetManager(context).getGlanceIds(MarkWidget::class.java).forEach { id ->
-            updateAppWidgetState(context, id) { it[NAMES] = context.markNames.joinToString("\n") }
-            update(context, id)
-        }
-    }
+    /** After the names changed. */
+    suspend fun updateAll(context: Context) = recolourWidgets(context)
 }
+
+private val marking = AtomicBoolean()
 
 class MarkAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val slot = context.markNames.indexOfFirst { it.isNotEmpty() } + 1
         if (slot == 0) return
-        val ts = System.currentTimeMillis()
-        mark(context, "mark_$slot", ts)
-        updateAppWidgetState(context, glanceId) { it[MARKED] = ts }
-        MarkWidget().update(context, glanceId)
+        if (!marking.compareAndSet(false, true)) return // the tap before it is still on its way
+        try {
+            val ts = System.currentTimeMillis()
+            // The answer first: the push may wait for the network.
+            updateAppWidgetState(context, glanceId) { it[MARKED] = ts }
+            MarkWidget().update(context, glanceId)
+            mark(context, "mark_$slot", ts)
+        } finally {
+            marking.set(false)
+        }
     }
 }
 

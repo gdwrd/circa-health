@@ -25,6 +25,7 @@ import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -64,10 +65,14 @@ class RingWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val d = runCatching { Json.parseToJsonElement(context.todayJson).jsonObject }.getOrNull()
-        val ms = context.todayJsonMs
-        provideContent { WidgetTheme { Content(d, ms) } }
+        provideContent { WidgetTheme {
+            currentState(STAMP) // a live session runs only this again: the snapshot is read here, not above
+            Content(runCatching { Json.parseToJsonElement(context.todayJson).jsonObject }.getOrNull(), context.todayJsonMs)
+        } }
     }
+
+    /** After a new snapshot. A member, so that every caller gets it in place of Glance's own `updateAll`, which leaves a live session as it is. */
+    suspend fun updateAll(context: Context) = recolourWidgets(context)
 }
 
 private const val STALE_MS = 2 * 60 * 60 * 1000L
