@@ -122,6 +122,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -318,10 +319,9 @@ internal fun partOn(min: Float, atNow: Boolean, today: Boolean): Int? {
     return i.takeIf { it >= 0 && !(today && it == PARTS.lastIndex) }
 }
 
-// ── The day line and the notch ─────────────────────────────────────────
+// ── The day and the notch ─────────────────────────────────────────
 
 /** An entry's plain icon and its word; [things] = the names of the marks. */
-@Composable
 private fun words(things: List<String>): (DayEntry) -> Pair<ImageVector, String> {
     return { e ->
         val k = e.metric.removePrefix("moment_")
@@ -340,7 +340,7 @@ private fun LocalTime.minutes() = hour * 60 + minute
 @Composable
 internal fun Notch(modifier: Modifier = Modifier) = Box(modifier.size(2.dp, 24.dp).background(MaterialTheme.colorScheme.onSurface, CircleShape))
 
-/** One entry of a day: the notch, a plain [icon], [title] over [detail], [time] at the end. [measured] = the ring or phone saw it, so the day line's workout block leads it. */
+/** One entry of a day: the notch, a plain [icon], [title] over [detail], [time] at the end. [measured] = the ring or phone saw it, so the block of the Day row leads it. */
 @Composable
 internal fun EntryRow(icon: ImageVector, title: String, detail: String?, time: String, measured: Boolean = false, onTap: (() -> Unit)? = null) {
     val s = MaterialTheme.colorScheme
@@ -359,7 +359,7 @@ internal fun EntryRow(icon: ImageVector, title: String, detail: String?, time: S
     }
 }
 
-/** The day line in words: "Asleep 23:33 to 06:21, now 19:40, 13 entries, ring off 13:20 to 13:55". [off] as [ringOff] gives it; one that reaches now is only a late sync. */
+/** The day in words: "Asleep 23:33 to 06:21, now 19:40, 13 entries, ring off 13:20 to 13:55". [off] as [ringOff] gives it; one that reaches now is only a late sync. */
 private fun dayText(b: DayBody?, day: DaySpan, now: Float, count: Int, off: List<Pair<Long, Long>>): String {
     fun span(p: Pair<Long, Long>) = "${clock(p.first.toDouble())} to ${clock(p.second.toDouble())}"
     val end = day.from + (now * 60).toLong()
@@ -372,61 +372,129 @@ private fun dayText(b: DayBody?, day: DaySpan, now: Float, count: Int, off: List
         ).joinToString(", ").replaceFirstChar { it.uppercase() }
 }
 
-/** Heights of the day line in px, top to bottom: the line itself at [y], the names under it, the pulse, the hours. The text rows grow with the font size. */
-private class DayRows(d: Density, tall: Boolean) {
+/** What the finger finds at minute [min] of the day: the minute the guide stands at, and the reading there with what was going on, "15:10 · 92 bpm · Walk". */
+internal fun dayAt(min: Float, day: DaySpan, body: DayBody, off: List<Pair<Long, Long>>, end: Long): Pair<Float, String> {
+    val at = minOf(day.from + (min * 60).toLong(), end)
+    val hole = off.firstOrNull { at in it.first..it.second }
+    val read = if (hole == null) body.hr.minByOrNull { abs(it.first - at) }?.takeIf { abs(it.first - at) <= 600 } else null
+    val t = read?.first ?: at
+    val what = listOfNotNull(
+        read?.let { "${it.second.roundToInt()} bpm" },
+        hole?.let { (a, b) -> if (b == end) "no readings since ${clock(a.toDouble())}" else "ring off ${clock(a.toDouble())}–${clock(b.toDouble())}" },
+        if (body.sleep.any { t in it.first..it.second }) "asleep" else body.moves.firstOrNull { t in it.first..it.second }?.third,
+    ).ifEmpty { listOf("no reading") }
+    return (t - day.from) / 60f to (listOf(clock(t.toDouble())) + what).joinToString(" · ")
+}
+
+/** The entry at [i] of [es] in words, with its neighbours when they are within ten minutes: "18:00 Energy 3 · 18:01 Mood 3". */
+internal fun loggedAt(es: List<DayEntry>, i: Int, word: (DayEntry) -> String): String =
+    (i - 1..i + 1).mapNotNull(es::getOrNull).filter { abs(it.ts - es[i].ts) <= 600_000 }.groupBy { clock(it.ts / 1000.0) }
+        .map { (time, e) -> "$time " + e.joinToString(", ", transform = word) }.joinToString(" · ")
+
+/**
+ * The day on Today, in three rows on one axis: the pulse, what the ring saw (worded blocks) and one notch per thing logged. [now] = minutes since midnight,
+ * the day's length = it is over; [ringOff] = the server says the ring is off at this moment. A tap over the notches gives its entry to [onEntry].
+ */
+@Composable
+internal fun DayChart(day: DaySpan, now: Float, entries: List<DayEntry>, body: DayBody?, things: List<String>, ringOff: Boolean, modifier: Modifier = Modifier, onEntry: (DayEntry) -> Unit) {
+    val es = remember(entries) { entries.sortedBy { it.ts } }
+    val b = body ?: DayBody(emptyList(), null, emptyList(), emptyList(), read = false)
+    val end = day.from + (now * 60).toLong()
+    val off = remember(body, end) { ringOff(b.hr.map { it.first }, b.sleep, day.from, end) }
+    fun x(min: Float) = (min / day.length).coerceIn(0f, 1f)
+    val xs = es.map { x(day.minute(it.ts)) }
+    val step = remember { floatArrayOf(0f) } // how far apart the notches stand, as they were drawn: a finger finds the one it sees
+    val panels = remember(body, off, es) {
+        fun x(s: Long) = x((s - day.from) / 60f)
+        // A null in every hole, so that the line breaks there.
+        val pulse = b.hr.flatMapIndexed { i, (t, bpm) -> listOfNotNull(if (i > 0 && t - b.hr[i - 1].first > 1200) At(x(t), null) else null, At(x(t), bpm)) }
+        val blocks = b.sleep.map { (a, z) -> Block(x(a), x(z), Tone.PALE, "Asleep") } +
+            off.map { (a, z) -> Block(x(a), x(z), Tone.OFF, if (z == end && day.length > now && !ringOff) "no readings" else "ring off") } +
+            b.moves.map { (a, z, name) -> Block(x(a), x(z), Tone.TERTIARY, name) }
+        listOfNotNull(
+            if (pulse.isEmpty()) null else Panel(56.dp, Scale(b.low, b.low + b.span, listOf(YLabel(b.low + b.span / 2, "Heart")))) {
+                line(pulse, width = 1.5.dp)
+                highLow(pulse) { "${whole(it.y!!)} bpm" }
+            },
+            if (blocks.isEmpty()) null else Panel(20.dp, laneScale(listOf("Day"), under = true)) { blocks(blocks) },
+            Panel(20.dp, laneScale(listOf("You logged"), listOf("${es.size}"))) {
+                step[0] = 4.dp.toPx() / area.width
+                notches(xs)
+            },
+        )
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
+        if (b.hr.isEmpty()) EmptyPlot(if (b.read) "No heart rate readings yet" else "The ring's readings could not be loaded")
+        if (b.hr.isEmpty() && b.sleep.isEmpty() && b.moves.isEmpty() && es.isEmpty()) return@Column
+        val word = words(things)
+        val chosen = remember { intArrayOf(-1) } // the notch under the finger; the plot calls [read] just before [onTap]
+        Plot(
+            dayText(body, day, now, es.size, off) + if (b.hr.isEmpty()) "" else ", heart rate ${whole(b.hr.minOf { it.second })} to ${whole(b.hr.maxOf { it.second })}",
+            panels, listOf(0, 6, 12, 18).map { Tick(x(day.minute(LocalTime.of(it, 0))), clockHour(it)) } + Tick(1f, clockHour(24)),
+            lines = if (now < day.length) listOf(VLine(x(now), "now", now = true)) else emptyList(), rest = "Tap or drag to see what was when",
+            read = { at, y ->
+                // The row of notches is the lowest: its share of the height, and the hours under it, belong to it.
+                val shown = notchXs(xs, step[0], 1f)
+                chosen[0] = if (y < when (panels.size) { 3 -> 0.8f; 2 -> 0.65f; else -> 0f }) -1 else shown.indices.minByOrNull { abs(shown[it] - at) } ?: -1
+                if (chosen[0] >= 0) Reading(shown[chosen[0]], loggedAt(es, chosen[0]) { word(it).second })
+                else dayAt(at * day.length, day, b, off, end).let { (m, text) -> Reading(x(m), text) }
+            },
+            onTap = { es.getOrNull(chosen[0])?.let(onEntry) },
+        )
+    }
+}
+
+/** Heights of the tape in px, top to bottom: the line itself at [y], the names under it, the pulse, the hours. The text rows grow with the font size. */
+private class DayRows(d: Density) {
     val row = with(d) { 16.sp.toPx() }
-    val y = with(d) { if (tall) 18.dp.toPx() + LEVELS * row else 18.dp.toPx() }
-    val names = y + with(d) { (if (tall) 20 else 9).dp.toPx() }
+    val y = with(d) { 18.dp.toPx() + LEVELS * row }
+    val names = y + with(d) { 20.dp.toPx() }
     val pulse = names + row + with(d) { 2.dp.toPx() }
-    val pulseEnd = pulse + with(d) { (if (tall) 40 else 26).dp.toPx() }
-    val hours = pulseEnd + with(d) { (if (tall) 8 else 4).dp.toPx() }
+    val pulseEnd = pulse + with(d) { 40.dp.toPx() }
+    val hours = pulseEnd + with(d) { 8.dp.toPx() }
     val height = hours + row
 }
-private const val LEVELS = 4 // rows of words over the tall line
+private const val LEVELS = 4 // rows of words over the line
 private val TALL_HOUR = 90.dp
 
 /**
- * The day from midnight, one line for both places: night asleep thick, the waking day thinner, no reading a gap, a workout a crisp block, [now] the dot
- * (the day's length = it is over: no dot), the hours ahead a hairline; the notches of [entries] across it, the pulse and the hours below. The whole day in the
- * width; with [pos] (the minute in the middle) the tall one, [TALL_HOUR] an hour, whose notches carry their word and time ([things] names the marks).
+ * The day from midnight as the sheet's tape, [TALL_HOUR] an hour with the minute [pos] in the middle: night asleep thick, the waking day thinner, no reading
+ * a gap, a workout a crisp block, [now] the dot (the day's length = it is over: no dot), the hours ahead a hairline; the notches of [entries] across it with
+ * their word and time ([things] names the marks), the pulse and the hours below. [lens] is said before the day in words.
  */
 @Composable
-internal fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: DayBody?, modifier: Modifier = Modifier, things: List<String> = emptyList(), lens: String? = null, pos: (() -> Float)? = null) {
-    val tall = pos != null
+private fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: DayBody?, modifier: Modifier, things: List<String>, lens: String, pos: () -> Float) {
     val mid = day.from
     val length = day.length
-    // Every hour of the day by its clock time (23 or 25 of them when the clocks change), on the small line every sixth.
-    val hours = remember(day, tall) {
-        (0..(length / 60).toInt()).map { h -> h * 60f to if (h * 60f == length) 24 else day.clock(h * 60f).hour }.filter { tall || it.second % 6 == 0 }
-    }
+    // Every hour of the day by its clock time (23 or 25 of them when the clocks change).
+    val hours = remember(day) { (0..(length / 60).toInt()).map { h -> h * 60f to if (h * 60f == length) 24 else day.clock(h * 60f).hour } }
     val s = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val rows = remember(density, tall) { DayRows(density, tall) }
+    val rows = remember(density) { DayRows(density) }
     val text = rememberTextMeasurer(cacheSize = 64) // every label of a drag frame comes from the cache
     val small = AppType.tab.copy(color = s.onSurfaceVariant)
     val es = remember(entries) { entries.sortedBy { it.ts } }
     val word = words(things)
-    val icons = if (tall) es.map { rememberVectorPainter(word(it).first) } else emptyList()
-    val labels = if (tall) es.map { e ->
+    val icons = es.map { rememberVectorPainter(word(it).first) }
+    val labels = es.map { e ->
         text.measure(buildAnnotatedString {
             withStyle(SpanStyle(color = s.onSurface, fontWeight = FontWeight.SemiBold)) { append(word(e).second) }
             append(" " + clock(e.ts / 1000.0))
         }, small)
-    } else emptyList()
+    }
     val end = mid + (now * 60).toLong()
     val off = remember(body, end) { body?.let { b -> ringOff(b.hr.map { it.first }, b.sleep, mid, end) }.orEmpty() }
-    val desc = listOfNotNull(lens, dayText(body, day, now, es.size, off)).joinToString(". ")
+    val desc = "$lens. " + dayText(body, day, now, es.size, off)
     Spacer(
         modifier.fillMaxWidth().height(with(density) { rows.height.toDp() }).semantics { contentDescription = desc }.clipToBounds().drawBehind {
-            val inset = 8.dp.toPx()
-            val ppm = if (tall) TALL_HOUR.toPx() / 60 else (size.width - 2 * inset) / length
-            val x0 = if (pos != null) size.width / 2 - pos() * ppm else inset
+            val ppm = TALL_HOUR.toPx() / 60
+            val x0 = size.width / 2 - pos() * ppm
             val x = { m: Float -> x0 + m * ppm }
             val at = { t: Long -> x((t - mid) / 60f) }
             val y = rows.y
-            val thick = (if (tall) 14 else 10).dp.toPx()
-            val thin = (if (tall) 5 else 4).dp.toPx()
-            val r = (if (tall) 7 else 6).dp.toPx()
+            val thick = 14.dp.toPx()
+            val thin = 5.dp.toPx()
+            val r = 7.dp.toPx()
             val today = now < length
             fun line(a: Float, b: Float, color: Color, width: Float, cap: StrokeCap = StrokeCap.Butt) = drawLine(color, Offset(a, y), Offset(b, y), width, cap)
             // A short stretch still shows: at least 8 dp.
@@ -445,7 +513,7 @@ internal fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: Da
 
             // The names under the line; one that would run into the last is left out.
             var edge = Float.NEGATIVE_INFINITY
-            (off.filter { !today || it.second < end }.map { (a, b) -> (at(a) + at(b)) / 2 to "ring off" } + if (tall) body?.moves.orEmpty().map { (a, b, n) -> (at(a) + at(b)) / 2 to n } else emptyList())
+            (off.filter { !today || it.second < end }.map { (a, b) -> (at(a) + at(b)) / 2 to "ring off" } + body?.moves.orEmpty().map { (a, b, n) -> (at(a) + at(b)) / 2 to n })
                 .sortedBy { it.first }.forEach { (cx, name) ->
                     val l = text.measure(name, small)
                     if (cx - l.size.width / 2f < edge) return@forEach
@@ -471,40 +539,40 @@ internal fun DayLine(day: DaySpan, now: Float, entries: List<DayEntry>, body: Da
             // The notches stop short of the dot, so one logged just now stands beside it.
             val xs = notchXs(es.map { day.minute(it.ts) * ppm }, 4.dp.toPx(), if (today) now * ppm - r - 4.dp.toPx() else length * ppm).map { x0 + it }
             val gap = 22.dp.toPx() // the notch's icon
-            val levels = if (tall) labelLevels(xs, labels.map { gap + it.size.width + 4.dp.toPx() }, LEVELS) else emptyList()
+            val levels = labelLevels(xs, labels.map { gap + it.size.width + 4.dp.toPx() }, LEVELS)
             xs.forEach { drawRect(s.surfaceContainer, Offset(it - 3.dp.toPx(), y - 8.dp.toPx()), Size(6.dp.toPx(), 16.dp.toPx())) }
             es.forEachIndexed { i, e ->
                 val nx = xs[i]
-                val level = levels.getOrNull(i)
+                val level = levels[i]
                 val top = if (level != null) y - 10.dp.toPx() - (level + 1) * rows.row else y - 9.dp.toPx()
-                val bottom = y + (if (tall) 10 else 9).dp.toPx()
+                val bottom = y + 10.dp.toPx()
                 drawLine(s.onSurface, Offset(nx, top), Offset(nx, bottom), 2.dp.toPx(), StrokeCap.Round)
                 if (level != null) {
                     val icon = 13.dp.toPx()
                     translate(nx + 6.dp.toPx(), top + (rows.row - icon) / 2) { with(icons[i]) { draw(Size(icon, icon), colorFilter = ColorFilter.tint(s.onSurface)) } }
                     drawText(labels[i], topLeft = Offset(nx + gap, top + (rows.row - labels[i].size.height) / 2))
                 }
-                // What lasts: a bracket from the notch, over the small line or under the tall one, ending in dots because its end is an estimate.
+                // What lasts: a bracket from the notch under the line, ending in dots because its end is an estimate.
                 e.end?.let { until ->
                     val xe = maxOf(x(day.minute(until).coerceAtMost(length)), nx + 14.dp.toPx())
-                    val by = if (tall) y + 15.dp.toPx() else y - 13.dp.toPx()
+                    val by = y + 15.dp.toPx()
                     val k = 3.dp.toPx()
                     val path = Path().apply {
-                        moveTo(nx, if (tall) bottom else top)
-                        lineTo(nx, if (tall) by - k else by + k)
+                        moveTo(nx, bottom)
+                        lineTo(nx, by - k)
                         quadraticTo(nx, by, nx + k, by)
                         lineTo(xe - 11.dp.toPx(), by)
                     }
                     drawPath(path, s.onSurface, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
                     repeat(3) { drawCircle(s.onSurface, 0.75.dp.toPx(), Offset(xe - it * 3.5.dp.toPx(), by)) }
-                    if (tall) text.measure("c. " + clock(until / 1000.0), small).let { drawText(it, topLeft = Offset(xe + 5.dp.toPx(), by - it.size.height / 2f)) }
+                    text.measure("c. " + clock(until / 1000.0), small).let { drawText(it, topLeft = Offset(xe + 5.dp.toPx(), by - it.size.height / 2f)) }
                 }
             }
 
             for ((m, h) in hours) {
                 val l = text.measure("%02d".format(h), small)
-                drawText(l, topLeft = Offset((x(m) - l.size.width / 2f).let { if (tall) it else it.coerceIn(0f, size.width - l.size.width) }, rows.hours)) // a large font would cut 00 and 24
-                if (tall) drawLine(s.outline, Offset(x(m), rows.hours - 5.dp.toPx()), Offset(x(m), rows.hours - 2.dp.toPx()), 1.dp.toPx())
+                drawText(l, topLeft = Offset(x(m) - l.size.width / 2f, rows.hours))
+                drawLine(s.outline, Offset(x(m), rows.hours - 5.dp.toPx()), Offset(x(m), rows.hours - 2.dp.toPx()), 1.dp.toPx())
             }
         },
     )
@@ -775,7 +843,7 @@ internal fun DayFill(
 private fun Tape(day: DaySpan, today: Boolean, nowMin: Float, pos: () -> Float, lens: Float, atNow: Boolean, entries: List<DayEntry>, body: DayBody?, things: List<String>, move: (Float) -> Unit, go: (Float, Float) -> Unit) {
     val s = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val rows = remember(density) { DayRows(density, true) }
+    val rows = remember(density) { DayRows(density) }
     val reduce = LocalReduceMotion.current
     val ppm = with(density) { TALL_HOUR.toPx() } / 60
     val limit = if (today) nowMin else null

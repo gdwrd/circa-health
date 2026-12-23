@@ -66,7 +66,19 @@ import com.nsheremet.circa.Prefs.notificationAccess
 import com.nsheremet.circa.bookmark
 import com.nsheremet.circa.Prefs.markNames
 import com.nsheremet.circa.widget.MarkWidget
+import androidx.compose.ui.draw.drawBehind
 import java.time.Instant
+import kotlin.math.ceil
+import kotlin.math.floor
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import java.time.ZoneId
 import com.nsheremet.circa.plays
 import androidx.activity.compose.BackHandler
@@ -86,10 +98,7 @@ import com.nsheremet.circa.Prefs.todayJsonMs
 import com.nsheremet.circa.widget.RingWidget
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.graphics.PathEffect
 import com.nsheremet.circa.Prefs.suggestDismissed
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -100,7 +109,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -486,10 +494,10 @@ private fun Hero(d: JsonObject, n: Int, said: Int?, report: ReportCard?, usual: 
             Modifier.fillMaxWidth().clip(AppShape.card).clickable(onClickLabel = "Why this score", onClick = onWhy).padding(vertical = AppSpace.s),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpace.l),
         ) {
-            // The ring's own spring is the reveal after a guess; your dot marks what you said. Calm mode: the word, no figure.
+            // The ring's own spring is the reveal after a guess. Calm mode: the word, no figure.
             ScoreRing(
                 (score ?: 0) / 100f, Modifier.size(150.dp), if (score == null) RingState.EMPTY else if (n < 14) RingState.LEARNING else sure ?: RingState.SOLID,
-                nights = n, animate = !calm, mark = said?.let { it / 100f },
+                nights = n, animate = !calm,
                 label = "Readiness, ${if (calm) calmWord("readiness", score) else spokenScore(score, sure)}" + if (n < 14) ", learning your normal, $n of 14 nights" else "",
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -579,7 +587,7 @@ private fun Vitals(d: JsonObject, past: Map<String, List<Double>>, temps: List<D
         Group {
             listOf(Triple("rhr", "Resting heart rate", "bpm"), Triple("hrv", "HRV", "ms")).forEach { (k, name, unit) ->
                 val v = inputs?.get(k).num()?.roundToInt()
-                BandRow(name, v?.toDouble(), v?.toString() ?: "—", unit, usualRange(past.getValue(k))) { open(k) }
+                BandRow(name, v?.toDouble(), v?.toString() ?: "—", unit, usualRange(past.getValue(k)), limits = k == "rhr") { open(k) }
             }
             // `/today` sends null without a temperature ring, so nothing draws.
             d["temp"].obj()?.get("median").num()?.let { t ->
@@ -590,10 +598,7 @@ private fun Vitals(d: JsonObject, past: Map<String, List<Double>>, temps: List<D
             val bpm = now?.get("hr").num()?.roundToInt()
             GroupRow(
                 "Heart rate", if (hr == null) "Today's readings could not be loaded" else if (hr.isEmpty()) "No readings yet today" else "Today ${whole(hr.min())}–${whole(hr.max())}",
-                value = bpm?.let { "$it bpm" } ?: "—", trailing = if (hr.isNullOrEmpty()) null else ({
-                    Sparkline(hr, null)
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AppTheme.colors.secondaryLabel)
-                }),
+                value = bpm?.let { "$it bpm" } ?: "—",
             ) { ctx.openLink("body", "heart") }
             val st = d["stress"].obj()
             val most = listOf("restored", "relaxed", "engaged", "stressed").filter { (st?.get(it).num() ?: 0.0) > 0 }.maxByOrNull { st?.get(it).num() ?: 0.0 }
@@ -623,8 +628,8 @@ private fun SetupCard(ring: Boolean, server: Boolean, you: Boolean, onOpen: (Str
     }
 }
 
-/** One My day line; [measured] = the ring or phone saw it, not something logged. [onTap] null = not tappable. */
-private class DayRow(val ms: Long, val title: String, val detail: String?, val icon: ImageVector, val measured: Boolean = false, val onTap: (() -> Unit)? = null)
+/** One My day line; [entry] = what was logged, null when the ring or phone saw it. [onTap] null = not tappable. */
+private class DayRow(val ms: Long, val title: String, val detail: String?, val icon: ImageVector, val entry: DayEntry? = null, val onTap: (() -> Unit)? = null)
 
 /**
  * Fix one tap: [label] and the time as the title, then "Change time" (the cancel value [cancel] at [tsMs], [value] at the picked time the same day,
@@ -675,11 +680,11 @@ private fun FixTapDialog(label: String, metric: String, tsMs: Long, value: Doubl
 }
 
 /**
- * My day, one card: the day line, in the [evening] a workout the ring saw and nobody confirmed, today's last entries (the rest open in place), the day
- * facts as chips and the one Fill in button. The line and the button open the sheet ([onFill]). [at] = the time (ms) it is drawn for; [stored] reads the
+ * My day, one card: the day in three rows, in the [evening] a workout the ring saw and nobody confirmed, today's last entries (the rest open in place), the day
+ * facts as chips and the one Fill in button. A tap on a notch brings its row in the list into view, the button opens the sheet ([onFill]). [at] = the time (ms) it is drawn for; [stored] reads the
  * entries again from the phone's store, [reload] everything.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Long, stored: suspend () -> Unit, reload: () -> Unit, onFill: () -> Unit) {
     val c = AppTheme.colors
@@ -705,22 +710,22 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
         when {
             e.metric.startsWith("mark_") -> {
                 val label = things.getOrNull(e.metric.removePrefix("mark_").toInt() - 1)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                DayRow(e.ts, label, null, Icons.Rounded.Flag, onTap = fixTap(label, e.metric, e.ts, 1.0, 2.0))
+                DayRow(e.ts, label, null, Icons.Rounded.Flag, e, onTap = fixTap(label, e.metric, e.ts, 1.0, 2.0))
             }
             e.v != null -> {
                 val label = (if (e.metric == "mood_energy") "Energy " else "Mood ") + e.v
-                DayRow(e.ts, label, null, Icons.Rounded.LinearScale, onTap = fixTap(label, e.metric, e.ts, e.v.toDouble(), 9.0))
+                DayRow(e.ts, label, null, Icons.Rounded.LinearScale, e, onTap = fixTap(label, e.metric, e.ts, e.v.toDouble(), 9.0))
             }
             e.metric == "dose" -> DayRow(
                 e.ts, "Dose", now?.get("dose_end").str()?.takeIf { Instant.ofEpochMilli(e.ts).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm")) == now?.get("dose").str() }?.let { "Active until c. ${clock(it)}" },
-                Icons.Rounded.Medication, onTap = onFill,
+                Icons.Rounded.Medication, e, onTap = onFill,
             )
-            else -> DayRow(e.ts, intakeLabel(k), null, FEELING_ICONS[k] ?: had[k] ?: Icons.Rounded.HorizontalRule, onTap = fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
+            else -> DayRow(e.ts, intakeLabel(k), null, FEELING_ICONS[k] ?: had[k] ?: Icons.Rounded.HorizontalRule, e, onTap = fixTap(intakeLabel(k), e.metric, e.ts, 1.0, 2.0))
         }
     } +
         workouts.mapNotNull { w ->
             val s = w["start"].num() ?: return@mapNotNull null
-            DayRow(s.toLong() * 1000, w["kind"].str().orEmpty().replaceFirstChar { it.uppercase() }, w["minutes"].num()?.roundToInt()?.let { duration(it) }, Icons.Rounded.FitnessCenter, measured = true)
+            DayRow(s.toLong() * 1000, w["kind"].str().orEmpty().replaceFirstChar { it.uppercase() }, w["minutes"].num()?.roundToInt()?.let { duration(it) }, Icons.Rounded.FitnessCenter)
         }
     ).sortedBy { it.ms }
     val facts = today.filter { it.kind != "medication" && it.kind != "breathe" && it.note != "auto" }
@@ -731,24 +736,30 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
     } else emptyList()
 
     val nowS = at() / 1000
-    val logged = lines.count { !it.measured }
     val offSince = d["wear"].obj()?.get("off_since").num()
     // A hole that reaches now is only a late sync, unless the server says the ring is off.
     val off = body?.let { b -> ringOff(b.hr.map { it.first }, b.sleep, day.from, minOf(nowS, day.to)).filter { it.second < nowS }.sumOf { it.second - it.first } / 60 }?.toInt() ?: 0
-    val note = listOfNotNull(
-        if (logged > 0) "$logged logged" else null,
-        if (offSince != null) "ring off since ${clock(offSince)}" else if (off > 0) "ring off ${duration(off)}" else null,
-    ).joinToString(" · ").replaceFirstChar { it.uppercase() }
+    val note = if (offSince != null) "Ring off since ${clock(offSince)}" else if (off > 0) "Ring off ${duration(off)}" else ""
+    var all by rememberSaveable { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<DayEntry?>(null) } // the notch just tapped: its row comes into view and is marked for two seconds
+    val row = remember { BringIntoViewRequester() }
+    val room = with(LocalDensity.current) { (56.dp + LocalBottomBar.current).toPx() } // the row and the toolbar it would stand behind
+    LaunchedEffect(picked) {
+        if (picked == null) return@LaunchedEffect
+        withFrameNanos {} // the row may only now be in the list
+        row.bringIntoView(Rect(0f, 0f, 1f, room))
+        delay(2000)
+        picked = null
+    }
     InsetCard {
         Row(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.l), horizontalArrangement = Arrangement.spacedBy(AppSpace.m)) {
             Text("My day", style = AppType.headline, modifier = Modifier.alignByBaseline().semantics { heading() })
             Text(note, style = AppType.footnote, color = c.secondaryLabel, textAlign = TextAlign.End, modifier = Modifier.weight(1f).alignByBaseline())
         }
-        DayLine(
-            day, day.minute(at()).coerceIn(0f, day.length),
-            entries.filter { !it.metric.startsWith("mark_") || things.getOrNull(it.metric.removePrefix("mark_").toInt() - 1).orEmpty().isNotBlank() }, body,
-            Modifier.clickable(role = Role.Button, onClickLabel = "Fill in") { haptic.tick(); onFill() }.padding(start = AppSpace.s, end = AppSpace.s, top = AppSpace.m, bottom = AppSpace.s),
-        )
+        DayChart(
+            day, day.minute(at()).coerceIn(0f, day.length), entries.filter { e -> lines.any { it.entry == e } }, body, things, offSince != null,
+            Modifier.padding(start = AppSpace.l, end = AppSpace.l, top = AppSpace.s, bottom = AppSpace.m),
+        ) { if (lines.takeLast(3).none { l -> l.entry == it }) all = true; picked = it }
         Column(Modifier.fillMaxWidth().padding(start = AppSpace.l, end = AppSpace.l, bottom = AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
             yesterday.forEach { Text(it, style = AppType.subhead) }
             // As the notification asks: only a guess, and only ten minutes after its end, as a later sync may still extend it.
@@ -771,9 +782,16 @@ private fun DaySoFar(d: JsonObject, p: TodayPage, evening: Boolean, at: () -> Lo
                 }
             }
             if (lines.isEmpty() && facts.isEmpty()) Text(if (p.journal == null) "What was logged today could not be loaded." else "Nothing logged yet today.", style = AppType.body)
-            var all by rememberSaveable { mutableStateOf(false) }
             if (lines.isNotEmpty()) Column {
-                (if (all) lines else lines.takeLast(3)).forEach { l -> EntryRow(l.icon, l.title, l.detail, clock(l.ms / 1000.0), l.measured, l.onTap) }
+                (if (all) lines else lines.takeLast(3)).forEach { l ->
+                    val here = l.entry != null && l.entry == picked
+                    Box(if (here) Modifier.bringIntoViewRequester(row).drawBehind {
+                        val out = AppSpace.s.toPx() // so that the time does not touch its edge
+                        drawRoundRect(c.emptySegment, Offset(-out, 0f), Size(size.width + 2 * out, size.height), CornerRadius(12.dp.toPx()))
+                    } else Modifier) {
+                        EntryRow(l.icon, l.title, l.detail, clock(l.ms / 1000.0), l.entry == null, l.onTap)
+                    }
+                }
                 if (lines.size > 3) TextButton({ haptic.tick(); all = !all }) { Text(if (all) "Show the last 3" else "Show all ${lines.size}") }
             }
             if (facts.isNotEmpty()) {
@@ -841,7 +859,7 @@ private fun Why(d: JsonObject, past: Map<String, List<Double>>, medStarted: Stri
                         )
                     }
                     val days = (g["days"] as? JsonArray)?.mapNotNull { p -> (p as? JsonArray)?.let { (it.getOrNull(0).num() ?: return@let null) to (it.getOrNull(1).num() ?: return@let null) } }.orEmpty()
-                    if (days.isNotEmpty()) Dumbbells(days)
+                    GuessChart(days, g["value"].num() != null, off.takeIf { st?.get("status").str() == "ok" })
                 }
             }
             val since = medStarted?.let { runCatching { ChronoUnit.DAYS.between(LocalDate.parse(it), LocalDate.now()) }.getOrNull() }
@@ -890,32 +908,32 @@ private fun Contributor(name: String, score: Int?, info: String?, value: Int?, u
     }
 }
 
-/** "Dumbbells": up to 14 mornings, oldest first; hollow dot = your guess, filled dot = the ring's score, a thin line between. */
+/**
+ * Up to 14 mornings, oldest first, each as your guess less the ring's score round the line where both agree; [today] = the last one is today's.
+ * [off] = the points you are usually within, once known. `/today` sends no dates, so a reading names the two figures.
+ */
 @Composable
-private fun Dumbbells(days: List<Pair<Double, Double>>) {
-    val c = AppTheme.colors
-    val (g, r) = days.last()
-    Canvas(
-        Modifier.padding(top = AppSpace.s).fillMaxWidth().height(64.dp).semantics {
-            contentDescription = "Your guess against the ring on the last ${days.size} guessed mornings. Latest: you said ${g.roundToInt()}, the ring ${r.roundToInt()}."
-        },
-    ) {
-        val slot = size.width / 14
-        val dot = minOf(slot * 0.3f, 4.dp.toPx())
-        val w = 1.5.dp.toPx()
-        // The days' own range, at least 30 points tall so a small gap is not blown up.
-        val all = days.flatMap { listOf(it.first, it.second) }
-        val mid = (all.max() + all.min()) / 2
-        val span = maxOf(all.max() - all.min(), 30.0)
-        fun y(v: Double) = size.height / 2 - ((v - mid) / span).toFloat() * (size.height - 2 * dot - w)
-        days.forEachIndexed { i, (guess, score) ->
-            val x = slot * (i + 0.5f)
-            drawLine(c.secondaryLabel, Offset(x, y(guess)), Offset(x, y(score)), w)
-            drawCircle(c.readiness, dot, Offset(x, y(score)))
-            drawCircle(c.card, dot, Offset(x, y(guess)))
-            drawCircle(c.secondaryLabel, dot - w / 2, Offset(x, y(guess)), style = Stroke(w))
-        }
+internal fun GuessChart(days: List<Pair<Double, Double>>, today: Boolean, off: Int?) {
+    if (days.isEmpty()) return EmptyPlot("The chart appears after your first guess.")
+    val panels = remember(days, today) {
+        val apart = days.map { (guess, ring) -> guess - ring }
+        val most = maxOf(10, ceil(apart.maxOf(::abs) / 10).toInt() * 10)
+        listOf(
+            Panel(96.dp, Scale(-most.toDouble(), most.toDouble(), listOf(YLabel(most.toDouble(), "+$most"), YLabel(-most.toDouble(), "−$most")), refs = listOf(YLabel(0.0, "same as\nthe ring")), grid = true)) {
+                days(slots(apart), today = days.lastIndex.takeIf { today })
+                label("you felt better", area.left, area.top, 2.dp)
+                label("you felt worse", area.left, area.bottom, 2.dp, below = true)
+            },
+        )
     }
+    val said = { (guess, ring): Pair<Double, Double> -> "you said ${guess.roundToInt()}, the ring ${ring.roundToInt()}" }
+    val points = slots(days.map { 0.0 })
+    Plot(
+        "Your guess against the ring on ${if (days.size == 1) "one morning" else "${days.size} mornings"}" + (if (off != null) ", usually within $off ${if (off == 1) "point" else "points"}" else "") + ". Latest: ${said(days.last())}.",
+        panels, listOfNotNull(Tick(slot(0, days.size), "earliest").takeIf { days.size > 1 }, Tick(slot(days.lastIndex, days.size), if (today) "today" else "latest")),
+        Modifier.padding(top = AppSpace.s), rest = "One dot per morning",
+        read = { x, _ -> nearest(points, x)?.let { i -> Reading(points[i].x, said(days[i]).replaceFirstChar { it.uppercase() }) } },
+    )
 }
 
 /** The gate of Guess first: shown instead of the scores until the morning's guess (or "Just show me" = null) is in. */
@@ -988,7 +1006,7 @@ private fun GuessDial(value: Int?, calm: Boolean, modifier: Modifier, onChange: 
         },
         contentAlignment = Alignment.Center,
     ) {
-        // No good or bad colour before the reveal; the hollow dot is yours, as on the revealed ring.
+        // No good or bad colour before the reveal; the hollow dot is yours.
         ScoreRing((value ?: 0) / 100f, Modifier.fillMaxSize(), if (value == null) RingState.EMPTY else RingState.PROGRESS, animate = false, mark = value?.let { it / 100f })
         if (value == null) Text("?", style = AppType.display, color = c.secondaryLabel)
         else Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1356,10 +1374,7 @@ private fun TonightCard(p: JsonObject, bedtime: JsonObject?, settle: Double?, wh
                 if (settle != null) Text("Your body usually starts to settle around ${noon(settle)}.", style = AppType.subhead)
                 because.forEach { Text(it, style = AppType.subhead) }
                 if (rf != null && tf != null) {
-                    Row(Modifier.fillMaxWidth().padding(top = AppSpace.s)) {
-                        WhatIfRing("Rest", rf, Modifier.weight(1f))
-                        WhatIfRing("Train", tf, Modifier.weight(1f))
-                    }
+                    WhatIf(rf, tf)
                     Text("Tomorrow's readiness after ${rf["n"].num()?.roundToInt()} rest days and ${tf["n"].num()?.roundToInt()} hard days like this.", style = AppType.subhead)
                     val short = listOfNotNull(
                         rest?.get("short").obj()?.get("median").num()?.let { "${it.roundToInt()} on rest days" },
@@ -1373,24 +1388,27 @@ private fun TonightCard(p: JsonObject, bedtime: JsonObject?, settle: Double?, wh
     }
 }
 
-/** One what-if bucket (`{median, lo, hi, n}`): the median as a ring, the usual range as a faint outer arc. */
+/** Tomorrow's readiness after a [rest] day and after a hard one ([train]), each `{median, lo, hi}`: two lines on one scale, thick from lo to hi, the dot the median. */
 @Composable
-private fun WhatIfRing(name: String, b: JsonObject, modifier: Modifier) {
-    val c = AppTheme.colors
-    val median = b["median"].num()?.roundToInt() ?: 0
-    val lo = b["lo"].num()?.roundToInt() ?: median
-    val hi = b["hi"].num()?.roundToInt() ?: median
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$name: readiness $median, usually $lo to $hi." }) {
-                val w = 3.dp.toPx()
-                drawArc(c.readiness, -60f - 3f * lo, -(3f * (hi - lo)).coerceAtLeast(1f), false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
-            }
-            // The line around it already says the number to TalkBack.
-            ScoreRing(median / 100f, Modifier.size(60.dp).clearAndSetSemantics {}) { Text(circa("$median"), style = AppType.headline) }
-        }
-        Text(name, style = AppType.subhead, modifier = Modifier.padding(top = AppSpace.xs))
-        Text("usually $lo–$hi", style = AppType.footnote, color = c.secondaryLabel)
+internal fun WhatIf(rest: JsonObject, train: JsonObject) {
+    val rows = listOf("Rest" to rest, "Train" to train).map { (name, b) ->
+        val median = b["median"].num() ?: 0.0
+        Triple(name, median, (b["lo"].num() ?: median)..(b["hi"].num() ?: median))
+    }
+    val hi = ceil(rows.maxOf { it.third.endInclusive } / 10).toInt() * 10
+    val lo = minOf(hi - 10, floor(rows.minOf { it.third.start } / 10).toInt() * 10)
+    fun x(v: Double) = ((v - lo) / (hi - lo)).toFloat()
+    val said = rows.joinToString(" ") { (name, _, r) -> "${if (name == "Rest") "After rest, readiness is usually" else "After training,"} ${rangeText(r)}." }
+    Text(said, style = AppType.headline, modifier = Modifier.padding(top = AppSpace.s).clearAndSetSemantics {}) // the chart says it
+    // The kit draws on the card's tone, and this card has another.
+    Box(Modifier.clip(AppShape.small).background(AppTheme.colors.card).padding(AppSpace.m)) {
+        Plot(
+            said.replace("–", " to "),
+            rows.map { (name, median, r) ->
+                Panel(20.dp, Scale(left = listOf(YLabel(0.5, name)), under = false)) { rail(listOf(Mark(x(median), whole(median))), thick = x(r.start)..x(r.endInclusive)) }
+            },
+            (lo..hi step 10).map { Tick(x(it.toDouble()), "$it") },
+        )
     }
 }
 
@@ -1511,36 +1529,27 @@ private fun LastTimeCard(lt: JsonObject, onNote: suspend (String) -> Boolean) {
     val dm = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     val note = lt["note"].str()
     Column(Modifier.fillMaxWidth().padding(AppSpace.l), verticalArrangement = Arrangement.spacedBy(AppSpace.s)) {
-        if (n > 0 || expect > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-            WalkDown(
-                n, expect, ring = why != "signals", closed = why == "closed", modifier = Modifier.weight(1f),
-                describe = when (why) {
-                    "closed" -> "Signals raised for ${nightsText(n.toDouble())} after the event, then back to calm."
-                    "event" -> "${nightsText(n.toDouble())} raised since the event." + if (expect > 0) " It usually takes ${nightsText(expect.toDouble())}." else ""
-                    else -> "${nightsText(n.toDouble())} raised in a row." + if (expect > 0) " Last time it lasted ${nightsText(expect.toDouble())}." else ""
-                },
-            )
-            if (why == "closed") Text(nightsText(n.toDouble()), style = AppType.headline, modifier = Modifier.padding(start = AppSpace.m))
-        }
+        @Composable fun nights() { if (n > 0 || expect > 0 || usual != null) RaisedNights(n, expect, usual, was) }
         when (why) {
             "event" -> {
                 Text(after, style = AppType.headline)
-                if (n > 0) Text("Night $n: ${if (n > 1) "still " else ""}above your usual.", style = AppType.subhead)
+                nights()
                 // The first night's flagged inputs.
                 val usualBy = lt["usual"].obj()
                 lt["deltas"].obj()?.mapNotNull { (k, v) -> flagLine(k, v.num(), usualBy?.get(k).num()) }?.forEach { Text(it, style = AppType.subhead) }
                 if (first != null && was != null) Text(
                     "Last time (${first.format(dm)}): " + if (was == 0) "no raised nights." else "back to usual after ${nightsText(was.toDouble())}.", style = AppType.subhead,
                 )
-                if (usual != null) Text(if (usual == 0.0) "Usually no extra nights for you." else "Usually ${nightsText(usual)} for you.", style = AppType.subhead, color = c.secondaryLabel)
             }
             "closed" -> {
                 Text("Back in your usual range.", style = AppType.headline)
+                nights()
                 val on = runCatching { " on " + LocalDate.parse(lt["last"].str()).format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())) }.getOrDefault("")
                 Text("$after$on: ${nightsText(n.toDouble())}.", style = AppType.subhead)
             }
             else -> {
-                Text("This has happened before.", style = AppType.headline)
+                Text(if (before == null) "Several nights in a row." else "This has happened before.", style = AppType.headline)
+                nights()
                 if (first != null && was != null) {
                     val end = first.plusDays(was - 1L)
                     val range = first.format(if (first.month == end.month) DateTimeFormatter.ofPattern("d") else dm) + " to " + end.format(dm)
@@ -1723,57 +1732,48 @@ private fun HoldCard(h: Hold, onDismiss: () -> Unit) {
     }
 }
 
-/** The tape: the item as a bar, filled to the bookmark notch; the stretch that played after sleep began is hatched. */
+/** The tape: the item as a bar, filled to the bookmark notch; the stretch that played after sleep began is hatched. The time into the item stands under the notch. */
 @Composable
-private fun Tape(h: Hold, describe: String, modifier: Modifier) {
+internal fun Tape(h: Hold, describe: String, modifier: Modifier) {
     val c = AppTheme.colors
-    val reduce = LocalReduceMotion.current
-    val run = remember { Animatable(if (reduce) 1f else 0f) }
-    LaunchedEffect(run) { run.animateTo(1f, tween(600)) }
-    Canvas(modifier.height(28.dp).semantics { contentDescription = describe }) {
+    val time = rememberTextMeasurer().measure(duration((h.at / 60_000).toInt()), MaterialTheme.typography.labelMedium.copy(color = c.label))
+    val line = 28.dp
+    Canvas(modifier.height(line + with(LocalDensity.current) { time.size.height.toDp() }).semantics { contentDescription = describe }) {
         val bar = 10.dp.toPx()
-        val top = (size.height - bar) / 2
-        val notch = size.width * h.at / h.duration * run.value
+        val top = (line.toPx() - bar) / 2
+        val notch = size.width * h.at / h.duration
         val until = size.width * h.until / h.duration
         clipPath(Path().apply { addRoundRect(RoundRect(0f, top, size.width, top + bar, CornerRadius(bar / 2))) }) {
             drawRect(c.emptySegment)
-            drawRect(c.tint, size = Size(notch, size.height))
+            drawRect(c.tint, size = Size(notch, line.toPx()))
             clipRect(left = notch, right = maxOf(until, notch)) {
                 val step = 5.dp.toPx()
                 var x = notch - bar
                 while (x < until) { drawLine(c.secondaryLabel, Offset(x, top + bar), Offset(x + bar, top), 1.5.dp.toPx()); x += step }
             }
         }
-        drawLine(c.tint, Offset(notch, 2.dp.toPx()), Offset(notch, size.height - 2.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
+        drawLine(c.tint, Offset(notch, 2.dp.toPx()), Offset(notch, line.toPx() - 2.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
+        drawText(time, topLeft = Offset((notch - time.size.width / 2).coerceIn(0f, maxOf(0f, size.width - time.size.width)), line.toPx()))
     }
 }
 
-/** The mirror of [LeadStrip]: the event as a hollow ring, then one dot per raised night walking down; faint dots = the nights
- *  it took before ([usual]); [closed] lands on a calm dot and ends with a dashed tear line. */
+/** "Raised for 2 nights, usually 3", else against the last time; [usual] is a median, so it may be 1.5. */
+internal fun raisedText(nights: Int, usual: Double?, last: Int?): String = (if (nights > 0) "Raised for ${nightsText(nights.toDouble())}" else "No raised nights so far") +
+    if (usual != null) ", usually ${if (usual == 0.0) "none" else nightsText(usual).substringBefore(' ')}" else if (last != null) ", last time ${if (last == 0) "none" else last}" else ""
+
+/** [raisedText] over a numbered cell per night: filled = raised, outlined = the rest of what it took before ([expect]). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WalkDown(nights: Int, usual: Int, ring: Boolean, closed: Boolean, describe: String, modifier: Modifier) {
+internal fun RaisedNights(nights: Int, expect: Int, usual: Double?, last: Int?) {
     val c = AppTheme.colors
-    val reduce = LocalReduceMotion.current
-    val fall = remember { Animatable(if (reduce) 1f else 0f) }
-    LaunchedEffect(fall) { fall.animateTo(1f, tween(600)) }
-    Canvas(modifier.height(36.dp).semantics { contentDescription = describe }) {
-        val slot = size.width / 8
-        val r = minOf(slot * 0.3f, 5.dp.toPx())
-        val top = r * 1.4f
-        val base = size.height - r * 1.4f
-        val total = maxOf(nights, usual).coerceIn(1, 6) // raised nights the 8 slots have room for, between the event and calm
-        for (i in 0..total + 1) {
-            val o = Offset(slot * (i + 0.5f), top + (base - top) * fall.value * i / (total + 1))
-            when {
-                i == 0 -> if (ring) drawCircle(c.secondaryLabel, r * 1.2f, o, style = Stroke(r * 0.4f))
-                i <= nights -> drawCircle(if (i == 1) c.signalHigh else c.signalElevated, r, o)
-                closed -> drawCircle(c.signalCalm, r, o)
-                i <= usual + 1 -> drawCircle(c.secondaryLabel.copy(alpha = 0.35f), r * 0.7f, o)
-            }
+    Text(raisedText(nights, usual, last), style = AppType.subhead)
+    FlowRow(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(AppSpace.xs), verticalArrangement = Arrangement.spacedBy(AppSpace.xs)) {
+        for (i in 1..maxOf(nights, expect)) {
+            val raised = i <= nights
+            Box(
+                Modifier.size(28.dp).then(if (raised) Modifier.background(c.tint, RoundedCornerShape(4.dp)) else Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))),
+                contentAlignment = Alignment.Center,
+            ) { Text("$i", style = AppType.tab, color = if (raised) c.onTint else c.secondaryLabel) }
         }
-        if (closed) drawLine(
-            c.secondaryLabel, Offset(size.width - 1f, 0f), Offset(size.width - 1f, size.height), 1.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
-        )
     }
 }
