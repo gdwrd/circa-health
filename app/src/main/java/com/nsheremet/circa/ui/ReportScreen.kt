@@ -227,7 +227,7 @@ internal fun ReportCardView(
                 LeadIcon(icon, 28.dp)
                 Text(name, style = AppType.subhead.copy(fontWeight = FontWeight.SemiBold), color = c.tint, modifier = Modifier.padding(start = AppSpace.s).weight(1f))
             }
-            if (hero) Text(card.verdict.orEmpty().replaceFirstChar { it.titlecase(Locale.getDefault()) }, style = AppType.largeTitle, modifier = Modifier.padding(top = AppSpace.m))
+            if (hero) Text(card.verdict.orEmpty().replaceFirstChar { it.titlecase(Locale.getDefault()) }, style = AppType.largeTitle, modifier = Modifier.padding(top = AppSpace.m, bottom = AppSpace.s))
             if (rail) {
                 // DT4: the morning note is the rail's first node; [after] adds the day's events, updates and the pill.
                 RailRow(first = true, last = after == null, node = 28.dp, nodeTop = 0.dp, dot = { LeadIcon(Icons.Rounded.WbSunny, 28.dp) }) {
