@@ -34,8 +34,14 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (ksProps.exists()) signingConfig = signingConfigs.getByName("release")
+        }
+        debug {
+            // -Pr8check: the release's keep rules on a debuggable build. AGP only shrinks such a build, it does not optimise it.
+            isMinifyEnabled = providers.gradleProperty("r8check").isPresent
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
